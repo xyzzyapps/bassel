@@ -1,0 +1,100 @@
+// The 3D membrane surface. Builds a triangle mesh from the mode amplitudes and
+// draws it with the MATLAB-style look of the reference image: a diverging
+// blue -> white -> pink colormap, a black wireframe over the surface, and a
+// thin axes box with ticks.
+//
+// This is the only layer that knows about raylib's 3D calls; the header stays
+// raylib-free so callers never collide with windows.h.
+#pragma once
+
+#include "core/synth.hpp"
+#include "gui/display.hpp"
+
+#include <cstdint>
+
+namespace bassel::gui {
+
+// Camera framing, controlled by mouse drag / wheel / shift-drag.
+struct ViewState {
+    float yaw = -0.62f;       // radians, rotation about the vertical axis
+    float pitch = 0.44f;      // radians, elevation above the head plane
+    float zoom = 1.0f;        // >1 = closer
+    float pan_x = 0.0f;
+    float pan_y = 0.0f;
+    float height_gain = 1.0f; // displacement exaggeration
+
+    void reset() { *this = ViewState{}; }
+};
+
+// Builds the mesh once; the grid and mode table never change, only the heights
+// and colours per frame.
+class MembraneRenderer {
+public:
+    MembraneRenderer();
+    ~MembraneRenderer();
+
+    MembraneRenderer(const MembraneRenderer &) = delete;
+    MembraneRenderer &operator=(const MembraneRenderer &) = delete;
+
+    // Recomputes vertex heights, normals and colours from the snapshot.
+    // `dt_seconds` drives the idle-pattern rotation and the crossfade between the
+    // live surface and the decorative resting pattern.
+    // Must be called with a current GL context (i.e. inside begin/end frame).
+    void update(const core::Snapshot &snap, float dt_seconds);
+
+    // Renders the shaded surface, wireframe and axes into an offscreen target of
+    // the given size, then returns it so the caller can composite it into the
+    // plot rectangle. Returns 0 if the target could not be created.
+    unsigned int draw_to_target(int width, int height, const ViewState &view);
+
+    bool valid() const { return valid_; }
+    const char *last_error() const { return error_; }
+
+    int grid_u() const { return grid_u_; }
+    int grid_v() const { return grid_v_; }
+    int vertex_count() const { return static_cast<int>(vertex_count_); }
+    int triangle_count() const { return static_cast<int>(index_count_ / 3); }
+
+    // Peak |height| of the last update; used by the GUI for the axis labels.
+    float last_peak_height() const { return last_peak_; }
+
+private:
+    void build_geometry();
+    void upload_vertices();
+    void draw_axes(const ViewState &view, float radius);
+
+    bool valid_ = false;
+    const char *error_ = "";
+
+    int grid_u_ = 96; // around the circumference
+    int grid_v_ = 40; // from centre to rim
+
+    std::uint32_t vertex_count_ = 0;
+    std::uint32_t index_count_ = 0;
+
+    // Interleaved copies are unnecessary: raylib wants the classic per-attribute
+    // arrays, which we write directly each frame.
+    float *positions_ = nullptr; // 3 per vertex
+    float *normals_ = nullptr;   // 3 per vertex
+    unsigned char *colors_ = nullptr; // 4 per vertex
+    unsigned short *indices_ = nullptr; // 3 per triangle
+
+    float *heights_ = nullptr; // scalar field, 1 per vertex
+
+    void *mesh_ = nullptr;     // raylib Mesh*, hidden to keep this header clean
+    void *material_ = nullptr; // raylib Material*
+    void *target_ = nullptr;   // raylib RenderTexture*
+    int target_w_ = 0;
+    int target_h_ = 0;
+    bool uploaded_ = false;
+
+    float last_peak_ = 0.0f;
+
+    // Live/idle crossfade and the animated resting pattern.
+    DisplayBlend blend_{};
+    float idle_time_ = 0.0f;
+    float idle_phase_ = kIdlePhase; // rotating azimuth of the decorative pattern
+    float idle_scale_ = kIdleTargetPeak; // world relief of the resting pattern
+};
+
+} // namespace bassel::gui

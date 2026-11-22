@@ -1,0 +1,175 @@
+// UI layout and drag-mapping tests. No window or GL needed: the widget maths is
+// deliberately separated from drawing so it can be tested like this.
+#include "gui/ui.hpp"
+
+#include <cmath>
+#include <cstdio>
+
+using namespace bassel::gui;
+
+namespace {
+int g_fails = 0;
+void check(bool ok, const char *what, double detail = 0.0)
+{
+    if (!ok) {
+        ++g_fails;
+        std::printf("  FAIL %s (%.6g)\n", what, detail);
+    } else {
+        std::printf("  ok   %s\n", what);
+    }
+}
+} // namespace
+
+int main()
+{
+    std::printf("layout\n");
+    {
+        UiLayout l;
+        l.compute(900.0f, 700.0f);
+
+        check(l.plot.w > 0.0f && l.plot.h > 0.0f, "plot has area", l.plot.w * l.plot.h);
+        check(l.panel.w > 0.0f && l.panel.h > 0.0f, "panel has area", l.panel.w * l.panel.h);
+        check(l.keybed.w > 0.0f && l.keybed.h > 0.0f, "keybed has area", l.keybed.w * l.keybed.h);
+
+        // The three bands must stack without overlapping.
+        const bool plot_panel = l.plot.y + l.plot.h > l.panel.y + 0.5f;
+        const bool panel_keys = l.panel.y + l.panel.h > l.keybed.y + 0.5f;
+        check(!plot_panel, "plot does not overlap the panel");
+        check(!panel_keys, "panel does not overlap the keybed");
+
+        // Slots are left-to-right, inside the panel and non-overlapping.
+        bool inside = true;
+        bool ordered = true;
+        for (int i = 0; i < UiLayout::kSlots; ++i) {
+            const UiRect &s = l.slot[i];
+            if (s.x < l.panel.x - 0.5f || s.x + s.w > l.panel.x + l.panel.w + 0.5f) inside = false;
+            if (s.y < l.panel.y - 0.5f || s.y + s.h > l.panel.y + l.panel.h + 0.5f) inside = false;
+            if (i > 0 && s.x <= l.slot[i - 1].x) ordered = false;
+        }
+        check(inside, "every slot is inside the panel");
+        check(ordered, "slots are ordered left to right");
+    }
+
+    std::printf("layout at extreme sizes\n");
+    {
+        const float sizes[][2] = {{560.0f, 380.0f}, {1600.0f, 1200.0f}, {320.0f, 240.0f}};
+        for (const auto &sz : sizes) {
+            UiLayout l;
+            l.compute(sz[0], sz[1]);
+            bool sane = l.panel.w > 0.0f && l.panel.h > 0.0f && l.plot.w > 0.0f && l.plot.h > 0.0f;
+            for (int i = 0; i < UiLayout::kSlots; ++i)
+                if (l.slot[i].w <= 0.0f || l.slot[i].h <= 0.0f) sane = false;
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "sane at %.0fx%.0f", sz[0], sz[1]);
+            check(sane, buf);
+        }
+    }
+
+    std::printf("hit testing\n");
+    {
+        UiLayout l;
+        l.compute(900.0f, 700.0f);
+        for (int i = 0; i < UiLayout::kSlots; ++i) {
+            const UiRect &s = l.slot[i];
+            const int hit = ui_slot_at(l, s.x + s.w * 0.5f, s.y + s.h * 0.5f);
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), "centre of slot %d", i);
+            check(hit == i, buf, hit);
+        }
+        check(ui_slot_at(l, l.plot.x + 5.0f, l.plot.y + 5.0f) == -1, "plot is not a slot");
+        check(ui_slot_at(l, -50.0f, -50.0f) == -1, "outside the window is not a slot");
+    }
+
+    std::printf("piano geometry\n");
+    {
+        UiLayout l;
+        l.compute(900.0f, 700.0f);
+
+        // White keys tile the keybed with no gaps and no overlap.
+        bool tiled = true;
+        for (int i = 0; i < kWhiteKeyCount; ++i) {
+            const UiRect &r = l.white_key[i];
+            if (r.w <= 0.0f || r.h <= 0.0f) tiled = false;
+            if (i > 0) {
+                const UiRect &p = l.white_key[i - 1];
+                if (std::fabs((p.x + p.w) - r.x) > 0.5f) tiled = false;
+            }
+        }
+        check(tiled, "white keys tile the keybed");
+        check(std::fabs(l.white_key[kWhiteKeyCount - 1].x + l.white_key[kWhiteKeyCount - 1].w -
+                        (l.keybed.x + l.keybed.w)) < 0.5f,
+              "last white key reaches the right edge");
+
+        // White-key note numbers: C1 first, then a whole tone.
+        check(ui_white_key_note(0) == 24, "first white key is C1", ui_white_key_note(0));
+        check(ui_white_key_note(1) == 26, "second white key is D1", ui_white_key_note(1));
+        check(ui_white_key_note(7) == 36, "eighth white key is C2", ui_white_key_note(7));
+
+        // E and B have no black key; C, D, F, G, A do.
+        int semitone = 0;
+        check(ui_white_key_has_sharp(0, &semitone) && semitone == 1, "C has C# above it");
+        check(!ui_white_key_has_sharp(2, nullptr), "E has no black key above it");
+        check(ui_white_key_has_sharp(3, &semitone) && semitone == 6, "F has F# above it");
+        check(!ui_white_key_has_sharp(6, nullptr), "B has no black key above it");
+
+        // Clicking the centre of a black key must return that black note, not
+        // the white key underneath it.
+        bool black_ok = true;
+        for (int i = 0; i < kWhiteKeyCount; ++i) {
+            if (l.black_key[i].w <= 0.0f) continue;
+            ui_white_key_has_sharp(i, &semitone);
+            const int want = kLowestNote + semitone;
+            const int got = ui_key_at(l, l.black_key[i].x + l.black_key[i].w * 0.5f,
+                                      l.black_key[i].y + l.black_key[i].h * 0.5f);
+            if (got != want) black_ok = false;
+        }
+        check(black_ok, "black keys shadow the white keys beneath them");
+
+        // Clicking a white key between the black-key gaps returns the white note.
+        check(ui_key_at(l, l.white_key[0].x + l.white_key[0].w * 0.5f,
+                        l.keybed.y + l.keybed.h - 2.0f) == ui_white_key_note(0),
+              "white key press maps to its note");
+        check(ui_key_at(l, 0.0f, 0.0f) == -1, "point outside the keybed maps to nothing");
+    }
+
+    std::printf("computer keyboard\n");
+    {
+        // The physical-key mapping must be a chromatic run with sharps between
+        // naturals, and it must be free of duplicates.
+        bool seen[32] = {};
+        bool ok = true;
+        const int keys[] = {65, 87, 83, 69, 68, 70, 84, 71, 89, 72, 85, 74, 75, 79, 76, 80};
+        for (int i = 0; i < 16; ++i) {
+            const int off = computer_key_offset(keys[i]);
+            if (off != i) ok = false;
+            if (off >= 0 && off < 32) {
+                if (seen[off]) ok = false;
+                seen[off] = true;
+            }
+        }
+        check(ok, "computer keys map chromatically from A");
+        check(computer_key_offset(65) == 0, "A is the root");
+        check(computer_key_offset(87) == 1, "W is the sharp above it");
+        check(computer_key_offset(66) == -1, "unmapped keys return -1");
+    }
+
+    std::printf("drag mapping\n");
+    {
+        // Dragging up must increase the value, and a full panel-height sweep
+        // must cover the whole range.
+        const double up = ui_drag_to_normalised(0.5, 100.0f, 0.0f, 100.0f);
+        check(up > 0.5, "dragging up increases the value", up);
+        const double down = ui_drag_to_normalised(0.5, 0.0f, 100.0f, 100.0f);
+        check(down < 0.5, "dragging down decreases the value", down);
+
+        check(ui_drag_to_normalised(0.5, 100.0f, 0.0f, 100.0f) <= 1.0, "cannot exceed 1");
+        check(ui_drag_to_normalised(0.5, 0.0f, 100.0f, 100.0f) >= 0.0, "cannot go below 0");
+
+        // Tiny drags must be precisely proportional, not quantised.
+        const double small = ui_drag_to_normalised(0.5, 50.0f, 49.0f, 100.0f);
+        check(std::fabs(small - 0.51) < 1e-9, "one pixel is one percent of a 100 px panel", small);
+    }
+
+    std::printf("\n%s (%d failures)\n", g_fails == 0 ? "ALL PASS" : "FAILURES", g_fails);
+    return g_fails == 0 ? 0 : 1;
+}

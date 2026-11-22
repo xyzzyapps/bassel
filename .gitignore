@@ -10,3 +10,5 @@ build/
 docs/shots/
 .vs/
 .vscode/
+# Manual / user test artefacts
+shot*.png
