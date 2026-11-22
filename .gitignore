@@ -1,0 +1,12 @@
+build/
+*.exe
+*.dll
+*.obj
+*.o
+*.pdb
+*.ilk
+*.clap
+*.wav
+docs/shots/
+.vs/
+.vscode/
