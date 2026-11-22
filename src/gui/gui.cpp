@@ -332,11 +332,19 @@ StickPlacement Gui::stick_placement() const
 {
     StickPlacement s;
     if (!cb_.param_get) return s;
-    s.radius = static_cast<float>(cb_.param_get(cb_.user, core::ParamId::StrikeRadius));
-    s.azimuth_deg =
-        static_cast<float>(cb_.param_get(cb_.user, core::ParamId::StickAzimuth));
-    s.height = static_cast<float>(cb_.param_get(cb_.user, core::ParamId::StickHeight));
-    s.tilt_deg = static_cast<float>(cb_.param_get(cb_.user, core::ParamId::StickTilt));
+
+    // param_get yields the NORMALISED value in [0,1], not the physical value.
+    // Assigning it directly meant the stick's angles were always 0..1 degrees,
+    // i.e. effectively no tilt and no azimuth: the slider moved but the geometry
+    // never did. Every field must go through param_from_normalised.
+    const auto physical = [this](core::ParamId id) {
+        return core::param_from_normalised(id, cb_.param_get(cb_.user, id));
+    };
+
+    s.radius = static_cast<float>(physical(core::ParamId::StrikeRadius));
+    s.azimuth_deg = static_cast<float>(physical(core::ParamId::StickAzimuth));
+    s.height = static_cast<float>(physical(core::ParamId::StickHeight));
+    s.tilt_deg = static_cast<float>(physical(core::ParamId::StickTilt));
     return s;
 }
 

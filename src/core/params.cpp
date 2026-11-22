@@ -24,7 +24,7 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::StickHeight, "stick_height", "Stick Height", "%", 0.0, 1.0, 0.55, false,
      ParamInfo::Curve::Linear},
-    {ParamId::StickTilt, "stick_tilt", "Stick Tilt", "deg", 0.0, 75.0, 32.0, false,
+    {ParamId::StickTilt, "stick_tilt", "Stick Tilt", "deg", 0.0, 85.0, 58.0, false,
      ParamInfo::Curve::Linear},
     {ParamId::Gain, "gain", "Gain", "dB", -24.0, 12.0, -3.0, false,
      ParamInfo::Curve::Linear},

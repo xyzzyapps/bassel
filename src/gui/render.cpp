@@ -440,13 +440,19 @@ void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &s
     const float jab = strike_pulse_ * 0.40f;
     const float lift = std::max(0.0f, hover - jab);
 
-    // Shaft direction: up from the tip, leaning by the tilt. The tilt rotates
-    // the shaft away from vertical in the azimuthal plane, which reads as a
-    // player holding the mallet at an angle from outside the head.
+    // Shaft direction: up from the tip, leaning by the tilt. The lean is applied in
+    // the TANGENTIAL direction, i.e. across the head rather than along the radius.
+    //
+    // This matters for legibility, not just taste. The lean was originally radial,
+    // which at the default azimuth points almost exactly along the camera's view
+    // axis, so a 58-degree tilt still rendered as a vertical stick: the lean was
+    // there but pointing away from the viewer. Leaning across the head puts the
+    // angle in the screen plane, so it reads as an angled stick, and it is also
+    // how a player actually holds a mallet across a drum.
     const float tilt = stick.tilt_deg * (kPiF / 180.0f);
     const float shaft_len = 4.6f;
-    const Vector3 lean{std::sin(tilt) * std::cos(angle), std::cos(tilt),
-                       std::sin(tilt) * std::sin(angle)};
+    const Vector3 tangent{-std::sin(angle), 0.0f, std::cos(angle)};
+    const Vector3 lean{tangent.x * std::sin(tilt), std::cos(tilt), tangent.z * std::sin(tilt)};
 
     // Mallet head: a felt ball sitting on the skin. The shaft starts at the top
     // of this ball, so the two parts join instead of overlapping.

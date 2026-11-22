@@ -118,7 +118,7 @@ silent or clipping render is obvious.
 | **Strike** | where the head is hit; centre is pure boom, rim is bright |
 | **Stick Angle** | where around the head the mallet sits, in degrees |
 | **Stick Height** | how high the mallet is held above the skin |
-| **Stick Tilt** | how far the mallet leans from vertical |
+| **Stick Tilt** | how far the mallet leans, 0-85 degrees |
 | **Gain** | output level |
 
 `Stick Height` and `Stick Tilt` are visual only — they move the drawn mallet and

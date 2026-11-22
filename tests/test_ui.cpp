@@ -180,6 +180,47 @@ int main()
         check(computer_key_offset(66) == -1, "unmapped keys return -1");
     }
 
+    std::printf("stick placement scaling\n");
+    {
+        // Regression: stick_placement() used to assign the NORMALISED param value
+        // (0..1) straight into fields measured in degrees (0..360, 0..85). The
+        // sliders moved but the geometry stayed vertical, because a 0..1 "degree"
+        // tilt is indistinguishable from zero.
+        //
+        // The mapping the GUI must perform is param_from_normalised, so pin it
+        // here through the public core API.
+        struct Case {
+            bassel::core::ParamId id;
+            double normalised;
+            double expected;
+        };
+        const Case cases[] = {
+            {bassel::core::ParamId::StickAzimuth, 0.0, 0.0},
+            {bassel::core::ParamId::StickAzimuth, 0.5, 180.0},
+            {bassel::core::ParamId::StickAzimuth, 1.0, 360.0},
+            {bassel::core::ParamId::StickTilt, 0.0, 0.0},
+            {bassel::core::ParamId::StickTilt, 1.0, 85.0},
+            {bassel::core::ParamId::StrikeRadius, 0.5, 0.5},
+        };
+        for (const Case &c : cases) {
+            const double got = bassel::core::param_from_normalised(c.id, c.normalised);
+            char label[80];
+            std::snprintf(label, sizeof(label), "%s at %.2f maps to the physical range",
+                          bassel::core::param_info(c.id)->symbol, c.normalised);
+            check(std::fabs(got - c.expected) < 1e-6, label, got);
+        }
+
+        // The default tilt must be a visible angle, not a degree or two. A
+        // near-vertical mallet is correct physically but made the bug above
+        // invisible on screen, so the default needs to be unambiguous.
+        const double default_tilt =
+            bassel::core::param_from_normalised(bassel::core::ParamId::StickTilt,
+                                        bassel::core::param_to_normalised(bassel::core::ParamId::StickTilt,
+                                                                  bassel::core::param_info(bassel::core::ParamId::StickTilt)->def));
+        check(default_tilt >= 40.0, "default tilt is visibly angled", default_tilt);
+        check(default_tilt <= 85.0, "default tilt is within range", default_tilt);
+    }
+
     std::printf("drag mapping\n");
     {
         // Dragging up must increase the value, and a full panel-height sweep

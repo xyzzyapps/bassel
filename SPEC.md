@@ -299,7 +299,13 @@ drawing cannot drift from the sound. Four parameters drive it:
 | `Strike` | radius of the contact point, 0 = centre, 1 = rim |
 | `Stick Angle` | azimuth around the head in degrees |
 | `Stick Height` | 0 = tip resting on the skin, 1 = raised (lifts by 2.4 units) |
-| `Stick Tilt` | lean away from vertical, 0–75 degrees |
+| `Stick Tilt` | lean away from vertical, 0–85 degrees, default 58 |
+
+The lean is applied **tangentially** — across the head rather than along the
+radius — because a radial lean at the default azimuth points almost straight down
+the camera axis and renders as a vertical stick however far the slider is pushed.
+Leaning across the head puts the angle in the screen plane and also matches how a
+mallet is actually held.
 
 `Stick Height` and `Stick Tilt` are presentation-only and are asserted by the
 tests to leave the audio bit-identical. `Stick Angle` reaches the audio path only
@@ -440,6 +446,14 @@ silently wrong output:
 - `UnloadMaterial` was called on materials from `LoadMaterialDefault`, whose
   texture is raylib's shared default white texture. Unloading it freed memory
   still in use by every other material. Only the CPU-side struct is deleted now.
+
+A sixth, and the most embarrassing, was caught while making the mallet more
+horizontal: `Gui::stick_placement()` assigned the **normalised** parameter value
+(0..1) directly into fields measured in degrees (0..360 and 0..85). The slider
+moved, the label updated, and the geometry never changed, because a "tilt" of
+0.58 degrees is visually identical to zero. Every field now goes through
+`param_from_normalised`, and `test_ui` pins the mapping plus the requirement that
+the default tilt is a visibly angled value.
 
 ---
 
