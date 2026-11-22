@@ -47,8 +47,11 @@ $sb = [System.Text.StringBuilder]::new()
 [void]$sb.AppendLine('#include <GLFW/glfw3.h>')
 [void]$sb.AppendLine('#include <GLFW/glfw3native.h>')
 [void]$sb.AppendLine('')
+# Define each IAT slot as a pointer to the real static function. No `extern`:
+# these are definitions, and a non-const global already has external linkage,
+# which is what the linker needs to resolve raylib's `__imp_glfw*` references.
 foreach ($s in $syms) {
-    [void]$sb.AppendLine("extern `"C`" void *__imp_$s = reinterpret_cast<void *>(&$s);")
+    [void]$sb.AppendLine("void *__imp_$s = reinterpret_cast<void *>(&$s);")
 }
 
 $dir = Split-Path -Parent $OutFile

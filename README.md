@@ -1,0 +1,143 @@
+# bassel
+
+A CLAP instrument that models a bass drum / timpani head with Bessel functions
+and draws the vibrating membrane in 3D while it rings.
+
+The physics is real: each mode's frequency is a ratio of Bessel zeros
+(`J_n(j_nm r)`), a strike at the centre excites only the axially symmetric modes,
+and a strike near the rim brings in the angular ones. The editor shows the actual
+superposition, not a canned animation.
+
+![bassel editor](docs/screenshot-live.png)
+
+## Requirements
+
+- Windows 10 or later, x64
+- A CLAP host (REAPER, Bitwig, Tracktion, Kushview Element, ...)
+- To build: MinGW-w64 UCRT (MSYS2 `ucrt64`), CMake 3.21+, Ninja
+
+Nothing else is needed at build time: the CLAP SDK, raylib and GLFW are vendored
+in `third_party/`.
+
+## Build
+
+```powershell
+cmake -S . -B build -G Ninja `
+  -DCMAKE_CXX_COMPILER="C:/msys64/ucrt64/bin/g++.exe"
+cmake --build build
+```
+
+Artefacts land in `build/`:
+
+| file | what it is |
+|---|---|
+| `bassel.clap` | the plugin |
+| `bassel_standalone.exe` | the same instrument in its own window, with audio |
+| `bassel_host.exe` | headless CLAP loader used for testing |
+| `render_wav.exe` | offline one-note renderer |
+| `test_*.exe` | unit tests |
+
+Run the tests:
+
+```powershell
+ctest --test-dir build --output-on-failure
+```
+
+## Install
+
+Copy `bassel.clap` into your host's CLAP search path, or use your host's
+"add plugin folder" feature and point it at the build directory. The plugin is
+self-contained: it has no runtime dependencies beyond the Windows system DLLs.
+
+## Playing
+
+Open the plugin's editor. It is playable with a mouse and a computer keyboard:
+
+| input | action |
+|---|---|
+| click or drag on the piano | play notes; drag across keys to glissando |
+| `A W S E D F T G Y H U J K` | chromatic keyboard starting at C3 |
+| `O L P` | continue upward |
+| `Z` / `X` | transpose the keyboard down / up an octave |
+| `space` | choke the head |
+| left-drag on the surface | orbit the camera |
+| shift + left-drag | pan |
+| mouse wheel | zoom |
+
+MIDI notes retune the head before striking, so it plays melodies as well as
+single hits.
+
+## The standalone
+
+The standalone is the quickest way to hear it and to iterate on the visuals. It
+runs the identical synth and GUI, and opens the default audio device.
+
+```powershell
+.\build\bassel_standalone.exe
+```
+
+Useful flags:
+
+```powershell
+.\build\bassel_standalone.exe --tune 82.41     # start tuned to E2
+.\build\bassel_standalone.exe --no-audio       # visual work, no device
+.\build\bassel_standalone.exe --shot out.png --frames 60   # headless screenshot
+```
+
+## Offline rendering
+
+```powershell
+.\build\render_wav.exe -o drum.wav -n 36 -d 3 -v 0.9
+```
+
+`-n` is a MIDI note; `-t` tunes in Hz instead. It prints peak and RMS so a
+silent or clipping render is obvious.
+
+## Controls
+
+| control | effect |
+|---|---|
+| **Tune** | fundamental, 30–220 Hz; shown as a note name |
+| **Decay** | how long the fundamental rings, 0.05–12 s |
+| **Damping** | how much faster the higher partials die |
+| **Beater** | amount of stick noise in the attack |
+| **Pitch Drop** | the sharp attack bend that makes it sound struck |
+| **Strike** | where the head is hit; centre is pure boom, rim is bright |
+| **Gain** | output level |
+
+## How it works, briefly
+
+A circular membrane clamped at the rim has normal modes
+
+```
+J_n(j_nm r) * cos(n * phi)
+```
+
+where `j_nm` is the m-th zero of the Bessel function `J_n`. Since
+`f_nm = f_01 * j_nm / j_01`, the mode frequencies are fixed by the zeros, which
+is why a drum sounds inharmonic. bassel runs 24 of these modes as complex
+decaying phasors, sets each one's initial amplitude from where the head was
+struck, and sums them.
+
+The renderer evaluates the same sum over a 65x33 grid each frame and draws it
+with a diverging blue-white-pink colormap and a black wireframe.
+
+For the full architecture, the numerics, the threading model and the test plan,
+see [SPEC.md](SPEC.md).
+
+## Project layout
+
+```
+src/core/      Bessel maths, membrane modes, modal synth, parameters  (no OS, no GL)
+src/gui/       raylib renderer, widgets, Win32 window host            (no CLAP)
+src/plugin/    CLAP entry, ports, params, state, GUI wiring           (no raylib)
+src/platform/  generated GLFW IAT shim
+tools/         standalone, headless host, WAV renderer
+tests/         unit tests
+third_party/   CLAP 1.2.10, raylib 5.5, GLFW
+docs/          probe notes, screenshots
+```
+
+## Licence notes
+
+Vendored code keeps its own licence: CLAP is MIT, raylib is zlib, GLFW is zlib.

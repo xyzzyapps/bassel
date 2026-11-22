@@ -1,0 +1,398 @@
+# bassel — Software Requirements Specification
+
+bassel is a CLAP audio plugin (instrument) that synthesises a bass drum / timpani
+head by modal superposition, and renders the vibrating membrane live in 3D.
+
+Version 0.1.0. Windows x64. C++20 on MinGW-w64 UCRT.
+
+---
+
+## 1. Purpose and scope
+
+The instrument answers two questions at once:
+
+1. **What does a drum head sound like when you model the physics instead of
+   sampling it?** A circular membrane clamped at the rim has eigenmodes whose
+   frequencies are ratios of Bessel zeros. Summing them with a strike-dependent
+   excitation gives the characteristic inharmonic partials of a real head, and
+   moving the strike point changes which partials speak.
+2. **What does it look like?** The editor draws the actual superposition
+   displacement field `sum a_nm * J_n(j_nm r) cos(n(phi - phi_strike))` as a
+   shaded 3D surface with a diverging colormap and a wireframe, in the style of
+   a MATLAB surface plot of a Bessel function.
+
+Out of scope for 0.1.0: multiple simultaneous head models, microphone
+positioning, VST3/AU wrappers, macOS/Linux builds, MIDI file playback.
+
+---
+
+## 2. Physics and signal model
+
+### 2.1 The mode set
+
+A thin circular membrane of radius `R`, clamped at `r = R`, satisfies the wave
+equation with zero boundary displacement. Its normal modes are
+
+```
+u_nm(r, phi, t) = J_n(j_nm r / R) * cos(n (phi - phi_0)) * cos(omega_nm t)
+```
+
+where `J_n` is the Bessel function of the first kind of order `n`, and `j_nm` is
+its `m`-th positive zero. The eigenvalue relation is `omega_nm = c j_nm / R`, so
+every mode's frequency is fixed by a Bessel zero:
+
+```
+f_nm = f_01 * (j_nm / j_01)
+```
+
+The first ratios, which are the classic inharmonic drum partials:
+
+| mode | ratio | note |
+|---|---|---|
+| (0,1) | 1.0000 | fundamental, axially symmetric |
+| (1,1) | 1.5933 | first asymmetric mode |
+| (2,1) | 2.1355 | |
+| (0,2) | 2.2954 | second axially symmetric partial |
+| (3,1) | 2.6531 | |
+
+bassel uses `n = 0..5` and `m = 1..4`, i.e. 24 modes, sorted by frequency. This
+is the smallest set that contains several audible partials of each angular
+family without wasting CPU on modes above the audio band for the instrument's
+range.
+
+### 2.2 Excitation
+
+Striking the head at normalised radius `rho_s` sets each mode's initial
+amplitude proportionally to its own displacement at that point:
+
+```
+a_nm ~ |J_n(j_nm rho_s)| * ratio_nm^(-(0.35 + 0.9 * damping))
+```
+
+The consequences are musically correct and are asserted in the tests:
+
+- A **centre strike** (`rho_s = 0`) excites only `n = 0` modes, because
+  `J_n(0) = 0` for `n > 0`. The head sounds like a pure deep boom.
+- A **strike near the rim** excites the angular modes strongly, giving the
+  brighter, more complex tone a real drum produces when struck off-centre.
+- Amplitudes are normalised so the summed displacement at the instant of impact
+  equals the note velocity, which makes velocity scaling predictable.
+
+Because `cos(n(phi - phi_0))` only rotates the pattern, the strike **azimuth**
+does not affect the sound at all. It is still tracked, because the renderer must
+draw the lobes where the strike actually happened. Each successive strike
+advances the azimuth by the golden angle so repeated hits do not produce
+identical-looking patterns.
+
+### 2.3 Synthesis
+
+Each mode is an exponentially decaying complex phasor, advanced by one complex
+multiply per sample:
+
+```
+z <- r_nm * (cos w + i sin w) * z        (r_nm = per-sample magnitude decay)
+output += Re(z)
+```
+
+This is the standard coupled-form resonator. It is chosen over a biquad because
+the decay and the rotation are independent, so retuning does not perturb the
+envelope, and because it cannot go unstable for `r < 1`.
+
+Decay times follow `T60_nm = decay * ratio_nm^(-2 * damping)`. At
+`damping = 0` every partial rings equally long (an ideal membrane); at
+`damping = 1` the third partial is about eight times shorter, which is close to
+a real skin head.
+
+Additions on top of the modal body:
+
+- **Beater transient**: a short lowpassed-noise burst whose level is set by the
+  `Beater` parameter. 30 ms T60, sample-rate independent.
+- **Attack pitch bend**: the whole bank starts `Pitch Drop` semitones sharp and
+  relaxes to the tuned pitch over roughly 45 ms, one-pole smoothed. This is what
+  makes a timpani stroke sound struck rather than switched on. The bend is
+  applied to the rotation rate only, so the phase is continuous and there is no
+  click.
+- **DC blocker**: one-pole highpass at ~0.995 coefficient, because the modal sum
+  has a small DC component at onset.
+- **Choke**: a 12 ms fade of the whole bank, applied multiplicatively so the
+  phasors are untouched and a re-strike after a choke is clean.
+
+### 2.4 Numerics
+
+`J_n` is evaluated by three regimes, chosen because a single series does not
+work across the range:
+
+| region | method | why |
+|---|---|---|
+| `x < 12` | power series | almost no cancellation, converges fast |
+| `x >= 12`, `n <= 1` | Hankel asymptotic, terms until smallest | accurate to ~1e-15 |
+| `x >= n` (above turning point) | upward recurrence from accurate J0/J1 | the series loses ~10 digits here |
+| `x < n` (below turning point) | power series | J_n is exponentially small; no cancellation |
+
+The series alone loses ten digits at `J_8(29.5)`; the recurrence is stable
+exactly where the series is not. Verified against Abramowitz & Stegun reference
+values to better than 1e-11.
+
+Zeros are found by scanning outward for a sign change and bisecting. The scan
+step (0.02) is far below the oscillation period (~2*pi) so no root can be
+skipped, and the search starts from McMahon's asymptotic estimate so high orders
+do not scan from the origin. Sign changes are detected by comparing **sign
+bits**, not by testing `fa*fb < 0`: for order 8 near the origin `J_n ~ 1e-13`,
+and the product of two such values underflows to `+0`, which silently defeats
+the classic test. This was a real bug during development.
+
+---
+
+## 3. Architecture
+
+```
+                    +---------------------------+
+                    |        CLAP host          |
+                    +------------+--------------+
+                                 | clap_entry
+                    +------------v--------------+
+                    |  src/plugin/plugin.cpp    |   only TU that includes clap.h
+                    |  factory, ports, params,  |
+                    |  state, gui, timer        |
+                    +------+-------------+------+
+                           |             |
+             audio thread  |             | main thread (host timer, ~60 Hz)
+                           |             |
+        +------------------v--+      +---v---------------------+
+        |   core::Synth       |      |   gui::Gui              |
+        |   24 phasor modes   |      |   window + frame loop   |
+        |   no alloc, no lock |      |                         |
+        +----------+----------+      +---+---------------+-----+
+                   |                     |               |
+                   | seqlock snapshot    |               |
+                   +-------------------->|               |
+                                         |               |
+                          +--------------v---+   +-------v---------+
+                          | MembraneRenderer |   |  UiLayout /     |
+                          | mesh + colormap  |   |  widgets, keys  |
+                          +------------------+   +-----------------+
+```
+
+### 3.1 Layer rules
+
+- `src/core/` — pure computation. No OS, no GL, no CLAP, no allocation in
+  realtime paths, no logging from realtime paths. Fully unit tested.
+- `src/gui/` — raylib and Win32. Never includes `clap.h`.
+- `src/plugin/` — CLAP only. Never includes `raylib.h`.
+- `tools/` — harnesses that link the same objects the plugin uses.
+
+### 3.2 The raylib / windows.h boundary
+
+`raylib.h` and `windows.h` **cannot coexist in one translation unit**. Both
+declare `Rectangle`, `CloseWindow` and `ShowCursor`, and raylib's `DrawText`
+collides with `DrawTextA`. This is not stylistic; the compiler rejects it.
+
+The boundary is enforced by `gui/platform.hpp`, which deals only in `void *` and
+plain integers. `gui/w32_host.cpp` is the **only** GUI file that includes
+`windows.h`; every other GUI file includes only `raylib.h`. Verified by the
+build, which would fail loudly if a header leaked across.
+
+### 3.3 Threading
+
+| thread | owns | rules |
+|---|---|---|
+| audio | `Synth` modes and parameters | never allocates, locks or logs |
+| host main | `Gui`, all GL, window messages | reads snapshots, never touches the synth |
+| any | log sink | mutex-protected, never called from audio |
+
+Communication is one-way per direction and lock-free:
+
+- **GUI → audio**: parameter edits and note events go into fixed-size atomic
+  ring buffers that the audio thread drains at the top of `process()`. A full
+  queue drops the newest entry, which is acceptable at control rate.
+- **audio → GUI**: the display state (mode amplitudes, energy, strike azimuth) is
+  published through a **seqlock**. The writer bumps an atomic sequence number to
+  an odd value, writes the payload, then bumps it even; the reader retries if the
+  value changed. The audio thread never waits.
+
+The first version of the seqlock wrote the payload *before* marking the sequence
+odd, which allows a reader to observe a half-updated frame. Fixed, and the
+reason is documented in `synth.cpp`.
+
+### 3.4 One GUI per process
+
+raylib keeps window, GL context, font, shader and batch state in **file-scope
+statics**. Two instances with open editors would silently fight over them. The
+GUI therefore takes a process-wide mutex and the second instance to request an
+editor reports failure with one host log warning; its DSP keeps working. This is
+an accepted constraint of choosing raylib (see `docs/probes.md`).
+
+---
+
+## 4. Parameters
+
+Seven parameters, all automatable and modulatable.
+
+| id | symbol | range | default | display |
+|---|---|---|---|---|
+| 0 | `tune` | 30–220 Hz | 55 Hz | note name + Hz |
+| 1 | `decay` | 0.05–12 s | 2.20 s | seconds, log-mapped |
+| 2 | `damping` | 0–1 | 0.55 | percent |
+| 3 | `beater` | 0–1 | 0.45 | percent |
+| 4 | `pitch_drop` | 0–12 st | 2.0 st | semitones |
+| 5 | `strike_radius` | 0–1 | 0.32 | percent |
+| 6 | `gain` | -24–+12 dB | -3.0 dB | dB |
+
+`decay` is mapped logarithmically for display; `tune` shows the nearest
+equal-tempered note name plus the exact frequency. Text conversion round-trips,
+which the tests assert.
+
+A MIDI note-on **retunes** the head to that note before striking, so the
+instrument plays melodies, not just single hits. The `Tune` parameter follows,
+so the on-screen slider tracks what was played.
+
+---
+
+## 5. Rendering
+
+### 5.1 Surface
+
+A 65 x 33 vertex grid over `(rho, phi)` is evaluated per frame from the mode
+amplitudes:
+
+- **height**: `sum a_nm * J_n(j_nm rho) * cos(n(phi - phi_strike))`, normalised
+  by the snapshot energy so a hard hit does not overflow the frame.
+- **normals**: central differences of the height field in cylindrical
+  coordinates, flipped to always point up.
+- **colours**: a diverging map — deep blue (down) → cyan → white (rest) →
+  pink-light → pink (up) — scaled by the frame's peak height so both lobes are
+  always visible.
+- **wireframe**: every 3rd radial ring and every 8th angular line in near-black,
+  lifted 0.015 units to avoid z-fighting. The rim is drawn unconditionally,
+  because 32 rings is not a multiple of 3 and the stepped loop would leave the
+  disc's outer edge unframed.
+- **axes**: a MATLAB-style open box with tick marks, matching the reference
+  image's `-10 / 0 / 10` framing.
+
+The 3D pass renders into an offscreen `RenderTexture` sized to the plot
+rectangle, then composites it. Sampling that target with a point filter avoids
+the white halo bilinear edge sampling produced.
+
+### 5.2 Idle vs live
+
+When the head is silent there is no displacement to show. Rather than display a
+blank disc, the renderer draws **one genuine mode of this head** — `(n=2, m=2)`,
+which has four lobes and a nodal circle — slowly rotating. This is a real
+solution of the membrane equation, not decoration, and it matches the
+multi-lobe look of the reference image. `DisplayBlend` crossfades between that
+and the live superposition over ~180 ms, with a hysteresis band
+(0.004–0.02 energy) so a note decaying out dissolves instead of cutting.
+
+### 5.3 Interaction
+
+| input | action |
+|---|---|
+| left-drag on plot | orbit (yaw / pitch) |
+| shift + left-drag | pan |
+| wheel over plot | zoom 0.35–4x |
+| "reset view" | restore default camera |
+| click / drag on piano | play notes, glissando between keys |
+| `A W S E D F T G Y H U J K` | play a chromatic octave and a half |
+| `O L P` | continue upward |
+| `Z` / `X` | transpose the computer keyboard down / up an octave |
+| `space` | choke the head |
+
+Dragging on the plot never triggers a strike; the plot and the piano are
+separate hit-test region, and the tests assert that the piano's black keys
+shadow the white keys beneath them.
+
+---
+
+## 6. CLAP surface
+
+| extension | implementation |
+|---|---|
+| `clap.audio-ports` | 0 inputs, 1 stereo output |
+| `clap.note-ports` | 1 input, CLAP / MIDI / MIDI-MPE dialects |
+| `clap.params` | 7 params, value↔text, flush |
+| `clap.state` | versioned blob, magic + count + 7 doubles |
+| `clap.latency` | 0 |
+| `clap.gui` | Win32, embedded and floating, resizable |
+| `clap.timer-support` | 16 ms timer drives one frame per callback |
+
+The DLL exports exactly one symbol, `clap_entry`, and imports **only Windows
+system DLLs** — no `glfw3.dll`, no `libstdc++-6.dll`, no `libwinpthread-1.dll`.
+This is asserted by inspecting the import table.
+
+`clap_entry` must be declared `extern`: a namespace-scope `const` object has
+internal linkage in C++ by default, which `dllexport` rejects.
+
+---
+
+## 7. Tests
+
+Six suites, all passing, run by `ctest`.
+
+| suite | covers |
+|---|---|
+| `bessel` | J_n against reference values; 25 reference zeros to 1e-9; roots are roots (scaled by local slope); monotonicity in m |
+| `membrane` | partial ratios 1.593 / 2.135; rim vanishes; basis normalised to peak 1; centre strike excites no angular mode; fundamental axisymmetric; n=2 is pi-periodic |
+| `synth` | 10 s stability at 4 tunings; silence before a strike; exact tuning at 4 sample rates (all within 0.00 cents); decay; choke; velocity scaling; strike position; snapshot monotonicity |
+| `params` | table integrity; normalised round-trip; clamping; text formatting; note naming; cents; MIDI |
+| `ui` | band stacking; slot hit tests; piano tiling; black keys shadow white; chromatic key mapping |
+| `display` | blend targets; hysteresis; no single-frame snap; degenerate input |
+
+Tuning accuracy is measured two independent ways: a Goertzel scan near the
+expected frequency (reported in cents) and the partial-ratio table.
+
+Two real bugs were found and fixed by these tests rather than by inspection:
+the choke ramped the wrong way, and snapshot "energy" tracked oscillating
+displacement instead of the phasor envelope (so it was not monotonic).
+
+---
+
+## 8. Tools
+
+| tool | purpose |
+|---|---|
+| `bassel_standalone` | the full instrument in its own window with real audio; also `--shot` for screenshots |
+| `bassel_host` | headless CLAP loader: enumerates, activates, strikes, renders, checks NaN/peak, round-trips state, rejects truncated state |
+| `render_wav` | offline render of one note to 16-bit WAV, with peak/RMS report |
+
+---
+
+## 9. Known constraints
+
+1. **One GUI per process**, for the raylib reason in §3.4.
+2. **Windows x64 only.** The window backend is Win32 and the build uses
+   MinGW-w64. The core and the synth are portable C++20 and would run unchanged.
+3. **No emulated GL**: raylib 5.5 needs OpenGL 3.3. The GUI reports a clear
+   error and gives up rather than falling back to software.
+4. **Embedded GUI resize** is honoured through `adjust_size`/`set_size`; a host
+   that ignores resize hints will show the layout at the default 980x700.
+5. `set_parent` is only accepted for `CLAP_WINDOW_API_WIN32`.
+
+---
+
+## 10. Build
+
+See `README.md`. The build encodes two non-obvious workarounds, both explained
+in `docs/probes.md`:
+
+1. **GLFW IAT shim** — the MSYS2 `libraylib.a` was compiled against GLFW's
+   *import* library, so all 73 GLFW calls go through `__imp_glfw*` IAT slots.
+   Linking static GLFW cannot satisfy them, and linking the import library makes
+   `glfw3.dll` a hard runtime dependency. `src/platform/glfw_iat_shim.cpp` is
+   generated by `tools/gen_glfw_shim.ps1` and defines those slots as pointers to
+   the static functions.
+2. **Rescan link group** — the static archives reference each other circularly.
+   Without `$<LINK_GROUP:RESCAN,...>` the link fails, and MinGW's UCRT
+   `collect2` reports only `ld returned 5 exit status`, losing the actual
+   undefined-symbol list.
+
+---
+
+## 11. Future work
+
+Not started, listed so it is not mistaken for done:
+
+- Strike-position-aware visual damping of high modes as they die.
+- Per-mode meters in the editor.
+- Velocity from the computer keyboard (currently a fixed 1.0).
+- macOS (Cocoa) and Linux (X11) GUI backends.
+- MIDI learn for the note range.

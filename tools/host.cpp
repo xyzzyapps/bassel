@@ -21,7 +21,7 @@
 namespace {
 
 const clap_host_t *g_host = nullptr;
-void *g_host_user = nullptr;
+bool verbose_log = false;
 
 // ---------------------------------------------------------------------------
 // Minimal host implementation. Only the calls a plugin may make are valid.
@@ -38,12 +38,29 @@ void host_log(const clap_host_t *, clap_log_severity severity, const char *messa
     case CLAP_LOG_FATAL: name = "fatal"; break;
     default: break;
     }
-    std::printf("  [host %s] %s\n", name, message);
+    // Warnings and errors always surface: a plugin complaining about a missing
+    // extension is exactly the signal this harness exists to catch.
+    if (verbose_log || severity >= CLAP_LOG_WARNING)
+        std::printf("  [host %s] %s\n", name, message);
 }
 
-const void *host_get_extension(const clap_host_t *, const char *)
+// The one host extension this harness provides: logging. Exposing it exercises
+// the plugin's host-log path, which is how a real host surfaces plugin
+// complaints. Everything else stays null on purpose.
+clap_host_log_t g_host_log{};
+bool g_host_log_ready = false;
+
+const void *host_get_extension(const clap_host_t *, const char *id)
 {
-    // Deliberately advertise nothing: the plugin must cope with a bare host.
+    if (id && !std::strcmp(id, CLAP_EXT_LOG)) {
+        if (!g_host_log_ready) {
+            g_host_log.log = host_log;
+            g_host_log_ready = true;
+        }
+        if (verbose_log) std::printf("  [host] get_extension(%s) -> log\n", id);
+        return &g_host_log;
+    }
+    if (verbose_log) std::printf("  [host] get_extension(%s) -> null\n", id ? id : "(null)");
     return nullptr;
 }
 
@@ -90,6 +107,7 @@ int main(int argc, char **argv)
 
     const char *path = (argc > 1) ? argv[1] : "build/bassel.clap";
     const bool verbose = argc > 2 && std::strcmp(argv[2], "-v") == 0;
+    verbose_log = verbose;
 
     HMODULE mod = LoadLibraryA(path);
     if (!mod) {
@@ -283,11 +301,58 @@ int main(int argc, char **argv)
     std::printf("\nrender: %zu frames, peak %.4f, rms %.5f, finite=%s\n", frames_total, peak, rms,
                 all_finite ? "yes" : "NO");
 
-    // State round-trip.
+    // State round-trip. A memory stream is enough to prove the format works, and
+// unlike checking "the extension exists" it would catch a broken serialiser.
     const auto *state = static_cast<const clap_plugin_state_t *>(
         plugin->get_extension(plugin, CLAP_EXT_STATE));
     if (state) {
-        std::printf("state extension present (save/load implemented)\n");
+        std::printf("state extension present\n");
+
+        // Provide a memory-backed stream pair.
+        struct MemStream {
+            clap_ostream_t out{};
+            clap_istream_t in{};
+            std::vector<char> data;
+            std::size_t pos = 0;
+        } mem;
+
+        mem.out.ctx = &mem;
+        mem.out.write = [](const clap_ostream_t *s, const void *buf, std::uint64_t size) -> std::int64_t {
+            auto *m = static_cast<MemStream *>(s->ctx);
+            const auto *p = static_cast<const char *>(buf);
+            m->data.insert(m->data.end(), p, p + size);
+            return static_cast<std::int64_t>(size);
+        };
+        mem.in.ctx = &mem;
+        mem.in.read = [](const clap_istream_t *s, void *buf, std::uint64_t size) -> std::int64_t {
+            auto *m = static_cast<MemStream *>(s->ctx);
+            const std::size_t avail = m->data.size() - m->pos;
+            const std::size_t n = (size < avail) ? static_cast<std::size_t>(size) : avail;
+            std::memcpy(buf, m->data.data() + m->pos, n);
+            m->pos += n;
+            return static_cast<std::int64_t>(n);
+        };
+
+        const bool saved = state->save(plugin, &mem.out);
+        std::printf("state save: %s (%zu bytes)\n", saved ? "ok" : "failed", mem.data.size());
+
+        mem.pos = 0;
+        const bool loaded = saved && state->load(plugin, &mem.in);
+        std::printf("state load: %s\n", loaded ? "ok" : "failed");
+        if (!saved || !loaded) {
+            std::printf("state round-trip FAILED\n");
+            return 1;
+        }
+
+        // A truncated stream must be rejected, not silently accepted.
+        mem.pos = 0;
+        mem.data.resize(4);
+        const bool rejected = state->load(plugin, &mem.in);
+        std::printf("truncated state rejected: %s\n", rejected ? "NO (bug)" : "yes");
+        if (rejected) {
+            std::printf("state validation FAILED\n");
+            return 1;
+        }
     }
 
     const auto *latency =

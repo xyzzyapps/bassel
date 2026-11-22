@@ -65,12 +65,6 @@ void draw_slider(const UiRect &slot, float normalised, bool hovered, bool active
                (active ? 8.0f : 6.5f) * scale, kInk);
 }
 
-const char *param_label(core::ParamId id)
-{
-    const core::ParamInfo *info = core::param_info(id);
-    return info ? info->name : "?";
-}
-
 } // namespace
 
 Gui::Gui() = default;

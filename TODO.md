@@ -1,70 +1,72 @@
 # bassel — task list
 
 Approved decisions:
-- CLAP instrument, C11, ucrt64 gcc (MinGW) toolchain.
+- CLAP instrument, C++20, ucrt64 g++ toolchain.
 - GUI: raylib 5.5.0 static (GLFW + OpenGL 3.3), embedded child window via `SetParent`.
 - One raylib GUI per process (raylib is process-global). Additional instances report no GUI.
-- CLAP headers vendored to `third_party/clap`.
+- CLAP headers vendored to `third_party/clap`. Namespaces for isolation.
+- Idle display shows a static reference-style mode; live animation when struck.
 
 ## Phase 0 — feasibility probes  (results: docs/probes.md)
 - [x] P0.1 Compile+link raylib with ucrt64 gcc. BLOCKED by import-lib GLFW; solved with generated IAT shim.
 - [x] P0.2 `InitWindow(hidden) -> GetWindowHandle -> SetParent(child)` embed + resize verified.
+- [x] P0.3 Plugin DLL exports only `clap_entry`; imports only system DLLs.
 - [x] P0.4 `TakeScreenshot` unusable; use `LoadImageFromScreen` + `ExportImage`.
-- [ ] P0.3 Verify CLAP DLL exports only `clap_entry` with ucrt64 gcc.
 - [x] P0.5 Record process-global single-GUI constraint.
 
-## Phase 0b — new work discovered during probes (needs approval)
-- [ ] P0b.1 CMake-time step that copies CLAP headers, and generates
-      `build/gen/shim_glfw_iat.c` from `nm libraylib.a` (73 `__imp_glfw*` slots).
-- [ ] P0b.2 `gui/platform.h` opaque-handle boundary enforcing the
-      raylib/windows.h translation-unit split.
-- [ ] P0b.3 Vendor `libraylib.a`, `libglfw3.a`, `raylib.h`, `rlgl.h`, `raymath.h`,
-      `GLFW/` headers under `third_party/` so the build is self-contained and
-      does not read outside the working directory.
-
 ## Phase 1 — scaffolding
-- [ ] 1.1 Vendor CLAP headers (MIT) into `third_party/clap/include/clap`.
-- [ ] 1.2 `CMakeLists.txt`: `bassel` shared lib named `bassel.clap`, `bassel_host`, `bassel_standalone`, `render_wav`, `bassel_tests`.
-- [ ] 1.3 `SPEC.md` skeleton, `README.md`, `.gitignore`, `git init`.
+- [x] 1.1 Vendor CLAP 1.2.10 (MIT) into `third_party/clap`.
+- [x] 1.2 CMake: `bassel.clap`, `bassel_host`, `bassel_standalone`, `render_wav`, tests.
+- [x] 1.3 `.gitignore`, `git init`.
 
-## Phase 2 — core (leaf functions, no OS/GL)
-- [ ] 2.1 `log.c`: levels, timestamped file log (`BASSEL_LOG_FILE`, default `%TEMP%\bassel.log`), OutputDebugString mirror.
-- [ ] 2.2 `bessel.c`: `J_n(x)` via series + recurrence, zero finder `j(n,m)`, memo table.
-- [ ] 2.3 `membrane.c`: mesh generator (radial x angular grid), vertex positions/normals/colormap for a modal superposition.
-- [ ] 2.4 `synth.c`: modal bank (rotating phasor per mode), strike excitation weighted by `J_n(j_nm r_s)cos(n phi_s)`, per-mode decay, pitch-drop env, DC block, tanh safety.
-- [ ] 2.5 `params.c`: param table with ranges/text mapping, note-name formatting, value<->normalized.
-- [ ] 2.6 `snapshot.c`: seqlock snapshot of mode amplitudes/energy/strike for the GUI.
+## Phase 2 — core
+- [x] 2.1 `log`: levelled timestamped file log, OutputDebugString mirror.
+- [x] 2.2 `bessel`: J_n (series / asymptotic / recurrence), zeros by scan+bisect.
+- [x] 2.3 `membrane`: mode table, normalised radial basis, strike excitation.
+- [x] 2.4 `synth`: 24-mode phasor bank, beater burst, pitch drop, DC block, choke.
+- [x] 2.5 `params`: 7 params, normalised mapping, note-name text.
+- [x] 2.6 seqlock snapshot for the GUI.
 
 ## Phase 3 — plugin
-- [ ] 3.1 `plugin.c`: descriptor, factory, init/destroy/activate/process/reset, stem export.
-- [ ] 3.2 params extension (`clap_plugin_params`), PARAM_VALUE event handling.
-- [ ] 3.3 audio ports (0 in, 1 stereo out), note ports (clap dialect), latency.
-- [ ] 3.4 state extension (versioned blob: params + view settings).
-- [ ] 3.5 GUI extension + timer support; process-global single-GUI guard; embed/floating.
+- [x] 3.1 `plugin.cpp`: descriptor, factory, lifecycle, stem process.
+- [x] 3.2 params extension + PARAM_VALUE handling.
+- [x] 3.3 audio ports (0 in, 1 stereo out), note ports, latency.
+- [x] 3.4 state extension (versioned blob; truncation rejected).
+- [x] 3.5 GUI extension + timer support; single-GUI guard; embed/floating.
 
-## Phase 4 — GUI (raylib)
-- [ ] 4.1 `gui.c`: hidden GLFW window, `SetParent` embed, floating mode, DPI/size, vsync, teardown order.
-- [ ] 4.2 `render.c`: 3D surface with diverging blue/white/pink colormap, black wireframe, lit shading, MATLAB-style axes box + ticks + labels, orthographic-ish camera matching reference.
-- [ ] 4.3 camera orbit/zoom/pan + reset.
-- [ ] 4.4 widgets: rotary knob, slider, hit-testing state machine, text labels via raylib font.
-- [ ] 4.5 main-thread frame loop (timer callback -> render one frame), FPS/frame-time logging.
+## Phase 4 — GUI
+- [x] 4.1 Window create, embed, floating, resize, teardown.
+- [x] 4.2 Surface: diverging colormap, wireframe, axes box, render-to-texture.
+- [x] 4.3 Camera orbit / pan / zoom / reset.
+- [x] 4.4 Sliders with hit-testing state machine.
+- [x] 4.5 Frame loop via host timer; idle/live crossfade.
 
-## Phase 5 — tools
-- [ ] 5.1 `tools/host.c`: headless CLAP loader; list params, strike a note, dump stats/NaN scan.
-- [ ] 5.2 `tools/standalone.c`: same GUI in a normal window; `--shot out.png` screenshot for visual diff.
-- [ ] 5.3 `tools/render_wav.c`: offline render to WAV (note + velocity + duration).
+## Phase 5 — playability
+- [x] 5.1 On-screen two-octave piano, mouse + drag glissando.
+- [x] 5.2 Computer keyboard mapping, Z/X transpose, space choke.
+- [x] 5.3 Standalone with real audio device (lock-free param/note queues).
+- [x] 5.4 Headless screenshot mode.
 
-## Phase 6 — tests
-- [ ] 6.1 Bessel zeros vs 2.4048, 3.8317, 5.1356, 5.5201, 8.6537 (tolerance 1e-6).
-- [ ] 6.2 `J_n` vs closed forms at sampled points; symmetry/normalization checks.
-- [ ] 6.3 Mesh: vertex counts, normals unit length, rim displacement zero.
-- [ ] 6.4 Synth: 10 s stability, no NaN/inf, peak bounded, silence after 30 s.
-- [ ] 6.5 Tuning: DFT peak of rendered note within 5 cents of target; note-name text round-trip.
-- [ ] 6.6 Snapshot: GUI sees monotonic energy decay, seqlock torn-read check under stress.
+## Phase 6 — tools
+- [x] 6.1 `bassel_host`: enumerate, activate, strike, render, NaN scan, state round-trip.
+- [x] 6.2 `render_wav`: offline render with peak/RMS report.
 
-## Phase 7 — docs & verification
-- [ ] 7.1 `SPEC.md` with architecture diagrams, DSP math, GUI contract, params.
-- [ ] 7.2 `README.md` build/run/install instructions.
-- [ ] 7.3 Screenshot in `docs/` compared against reference image.
-- [ ] 7.4 Format + warnings clean (`-Wall -Wextra`), run tests.
-- [ ] 7.5 Git commit.
+## Phase 7 — tests
+- [x] 7.1 Bessel zeros vs reference to 1e-9; roots are roots.
+- [x] 7.2 Membrane: ratios, rim vanish, normalisation, excitation.
+- [x] 7.3 Synth: 10 s stability, exact tuning (0.00 cents), decay, choke, velocity.
+- [x] 7.4 Params: round-trip, clamping, text, note names, cents.
+- [x] 7.5 UI: band stacking, slot hits, piano tiling, black-key shadowing, key map.
+- [x] 7.6 Display: blend targets, hysteresis, no snap.
+
+## Phase 8 — docs & verification
+- [x] 8.1 `SPEC.md` with architecture diagrams, DSP maths, contracts.
+- [x] 8.2 `README.md` build/run/play instructions.
+- [x] 8.3 Screenshots in `docs/` compared with the reference image.
+- [x] 8.4 Warnings clean (`-Wall -Wextra`), 6/6 test suites pass.
+- [x] 8.5 Git commits.
+
+## Known gaps (deliberately not done)
+- Velocity from the computer keyboard is a fixed 1.0.
+- macOS / Linux GUI backends.
+- MIDI learn.
