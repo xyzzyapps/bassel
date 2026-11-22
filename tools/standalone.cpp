@@ -15,6 +15,7 @@
 #include "core/params.hpp"
 #include "core/synth.hpp"
 #include "gui/gui.hpp"
+#include "core/presets.hpp"
 #include "standalone_audio.hpp"
 
 #include <atomic>
@@ -152,6 +153,33 @@ void note_on(void *user, int midi_note, float velocity)
 
 void note_off(void *, int) {}
 
+int preset_index(void *user)
+{
+    // Report which preset the current loading matches, so the selector highlights
+    // correctly even after a manual edit lands on another instrument's values.
+    auto *app = static_cast<App *>(user);
+    const auto &synth = app->source.synth();
+    core::Loading l;
+    l.load_radius = synth.param(core::ParamId::LoadRadius);
+    l.density_ratio = synth.param(core::ParamId::LoadDensity);
+    return core::preset_index_for_loading(l);
+}
+
+void apply_preset(void *user, int index)
+{
+    auto *app = static_cast<App *>(user);
+    if (index < 0 || index >= core::preset_count()) return;
+    const core::Preset &p = core::presets()[index];
+    app->source.synth().apply_preset(p.name);
+
+    // Push every applied value back into the GUI's mirrored normalised array or
+    // the sliders will not follow the preset.
+    for (int i = 0; i < core::kParamCount; ++i) {
+        const auto id = static_cast<core::ParamId>(i);
+        app->source.set_param(id, core::param_to_normalised(id, app->source.synth().param(id)));
+    }
+}
+
 void usage()
 {
     std::printf(
@@ -247,6 +275,8 @@ int main(int argc, char **argv)
     cb.closed = closed;
     cb.note_on = note_on;
     cb.note_off = note_off;
+    cb.apply_preset = apply_preset;
+    cb.preset_index = preset_index;
 
     if (!app->gui.create(nullptr, 980, 700, cb)) {
         std::fprintf(stderr, "gui create failed: %s\n", app->gui.last_error());

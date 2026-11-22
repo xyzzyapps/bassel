@@ -40,7 +40,9 @@ add_library(bassel_core STATIC
   src/core/bessel.cpp
   src/core/log.cpp
   src/core/membrane.cpp
+  src/core/loading.cpp
   src/core/params.cpp
+  src/core/presets.cpp
   src/core/synth.cpp
 )
 target_include_directories(bassel_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -118,12 +120,12 @@ endif()
 # ---------------------------------------------------------------------------
 enable_testing()
 
-foreach(t bessel synth params membrane ui display plot2d)
+foreach(t bessel synth params membrane ui display plot2d loading presets)
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${t}.cpp)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(test_${t} PRIVATE bassel_core)
-    if(t STREQUAL "ui" OR t STREQUAL "display" OR t STREQUAL "plot2d")
+    if(t STREQUAL "ui" OR t STREQUAL "display" OR t STREQUAL "plot2d" OR t STREQUAL "presets")
       target_link_libraries(test_${t} PRIVATE bassel_gui)
     endif()
     add_test(NAME ${t} COMMAND test_${t})

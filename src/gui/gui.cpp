@@ -1,6 +1,7 @@
 #include "gui/gui.hpp"
 
 #include "core/log.hpp"
+#include "core/presets.hpp"
 
 #include <raylib.h>
 #include <raymath.h>
@@ -382,6 +383,9 @@ void Gui::draw_ui()
                  static_cast<int>(14.0f * s), kInkDim);
     }
 
+    // Instrument selector.
+    draw_presets();
+
     // Control panel.
     draw_round_rect(Rectangle{ui_.panel.x, ui_.panel.y, ui_.panel.w, ui_.panel.h}, 0.06f, kPanel);
     draw_round_outline(Rectangle{ui_.panel.x, ui_.panel.y, ui_.panel.w, ui_.panel.h}, 0.06f, 1.0f,
@@ -450,6 +454,51 @@ void Gui::draw_ui()
     }
 
     draw_keybed();
+}
+
+// Draws the instrument selector. Called from draw_ui so it sits above the
+// parameter panel and below the plot.
+void Gui::draw_presets()
+{
+    const float s = ui_.scale;
+    const Vector2 mouse = GetMousePosition();
+
+    const int count = core::preset_count();
+    const int current = cb_.preset_index ? cb_.preset_index(cb_.user) : -1;
+
+    // Layout is recomputed each frame because the button widths depend on the
+    // labels, and the labels are owned by the core preset table.
+    const char *names[kPresetCapacity];
+    const int n = std::min(count, kPresetCapacity);
+    for (int i = 0; i < n; ++i) names[i] = core::presets()[i].name;
+    ui_layout_presets(ui_, names, n, kPresetCapacity);
+
+    const int hover = ui_preset_at(ui_, n, mouse.x, mouse.y);
+
+    for (int i = 0; i < n; ++i) {
+        const UiRect &r = ui_.preset_button[i];
+        if (r.w <= 0.0f) continue;
+
+        const bool selected = (i == current);
+        const bool hot = (i == hover);
+
+        const Color fill = selected ? rgba(64, 110, 220, 255)
+                                    : (hot ? rgba(236, 240, 252, 255) : kPanel);
+        draw_round_rect(Rectangle{r.x, r.y, r.w, r.h}, 0.30f, fill);
+        draw_round_outline(Rectangle{r.x, r.y, r.w, r.h}, 0.30f, 1.0f,
+                           selected ? rgba(64, 110, 220, 255) : rgba(214, 218, 228, 255));
+
+        const int size = static_cast<int>(11.5f * s);
+        const char *label = core::presets()[i].name;
+        const int w = MeasureText(label, size);
+        // Centre the label, clipping rather than overflowing the button.
+        const int tx = static_cast<int>(r.x + std::max(4.0f, (r.w - w) * 0.5f));
+        DrawText(label, tx, static_cast<int>(r.y + (r.h - size) * 0.5f), size,
+                 selected ? WHITE : kInkDim);
+    }
+
+    if (hover >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && cb_.apply_preset)
+        cb_.apply_preset(cb_.user, hover);
 }
 
 void Gui::draw_tabs()

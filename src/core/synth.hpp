@@ -8,9 +8,11 @@
 
 #include "core/membrane.hpp"
 #include "core/params.hpp"
+#include "core/presets.hpp"
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 
 namespace bassel::core {
 
@@ -36,9 +38,16 @@ public:
     void set_sample_rate(double sr);
     double sample_rate() const { return sample_rate_; }
 
+    // Applies a named instrument preset. Returns false if the name is unknown.
+    // This is the entry point the GUI's preset selector uses.
+    bool apply_preset(const char *name);
+
     // Retunes to the given fundamental. Safe to call between blocks.
     void set_tuning_hz(double hz);
     double tuning_hz() const { return tuning_hz_; }
+
+    // The current loading, derived from the two loading parameters.
+    Loading loading() const;
 
     // Sets a parameter by id from its physical value.
     void set_param(ParamId id, double value);
@@ -78,6 +87,18 @@ private:
     double weight_[kModeN] = {}; // radiated weight of the mode
     double amp_[kModeN] = {};    // initial amplitude from the last strike
     double freq_[kModeN] = {};
+
+    // Mode layout for the current loading. `ratios_` are the partial ratios the
+    // loaded membrane actually produces, replacing the plain Bessel-zero ratios;
+    // `shapes_` is the matching (n, m) pair for the renderer and the Bessel tab.
+    //
+    // Recomputed only when the loading parameters change, because solving the
+    // composite membrane takes milliseconds and must never happen in the audio
+    // callback.
+    double ratios_[kModeN] = {};
+    Mode shapes_[kModeN] = {};
+    double load_radius_cached_ = -1.0;
+    double load_density_cached_ = -1.0;
 
     double params_[kParamCount] = {};
 

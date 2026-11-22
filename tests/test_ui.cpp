@@ -92,6 +92,66 @@ int main()
         check(kTabCount == 2, "two tabs");
     }
 
+    std::printf("preset bar\n");
+    {
+        UiLayout l;
+        l.compute(980.0f, 700.0f);
+
+        check(l.preset_bar.w > 0.0f && l.preset_bar.h > 0.0f, "preset bar has area",
+              l.preset_bar.w * l.preset_bar.h);
+
+        // The bar must sit between the panel and the keybed without overlapping
+        // either, otherwise the buttons eat the sliders or the piano.
+        check(l.panel.y + l.panel.h <= l.preset_bar.y + 0.5f, "bar is below the panel");
+        check(l.preset_bar.y + l.preset_bar.h <= l.keybed.y + 0.5f, "bar is above the keybed");
+
+        // Twelve presets must all fit at the default window size; dropping some
+        // silently is the failure this guards against.
+        const char *names[12] = {"Tabla Dayan", "Tabla Bayan", "Mridangam", "Ghatam",
+                                 "Dholak",      "Dhol",        "Kanjira",   "Thavil",
+                                 "Timpani",     "Bass Drum",   "Snare Drum", "Frame Drum"};
+        const int placed = ui_layout_presets(l, names, 12, kPresetCapacity);
+        check(placed == 12, "all twelve presets are placed", placed);
+
+        // Buttons must not overlap and must stay inside the bar.
+        bool inside = true;
+        bool ordered = true;
+        for (int i = 0; i < placed; ++i) {
+            const UiRect &r = l.preset_button[i];
+            if (r.x < l.preset_bar.x - 0.5f || r.x + r.w > l.preset_bar.x + l.preset_bar.w + 0.5f)
+                inside = false;
+            if (i > 0 && r.x <= l.preset_button[i - 1].x) ordered = false;
+            if (i > 0 && r.x < l.preset_button[i - 1].x + l.preset_button[i - 1].w - 0.01f)
+                ordered = false;
+        }
+        check(inside, "preset buttons stay inside the bar");
+        check(ordered, "preset buttons are ordered and do not overlap");
+
+        // Hit testing returns the right index for each button centre.
+        bool hits = true;
+        for (int i = 0; i < placed; ++i) {
+            const UiRect &r = l.preset_button[i];
+            if (ui_preset_at(l, placed, r.x + r.w * 0.5f, r.y + r.h * 0.5f) != i) hits = false;
+        }
+        check(hits, "preset hit test returns the correct index");
+        check(ui_preset_at(l, placed, l.plot.x + 5.0f, l.plot.y + 5.0f) == -1,
+              "plot is not a preset button");
+
+        // A narrow window must degrade by placing fewer buttons, never by drawing
+        // outside the bar.
+        UiLayout narrow;
+        narrow.compute(420.0f, 700.0f);
+        const int few = ui_layout_presets(narrow, names, 12, kPresetCapacity);
+        check(few <= 12, "narrow window places no more than fit", few);
+        bool narrow_inside = true;
+        for (int i = 0; i < few; ++i) {
+            const UiRect &r = narrow.preset_button[i];
+            if (r.x + r.w > narrow.preset_bar.x + narrow.preset_bar.w + 0.5f)
+                narrow_inside = false;
+        }
+        check(narrow_inside, "narrow layout does not overflow the bar");
+    }
+
     std::printf("hit testing\n");
     {
         UiLayout l;

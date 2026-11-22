@@ -8,7 +8,7 @@ namespace bassel::core {
 namespace {
 
 const ParamInfo kParams[kParamCount] = {
-    {ParamId::Tune, "tune", "Tune", "Hz", 30.0, 220.0, 55.0, false,
+    {ParamId::Tune, "tune", "Tune", "Hz", 30.0, 400.0, 55.0, false,
      ParamInfo::Curve::NoteName},
     {ParamId::Decay, "decay", "Decay", "s", 0.05, 12.0, 2.20, false,
      ParamInfo::Curve::Logarithmic},
@@ -25,6 +25,10 @@ const ParamInfo kParams[kParamCount] = {
     {ParamId::StickHeight, "stick_height", "Stick Height", "%", 0.0, 1.0, 0.55, false,
      ParamInfo::Curve::Linear},
     {ParamId::StickTilt, "stick_tilt", "Stick Tilt", "deg", 0.0, 85.0, 58.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::LoadRadius, "load_radius", "Syahi Size", "%", 0.0, 0.95, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::LoadDensity, "load_density", "Syahi Mass", "x", 1.0, 60.0, 1.0, false,
      ParamInfo::Curve::Linear},
     {ParamId::Gain, "gain", "Gain", "dB", -24.0, 12.0, -3.0, false,
      ParamInfo::Curve::Linear},

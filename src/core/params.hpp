@@ -17,6 +17,8 @@ enum class ParamId : std::uint32_t {
     StickAzimuth,  // angle around the head where the stick sits, degrees
     StickHeight,   // how far the stick is held above the head
     StickTilt,     // stick lean away from vertical, degrees
+    LoadRadius,    // radius of the loaded patch (syahi) as a fraction of the head
+    LoadDensity,   // density of the patch relative to the skin
     Gain,
     Count
 };

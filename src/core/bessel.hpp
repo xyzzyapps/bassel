@@ -1,19 +1,25 @@
 // Bessel functions of the first kind and the zeros that define circular
-// membrane modes. Pure functions, no state outside a private cache.
+// membrane modes.
+//
+// Note on the second kind: the loaded-membrane model needs a second independent
+// solution outside the patch, which is conventionally J_n and Y_n. Y_n has no
+// simple closed form at integer order, and a hand-rolled series for it is easy to
+// get subtly wrong (it was, twice). So loading.cpp does not use Y at all: it takes
+// the inner solution from J_n analytically and integrates the Bessel equation
+// outward from the patch edge numerically. That is simpler to verify and its
+// unloaded limit provably reproduces the J zeros.
 #pragma once
 
 namespace bassel::core {
 
 // J_n(x) for integer order n >= 0 and any real x.
-// Accurate to near double precision; uses the power series for |x| <= 32 and a
-// Hankel asymptotic expansion beyond that.
 double bessel_j(int n, double x);
 
 // J_n'(x).
 double bessel_j_prime(int n, double x);
 
 // The m-th positive zero of J_n, i.e. j_{n,m} with m >= 1.
-// These are the radial eigenvalues of a drum head clamped at the rim:
+// These are the radial eigenvalues of a head clamped at the rim with NO loading:
 // the (n,m) mode's frequency is c * j_{n,m} / radius.
 double bessel_zero(int n, int m);
 

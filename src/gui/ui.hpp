@@ -18,6 +18,9 @@ struct UiRect {
     }
 };
 
+// Maximum number of preset buttons the layout can hold.
+inline constexpr int kPresetCapacity = 16;
+
 // On-screen piano. Two octaves starting at the drum's lowest useful note.
 inline constexpr int kWhiteKeyCount = 15;  // C .. C over two octaves
 inline constexpr int kOctavesShown = 2;
@@ -32,6 +35,9 @@ struct UiLayout {
     UiRect tabs;                 // tab strip above the plot
     UiRect tab_button[2];        // Membrane, Bessel
     UiRect panel;                // control strip in the middle
+    UiRect preset_bar;           // instrument selector above the panel
+    UiRect preset_button[kPresetCapacity]; // one per preset, laid out in order
+    int preset_rows = 0;
     UiRect keybed;               // the piano along the bottom
     UiRect slot[kSlots];         // one per parameter, left to right
     UiRect reset_view;           // small "reset camera" button
@@ -84,5 +90,12 @@ inline constexpr const char *kTabTitles[kTabCount] = {"Membrane", "Bessel"};
 
 // Hit test for the tab strip: returns the tab index under (x, y), or -1.
 int ui_tab_at(const UiLayout &layout, float x, float y);
+
+// Lays out the preset buttons for `count` presets across the preset bar.
+// Returns the number of buttons actually placed (never more than capacity).
+int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int capacity);
+
+// Hit test for the preset bar: returns the preset index under (x, y), or -1.
+int ui_preset_at(const UiLayout &layout, int count, float x, float y);
 
 } // namespace bassel::gui

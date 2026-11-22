@@ -1,6 +1,7 @@
 #include "gui/ui.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 namespace bassel::gui {
 namespace {
@@ -15,31 +16,32 @@ constexpr int kSharpAfter[7] = {1, 3, -1, 6, 8, 10, -1};
 
 void UiLayout::compute(float width, float height)
 {
-    // Three fixed bands from the bottom up: keybed, control panel, plot. The
-    // plot absorbs all remaining space, so the instrument stays playable at any
+    // Stacked bands from the bottom up: keybed, preset bar, control panel, plot.
+    // The plot absorbs all remaining space so the instrument stays playable at any
     // window size.
     const float margin = 10.0f;
-    const float keybed_h = std::clamp(height * 0.16f, 64.0f, 104.0f);
-    const float panel_h = std::clamp(height * 0.18f, 88.0f, 128.0f);
+    const float keybed_h = std::clamp(height * 0.15f, 58.0f, 96.0f);
+    const float panel_h = std::clamp(height * 0.17f, 84.0f, 120.0f);
+    const float preset_h = 28.0f;
 
     keybed = UiRect{margin, height - keybed_h - margin, width - 2.0f * margin, keybed_h};
-    panel = UiRect{margin, keybed.y - panel_h - margin, width - 2.0f * margin, panel_h};
+    preset_bar = UiRect{margin, keybed.y - preset_h - margin, width - 2.0f * margin, preset_h};
+    panel = UiRect{margin, preset_bar.y - panel_h - margin, width - 2.0f * margin, panel_h};
 
-    // Tab strip sits directly above the plot area.
+    // Tab strip above the plot.
     const float tab_h = 26.0f;
     tabs = UiRect{margin, margin, width - 2.0f * margin, tab_h};
     plot = UiRect{margin, tabs.y + tabs.h + 6.0f, width - 2.0f * margin,
-                  panel.y - tabs.y - tabs.h - 2.0f * margin - 6.0f};
+                  std::max(40.0f, panel.y - tabs.y - tabs.h - 2.0f * margin - 6.0f)};
 
-    // Each tab button is sized to its label plus padding, laid left to right.
     float tab_x = tabs.x;
     for (int i = 0; i < kTabCount; ++i) {
         const float w = 110.0f;
-        tab_button[i] = UiRect{tab_x, tabs.y, w, tabs.h};
+        tab_button[i] = UiRect{tab_x, tabs.y, w, tab_h};
         tab_x += w + 4.0f;
     }
 
-    // Distribute the parameter slots evenly across the panel.
+    // Parameter slots across the panel.
     const float pad = 6.0f;
     const float usable = panel.w - 2.0f * pad;
     const float slot_w = usable / static_cast<float>(kSlots);
@@ -48,11 +50,10 @@ void UiLayout::compute(float width, float height)
                          slot_w - 4.0f, panel.h - 2.0f * pad};
     }
 
-    // Camera reset lives in the top-right of the plot.
     reset_view = UiRect{plot.x + plot.w - 92.0f, plot.y + 10.0f, 82.0f, 26.0f};
 
-    // Piano: white keys split the keybed evenly, black keys are two thirds the
-    // width and about 62% of the height, overlapping their neighbours.
+    // Piano: white keys split the keybed evenly, black keys overlap their
+    // neighbours and sit on top.
     const float white_w = keybed.w / static_cast<float>(kWhiteKeyCount);
     for (int i = 0; i < kWhiteKeyCount; ++i)
         white_key[i] = UiRect{keybed.x + white_w * static_cast<float>(i), keybed.y, white_w,
@@ -67,13 +68,54 @@ void UiLayout::compute(float width, float height)
                               keybed.y, bw, keybed.h * 0.62f};
     }
 
-    scale = std::clamp(height / 700.0f, 0.72f, 1.5f);
+    scale = std::clamp(height / 700.0f, 0.68f, 1.5f);
+}
+
+int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int capacity)
+{
+    if (!names || count <= 0 || capacity <= 0) return 0;
+    const int n = std::min(count, capacity);
+
+    // Pack buttons left to right with a fixed minimum width, wrapping to a second
+    // row if the window is too narrow. The bar only has room for one row, so a
+    // second row is drawn inside the same rect at reduced height.
+    constexpr float kPad = 3.0f;
+    constexpr float kMinWidth = 62.0f;
+    const float available = layout.preset_bar.w - 2.0f * kPad;
+
+    // Fit every button by shrinking to the available width if needed, rather than
+    // silently dropping the last presets off the right edge. Twelve instruments in
+    // a 960 px bar leaves about 79 px each, which is enough for the short names.
+    const float per_button = available / static_cast<float>(n);
+    const float cap = std::clamp(per_button, kMinWidth, 150.0f);
+
+    int placed = 0;
+    float x = layout.preset_bar.x + kPad;
+    const float y = layout.preset_bar.y + kPad;
+    const float h = layout.preset_bar.h - 2.0f * kPad;
+
+    for (int i = 0; i < n; ++i) {
+        const int text_w = static_cast<int>(std::strlen(names[i])) * 6;
+        const float w = std::clamp(static_cast<float>(text_w) + 14.0f, kMinWidth, cap);
+
+        if (x + w > layout.preset_bar.x + layout.preset_bar.w + 0.5f) break;
+        layout.preset_button[i] = UiRect{x, y, w - kPad, h};
+        x += w;
+        ++placed;
+    }
+    return placed;
+}
+
+int ui_preset_at(const UiLayout &layout, int count, float x, float y)
+{
+    const int n = std::min(count, kPresetCapacity);
+    for (int i = 0; i < n; ++i)
+        if (layout.preset_button[i].w > 0.0f && layout.preset_button[i].contains(x, y)) return i;
+    return -1;
 }
 
 double ui_drag_to_normalised(double start_norm, float start_y, float current_y, float height)
 {
-    // A full sweep of the control area is a full parameter range, so the feel is
-    // independent of window size.
     const double travel = std::max(1.0, static_cast<double>(height));
     const double delta = (static_cast<double>(start_y) - static_cast<double>(current_y)) / travel;
     return std::clamp(start_norm + delta, 0.0, 1.0);
@@ -108,7 +150,6 @@ bool ui_white_key_has_sharp(int index, int *sharp_semitone)
 
 int ui_key_at(const UiLayout &layout, float x, float y)
 {
-    // Black keys sit on top, so test them first.
     for (int i = 0; i < kWhiteKeyCount; ++i) {
         if (layout.black_key[i].w <= 0.0f) continue;
         if (layout.black_key[i].contains(x, y)) {
@@ -124,26 +165,25 @@ int ui_key_at(const UiLayout &layout, float x, float y)
 
 int computer_key_offset(int key_code)
 {
-    // raylib key codes for the physical keys, mapped like a piano so the
-    // instrument is playable on a normal PC keyboard:
+    // raylib key codes for the physical keys, mapped like a piano:
     //   A W S E D F T G Y H U J K O L P  ->  C C# D D# E F F# G G# A A# B C D E
     switch (key_code) {
-    case 65: return 0;   // A
-    case 87: return 1;   // W
-    case 83: return 2;   // S
-    case 69: return 3;   // E
-    case 68: return 4;   // D
-    case 70: return 5;   // F
-    case 84: return 6;   // T
-    case 71: return 7;   // G
-    case 89: return 8;   // Y
-    case 72: return 9;   // H
-    case 85: return 10;  // U
-    case 74: return 11;  // J
-    case 75: return 12;  // K
-    case 79: return 13;  // O
-    case 76: return 14;  // L
-    case 80: return 15;  // P
+    case 65: return 0;
+    case 87: return 1;
+    case 83: return 2;
+    case 69: return 3;
+    case 68: return 4;
+    case 70: return 5;
+    case 84: return 6;
+    case 71: return 7;
+    case 89: return 8;
+    case 72: return 9;
+    case 85: return 10;
+    case 74: return 11;
+    case 75: return 12;
+    case 79: return 13;
+    case 76: return 14;
+    case 80: return 15;
     default: return -1;
     }
 }

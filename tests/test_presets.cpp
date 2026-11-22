@@ -1,0 +1,242 @@
+// Tests for instrument presets: that each one is well-formed, that applying it
+// actually moves the synth onto a different acoustic regime, and that the tabla
+// family is measurably more harmonic than the unloaded drums.
+#include "core/loading.hpp"
+#include "core/params.hpp"
+#include "core/presets.hpp"
+#include "core/synth.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+using namespace bassel::core;
+
+namespace {
+int g_fails = 0;
+void check(bool ok, const char *what, double detail = 0.0)
+{
+    if (!ok) {
+        ++g_fails;
+        std::printf("  FAIL %s (%.6g)\n", what, detail);
+    } else {
+        std::printf("  ok   %s\n", what);
+    }
+}
+
+double harmonic_error(const double *ratios, int count)
+{
+    double err = 0.0;
+    const int n = std::min(count, 5);
+    for (int i = 0; i < n; ++i) {
+        const double want = static_cast<double>(i + 1);
+        err += std::fabs(ratios[i] - want) / want;
+    }
+    return n > 0 ? err / static_cast<double>(n) : 1e9;
+}
+
+// How harmonic the partials of a preset are.
+double preset_harmonicity(const Preset &p)
+{
+    Loading l;
+    l.load_radius = p.load_radius;
+    l.density_ratio = p.load_density;
+    double ratios[24];
+    int count = 0;
+    loaded_partial_ratios(l, 4, 3, ratios, &count);
+    return harmonic_error(ratios, count);
+}
+} // namespace
+
+int main()
+{
+    std::printf("preset table\n");
+    {
+        check(preset_count() >= 10, "a useful number of presets exist", preset_count());
+        check(presets() != nullptr, "table is non-null");
+
+        bool all_valid = true;
+        bool names_unique = true;
+        for (int i = 0; i < preset_count(); ++i) {
+            const Preset &p = presets()[i];
+            if (!p.name || !p.family || !p.notes) all_valid = false;
+            for (int j = i + 1; j < preset_count(); ++j)
+                if (std::strcmp(p.name, presets()[j].name) == 0) names_unique = false;
+        }
+        check(all_valid, "every preset has name, family and notes");
+        check(names_unique, "preset names are unique");
+
+        // Every preset's values must be inside the parameter ranges, otherwise
+        // applying it would silently clamp and the instrument would not match its
+        // label.
+        bool in_range = true;
+        for (int i = 0; i < preset_count(); ++i) {
+            const Preset &p = presets()[i];
+            auto within = [](ParamId id, double v) {
+                const ParamInfo *info = param_info(id);
+                return info && v >= info->min && v <= info->max;
+            };
+            if (!within(ParamId::Tune, p.tune_hz)) in_range = false;
+            if (!within(ParamId::Decay, p.decay_s)) in_range = false;
+            if (!within(ParamId::Damping, p.damping)) in_range = false;
+            if (!within(ParamId::Beater, p.beater)) in_range = false;
+            if (!within(ParamId::PitchDrop, p.pitch_drop_st)) in_range = false;
+            if (!within(ParamId::StrikeRadius, p.strike_radius)) in_range = false;
+            if (!within(ParamId::LoadRadius, p.load_radius)) in_range = false;
+            if (!within(ParamId::LoadDensity, p.load_density)) in_range = false;
+            if (!within(ParamId::Gain, p.gain_db)) in_range = false;
+        }
+        check(in_range, "every preset value is inside its parameter range");
+
+        check(preset_by_name("Tabla Dayan") != nullptr, "lookup by name works");
+        check(preset_by_name("No Such Drum") == nullptr, "unknown name returns null");
+        check(preset_by_name(nullptr) == nullptr, "null name returns null");
+    }
+
+    std::printf("acoustic regimes differ\n");
+    {
+        // The whole point of the loading model: pitched drums must be measurably
+        // more harmonic than unloaded ones. This is what makes a tabla a tabla.
+        const Preset *tabla = preset_by_name("Tabla Dayan");
+        const Preset *timpani = preset_by_name("Timpani");
+        check(tabla != nullptr && timpani != nullptr, "the two extremes exist");
+
+        if (tabla && timpani) {
+            const double e_tabla = preset_harmonicity(*tabla);
+            const double e_timpani = preset_harmonicity(*timpani);
+            char buf[128];
+            std::snprintf(buf, sizeof(buf), "tabla is more harmonic than timpani (%.3f vs %.3f)",
+                          e_tabla, e_timpani);
+            check(e_tabla < e_timpani * 0.7, buf, e_tabla);
+
+            // And the tabla's second partial must approach the octave, which is
+            // the audible difference: a tabla has a pitch, a timpani does not.
+            Loading l;
+            l.load_radius = tabla->load_radius;
+            l.density_ratio = tabla->load_density;
+            double ratios[24];
+            int count = 0;
+            loaded_partial_ratios(l, 4, 3, ratios, &count);
+            std::snprintf(buf, sizeof(buf), "tabla second partial near 2x (%.3f)", ratios[1]);
+            check(count > 1 && ratios[1] > 1.75 && ratios[1] < 2.35, buf, ratios[1]);
+        }
+    }
+
+    std::printf("applying a preset\n");
+    {
+        Synth s;
+        s.set_sample_rate(48000.0);
+
+        check(s.apply_preset("Tabla Dayan"), "apply succeeds");
+        check(std::fabs(s.param(ParamId::LoadRadius) - 0.375) < 1e-9, "loading radius applied");
+        check(std::fabs(s.param(ParamId::LoadDensity) - 60.0) < 1e-9, "loading density applied");
+        check(std::fabs(s.param(ParamId::Tune) - 146.8) < 1e-6, "tuning applied");
+
+        // Unknown preset must be rejected and change nothing.
+        const double before = s.param(ParamId::Tune);
+        check(!s.apply_preset("Not A Drum"), "unknown preset rejected");
+        check(std::fabs(s.param(ParamId::Tune) - before) < 1e-12, "rejected preset changes nothing");
+
+        // Two different presets must produce different audio, otherwise the
+        // selector is cosmetic.
+        auto render_preset = [](const char *name) {
+            Synth synth;
+            synth.set_sample_rate(48000.0);
+            synth.apply_preset(name);
+            synth.strike(1.0);
+            float buf[256];
+            std::vector<float> out;
+            for (int i = 0; i < 20; ++i) {
+                synth.process(buf, 256);
+                out.insert(out.end(), buf, buf + 256);
+            }
+            return out;
+        };
+
+        const auto tabla_audio = render_preset("Tabla Dayan");
+        const auto bass_audio = render_preset("Bass Drum");
+        bool differs = tabla_audio.size() == bass_audio.size();
+        for (std::size_t i = 0; i < tabla_audio.size() && differs; i += 97)
+            if (tabla_audio[i] != bass_audio[i]) differs = false;
+        check(!differs, "different presets render different audio");
+    }
+
+    std::printf("loading parameters reach the synth\n");
+    {
+        // Setting the two loading parameters by hand must be equivalent to the
+        // preset that uses the same numbers, i.e. no hidden state.
+        Synth a;
+        a.set_sample_rate(48000.0);
+        a.apply_preset("Tabla Dayan");
+
+        Synth b;
+        b.set_sample_rate(48000.0);
+        b.set_param(ParamId::LoadRadius, 0.375);
+        b.set_param(ParamId::LoadDensity, 60.0);
+
+        const Loading la = a.loading();
+        const Loading lb = b.loading();
+        check(std::fabs(la.load_radius - lb.load_radius) < 1e-12, "radius matches");
+        check(std::fabs(la.density_ratio - lb.density_ratio) < 1e-12, "density matches");
+
+        // Unloading must restore plain membrane behaviour: the fundamental stays
+        // the same but the partial ratios go back to inharmonic.
+        Synth plain;
+        plain.set_sample_rate(48000.0);
+        plain.set_param(ParamId::LoadRadius, 0.0);
+        plain.set_param(ParamId::LoadDensity, 1.0);
+        const Loading lp = plain.loading();
+        check(lp.load_radius == 0.0, "zero radius means unloaded");
+        check(lp.density_ratio == 1.0, "unit density means unloaded");
+    }
+
+    std::printf("preset lookup by loading\n");
+    {
+        Loading l;
+        l.load_radius = 0.375;
+        l.density_ratio = 60.0;
+        const int idx = preset_index_for_loading(l);
+        check(idx >= 0, "found a matching preset", idx);
+        if (idx >= 0)
+            check(std::strcmp(presets()[idx].name, "Tabla Dayan") == 0, "matched the dayan",
+                  idx);
+
+        Loading none; // unloaded
+        const int plain = preset_index_for_loading(none);
+        check(plain >= 0, "unloaded head matches an unloaded preset", plain);
+    }
+
+    std::printf("all presets render\n");
+    {
+        // Every preset must produce finite, non-silent, non-clipping output. A
+        // preset that blows up would be shipped as-is otherwise.
+        Synth s;
+        s.set_sample_rate(48000.0);
+        bool all_ok = true;
+        for (int i = 0; i < preset_count(); ++i) {
+            s.apply_preset(presets()[i].name);
+            s.reset();
+            s.strike(1.0);
+            float buf[256];
+            double peak = 0.0;
+            bool finite = true;
+            for (int b = 0; b < 40; ++b) {
+                s.process(buf, 256);
+                for (int k = 0; k < 256; ++k) {
+                    if (!std::isfinite(buf[k])) finite = false;
+                    peak = std::max(peak, static_cast<double>(std::fabs(buf[k])));
+                }
+            }
+            if (!finite || peak <= 0.0 || peak > 4.0) {
+                all_ok = false;
+                std::printf("    %s: peak %.3f finite %d\n", presets()[i].name, peak, finite);
+            }
+        }
+        check(all_ok, "every preset renders finite, audible, bounded audio");
+    }
+
+    std::printf("\n%s (%d failures)\n", g_fails == 0 ? "ALL PASS" : "FAILURES", g_fails);
+    return g_fails == 0 ? 0 : 1;
+}

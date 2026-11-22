@@ -30,9 +30,15 @@ struct HostCallbacks {
     // A note was struck from the on-screen or computer keyboard.
     void (*note_on)(void *user, int midi_note, float velocity) = nullptr;
     void (*note_off)(void *user, int midi_note) = nullptr;
-    // Selects a tab programmatically (0 = Membrane, 1 = Bessel). Used by the
-    // standalone's --tab flag so both views can be captured headlessly.
+    // Selects a tab programmatically (0 = Membrane, 1 = Bessel).
     void (*select_tab)(void *user, int tab) = nullptr;
+    // Applies an instrument preset by index. The GUI's preset selector calls this.
+    void (*apply_preset)(void *user, int index) = nullptr;
+    // Index of the currently active preset, or -1 if the parameters were edited
+    // by hand away from any preset.
+    int (*preset_index)(void *user) = nullptr;
+    // Human-readable name of the current instrument.
+    const char *(*instrument_name)(void *user) = nullptr;
 };
 
 class Gui {
@@ -85,6 +91,7 @@ private:
     void layout();
     void draw_ui();
     void draw_tabs();
+    void draw_presets();
     void draw_keybed();
     void handle_keyboard();
     void release_all_notes();

@@ -9,6 +9,7 @@
 
 #include "core/log.hpp"
 #include "core/params.hpp"
+#include "core/presets.hpp"
 #include "core/synth.hpp"
 #include "gui/gui.hpp"
 
@@ -377,6 +378,41 @@ void gui_note_off(void *user, int)
     (void)user;
 }
 
+// Applies a preset from the GUI's instrument selector. Presets are just parameter
+// bundles, so this updates the synth and the mirrored normalised values, then
+// tells the host the values changed.
+void gui_apply_preset(void *user, int index)
+{
+    auto *pl = static_cast<Plugin *>(user);
+    if (index < 0 || index >= bassel::core::preset_count()) return;
+
+    const bassel::core::Preset &p = bassel::core::presets()[index];
+    if (!pl->synth.apply_preset(p.name)) return;
+
+    for (int i = 0; i < kParamCount; ++i) {
+        const auto id = static_cast<ParamId>(i);
+        pl->norm_values[i].store(static_cast<float>(bassel::core::param_to_normalised(
+                                     id, pl->synth.param(id))),
+                                 std::memory_order_relaxed);
+    }
+    if (pl->host_params) pl->host_params->rescan(pl->host, CLAP_PARAM_RESCAN_VALUES);
+    bassel::core::log::info("preset: %s", p.name);
+}
+
+int gui_preset_index(void *user)
+{
+    auto *pl = static_cast<Plugin *>(user);
+    return bassel::core::preset_index_for_loading(pl->synth.loading());
+}
+
+const char *gui_instrument_name(void *user)
+{
+    auto *pl = static_cast<Plugin *>(user);
+    const int idx = bassel::core::preset_index_for_loading(pl->synth.loading());
+    if (idx < 0) return "Custom";
+    return bassel::core::presets()[idx].name;
+}
+
 bool gui_is_api_supported(const clap_plugin_t *, const char *api, bool is_floating)
 {
     if (!api) return false;
@@ -409,6 +445,9 @@ bool gui_create(const clap_plugin_t *plugin, const char *, bool is_floating)
     cb.closed = gui_closed;
     cb.note_on = gui_note_on;
     cb.note_off = gui_note_off;
+    cb.apply_preset = gui_apply_preset;
+    cb.preset_index = gui_preset_index;
+    cb.instrument_name = gui_instrument_name;
 
     // Floating GUIs own their window, so there is no parent to adopt.
     void *parent = nullptr;

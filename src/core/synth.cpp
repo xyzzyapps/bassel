@@ -91,9 +91,44 @@ void Synth::recalc_modes()
     const double decay = params_[static_cast<int>(ParamId::Decay)];
     const double damping = params_[static_cast<int>(ParamId::Damping)];
 
+    // --- solve the loaded membrane, if the loading changed -------------------
+    //
+    // This is the expensive step (a transcendental root search per mode), so it is
+    // guarded by the cached parameters. Solving it in the audio callback would be
+    // a real-time violation, so the plugin resolves presets and parameter changes
+    // before handing control to process().
+    const Loading load = loading();
+    const bool loading_changed = load.load_radius != load_radius_cached_ ||
+                                 load.density_ratio != load_density_cached_;
+
+    if (loading_changed) {
+        load_radius_cached_ = load.load_radius;
+        load_density_cached_ = load.density_ratio;
+
+        double ratios[kModeCount];
+        int count = 0;
+        loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count);
+
+        // Fill the mode slots. If the solver returns fewer modes than the synth
+        // uses (possible for extreme loading), the remaining slots fall back to
+        // the plain Bessel ratios so nothing is left uninitialised.
+        for (int i = 0; i < kModeN; ++i) {
+            if (i < count) {
+                ratios_[i] = ratios[i];
+            } else {
+                ratios_[i] = table.modes[i].ratio;
+            }
+        }
+    }
+
+    // The synth's modes keep their (n, m) identities for the renderer and the
+    // Bessel tab, but their frequencies come from the loaded solver. That is what
+    // makes the patch change the sound: same shapes, new partial ratios.
     for (int i = 0; i < kModeN; ++i) {
         const Mode &md = table.modes[i];
-        freq_[i] = tuning_hz_ * md.ratio;
+        shapes_[i] = md;
+
+        freq_[i] = tuning_hz_ * ratios_[i];
 
         // Higher modes decay faster. damping = 0 makes every mode ring for the
         // full decay time; damping = 1 makes the third partial roughly eight
@@ -106,6 +141,37 @@ void Synth::recalc_modes()
         weight_[i] = std::pow(md.ratio, -(0.35 + 0.9 * damping));
     }
     modes_dirty_ = false;
+}
+
+Loading Synth::loading() const
+{
+    Loading l;
+    l.load_radius = params_[static_cast<int>(ParamId::LoadRadius)];
+    l.density_ratio = params_[static_cast<int>(ParamId::LoadDensity)];
+    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
+    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
+    return l;
+}
+
+bool Synth::apply_preset(const char *name)
+{
+    const Preset *p = preset_by_name(name);
+    if (!p) return false;
+
+    set_param(ParamId::Tune, p->tune_hz);
+    set_param(ParamId::Decay, p->decay_s);
+    set_param(ParamId::Damping, p->damping);
+    set_param(ParamId::Beater, p->beater);
+    set_param(ParamId::PitchDrop, p->pitch_drop_st);
+    set_param(ParamId::StrikeRadius, p->strike_radius);
+    set_param(ParamId::LoadRadius, p->load_radius);
+    set_param(ParamId::LoadDensity, p->load_density);
+    set_param(ParamId::Gain, p->gain_db);
+
+    // Presets change tuning and loading at once, so resolve immediately rather
+    // than waiting for the next sub-block.
+    recalc_modes();
+    return true;
 }
 
 void Synth::strike(double velocity)
