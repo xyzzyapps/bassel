@@ -47,6 +47,7 @@ struct UiLayout {
     UiRect slot[kSlots];         // one per parameter, left to right
     UiRect reset_view;           // small "reset camera" button
     UiRect disc_toggle;          // "show sum / strongest mode" on the Bessel tab
+    UiRect scale_toggle;         // "full shape / real level" for the radial curves
     UiRect white_key[kWhiteKeyCount];
     UiRect black_key[kWhiteKeyCount]; // .w == 0 when the slot has no black key
     float scale = 1.0f;

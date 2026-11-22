@@ -321,7 +321,9 @@ void Gui::render_frame()
         DrawRectangleRec(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h},
                          Color{252, 252, 254, 255});
         draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_,
-                         bessel_show_loudest_);
+                         bessel_show_loudest_,
+                         bessel_normalise_curves_ ? CurveScale::Normalised
+                                                  : CurveScale::Amplitude);
     }
 
     draw_ui();
@@ -384,6 +386,7 @@ void Gui::draw_ui()
         DrawText(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 4.0f),
                  static_cast<int>(13.0f * s), kInkDim);
         draw_disc_toggle();
+        draw_scale_toggle();
     }
 
     // Instrument selector is drawn at the end of draw_ui so its open list paints
@@ -579,6 +582,31 @@ bool Gui::draw_disc_toggle()
 
     if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         bessel_show_loudest_ = !bessel_show_loudest_;
+        return true;
+    }
+    return false;
+}
+
+// Second toggle on the Bessel tab: how the radial curves are sized.
+bool Gui::draw_scale_toggle()
+{
+    const float s = ui_.scale;
+    const Vector2 mouse = GetMousePosition();
+    const UiRect &r = ui_.scale_toggle;
+    const bool hot = r.contains(mouse.x, mouse.y);
+
+    draw_round_rect(Rectangle{r.x, r.y, r.w, r.h}, 0.4f,
+                    hot ? rgba(236, 240, 252, 255) : kPanel);
+    draw_round_outline(Rectangle{r.x, r.y, r.w, r.h}, 0.4f, 1.0f, rgba(210, 214, 224, 255));
+
+    const int size = static_cast<int>(10.5f * s);
+    const char *label = bessel_normalise_curves_ ? "curves: full shape" : "curves: real level";
+    const int w = MeasureText(label, size);
+    DrawText(label, static_cast<int>(r.x + (r.w - w) * 0.5f),
+             static_cast<int>(r.y + (r.h - size) * 0.5f), size, kInkDim);
+
+    if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        bessel_normalise_curves_ = !bessel_normalise_curves_;
         return true;
     }
     return false;

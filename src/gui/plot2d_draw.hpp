@@ -23,11 +23,24 @@
 
 namespace bassel::gui {
 
+// How the radial panel scales its curves.
+//
+// Mixing "what shape is this mode" with "how loud is it right now" made the panel
+// unreadable: at any moment 18 of the 24 curves were under 15% of the tallest, so
+// they sat visually flat on the axis and the tab looked like it was showing five
+// curves. The shape and the level are separate questions, so they get separate
+// controls.
+enum class CurveScale {
+    Normalised, // every curve at full height, shapes only (level is in the opacity)
+    Amplitude,  // height proportional to the current envelope
+};
+
 // Draws the live mode-shape view inside `area`.
 // `loudest_only` isolates the strongest mode in the top-down panel instead of
 // summing them all, because the true sum is usually dominated by the axial
 // fundamental and reads as a featureless dome.
+// `scale` selects how the radial curves are sized.
 void draw_bessel_plot(const UiRect &area, float scale, const core::Snapshot &snap,
-                      float dt_seconds, bool loudest_only);
+                      float dt_seconds, bool loudest_only, CurveScale curve_scale);
 
 } // namespace bassel::gui

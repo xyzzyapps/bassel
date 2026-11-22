@@ -54,6 +54,8 @@ void UiLayout::compute(float width, float height)
 
     // Toggle for the top-down panel, pinned to the top-right of the plot area.
     disc_toggle = UiRect{plot.x + plot.w - 150.0f, plot.y + 4.0f, 140.0f, 20.0f};
+    // Second toggle, beside the first.
+    scale_toggle = UiRect{plot.x + plot.w - 292.0f, plot.y + 4.0f, 138.0f, 20.0f};
 
     // Piano: white keys split the keybed evenly, black keys overlap their
     // neighbours and sit on top.

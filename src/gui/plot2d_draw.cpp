@@ -91,25 +91,48 @@ void draw_polyline(const UiRect &plot, const float *ys, int count, Color colour,
 
 // --- right panel: the real 2D surface, seen from above ----------------------
 
-// Colormap for the top-down view. Diverging, so a mode's positive and negative
-// lobes are both readable and opposite in sign reads as opposite in hue.
-Color signed_colormap(float t)
+// Colormap for the top-down view, quantised into bands.
+//
+// A smooth gradient looks pretty and communicates nothing: you cannot tell where
+// one lobe ends and the next begins, so the mode structure is invisible. Quantising
+// to a fixed number of levels turns the disc into a contour map, where each band
+// boundary is a level set and the lobe count becomes countable at a glance.
+//
+// t in [-1, 1]; returns the band colour plus the band index and level so the caller
+// can detect boundaries.
+struct Band {
+    Color colour;
+    int index;   // -kBands..+kBands
+    float level; // signed value of that band's centre
+};
+
+inline constexpr int kContourBands = 5;
+
+Color band_colour(int index)
 {
-    // t in [-1, 1]
-    const float a = std::clamp(std::fabs(t), 0.0f, 1.0f);
-    Color base;
-    if (t < 0.0f) {
+    // index -5..+5. Blue for negative, white at 0, pink for positive.
+    if (index == 0) return Color{252, 252, 254, 255};
+
+    const float a = static_cast<float>(std::abs(index)) / static_cast<float>(kContourBands);
+    if (index < 0) {
         // blue end
-        base = Color{static_cast<unsigned char>(230.0f - 190.0f * a),
-                     static_cast<unsigned char>(238.0f - 150.0f * a),
-                     static_cast<unsigned char>(252.0f - 5.0f * a), 255};
-    } else {
-        // pink end
-        base = Color{static_cast<unsigned char>(252.0f - 5.0f * a),
-                     static_cast<unsigned char>(238.0f - 160.0f * a),
-                     static_cast<unsigned char>(242.0f - 90.0f * a), 255};
+        return Color{static_cast<unsigned char>(238.0f - 190.0f * a),
+                     static_cast<unsigned char>(244.0f - 150.0f * a),
+                     static_cast<unsigned char>(252.0f - 8.0f * a), 255};
     }
-    return base;
+    // pink end
+    return Color{static_cast<unsigned char>(252.0f - 6.0f * a),
+                 static_cast<unsigned char>(240.0f - 158.0f * a),
+                 static_cast<unsigned char>(244.0f - 92.0f * a), 255};
+}
+
+Band band_for(float t)
+{
+    t = std::clamp(t, -1.0f, 1.0f);
+    // Quantise to 2*kContourBands+1 bands, so index 0 is the rest band.
+    int idx = static_cast<int>(std::lround(t * static_cast<float>(kContourBands)));
+    idx = std::clamp(idx, -kContourBands, kContourBands);
+    return Band{band_colour(idx), idx, static_cast<float>(idx) / static_cast<float>(kContourBands)};
 }
 
 // How the top-down disc is composed.
@@ -167,14 +190,27 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
 
     const float cell = (2.0f * radius) / static_cast<float>(kDiscResolution);
 
+    // Two passes over the same field. The first fills contour bands; the second
+    // draws the outline wherever the band index changes, which is a level set.
+    // Filling alone was tried and is exactly what the user reported as
+    // "just colourful" -- bands without boundaries read as a smear, not a shape.
+    static int band_index[kDiscResolution * kDiscResolution];
+
+    constexpr int kNoCell = -32768;
+
     for (int j = 0; j < kDiscResolution; ++j) {
         for (int i = 0; i < kDiscResolution; ++i) {
-            // Cell centre in normalised disc coordinates.
+            const int cell_i = j * kDiscResolution + i;
+
             const float u = ((static_cast<float>(i) + 0.5f) / static_cast<float>(kDiscResolution)) * 2.0f - 1.0f;
             const float v = ((static_cast<float>(j) + 0.5f) / static_cast<float>(kDiscResolution)) * 2.0f - 1.0f;
 
             const float rho = std::sqrt(u * u + v * v);
-            if (rho > 1.0f) continue; // outside the head
+            if (rho > 1.0f) {
+                band_index[cell_i] = kNoCell;
+
+                continue;
+            }
 
             const float phi = std::atan2(v, u);
 
@@ -191,17 +227,93 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
             }
 
             const float t = (peak > 1e-6f) ? (h / peak) : 0.0f;
-            const Color c = signed_colormap(t);
+
+            const Band b = band_for(t);
+            band_index[cell_i] = b.index;
 
             DrawRectangle(static_cast<int>(cx + u * radius - cell * 0.5f),
                           static_cast<int>(cy + v * radius - cell * 0.5f),
-                          static_cast<int>(cell) + 1, static_cast<int>(cell) + 1, c);
+                          static_cast<int>(cell) + 1, static_cast<int>(cell) + 1, b.colour);
         }
+    }
+
+    // Boundary pass: darken every cell whose neighbour is in a different band.
+    // This is what turns the fill into something you can read, and it makes the
+    // lobe structure countable.
+    const Color contour{80, 86, 100, 255};
+    for (int j = 0; j < kDiscResolution; ++j) {
+        for (int i = 0; i < kDiscResolution; ++i) {
+            const int cell_i = j * kDiscResolution + i;
+            if (band_index[cell_i] == kNoCell) continue;
+
+            bool edge = false;
+            if (i + 1 < kDiscResolution && band_index[cell_i + 1] != kNoCell &&
+                band_index[cell_i + 1] != band_index[cell_i])
+                edge = true;
+            if (j + 1 < kDiscResolution && band_index[cell_i + kDiscResolution] != kNoCell &&
+                band_index[cell_i + kDiscResolution] != band_index[cell_i])
+                edge = true;
+
+            if (edge) {
+                const float u = ((static_cast<float>(i) + 0.5f) / static_cast<float>(kDiscResolution)) * 2.0f - 1.0f;
+                const float v = ((static_cast<float>(j) + 0.5f) / static_cast<float>(kDiscResolution)) * 2.0f - 1.0f;
+                DrawRectangle(static_cast<int>(cx + u * radius - cell * 0.5f),
+                              static_cast<int>(cy + v * radius - cell * 0.5f),
+                              static_cast<int>(cell) + 1, static_cast<int>(cell) + 1, contour);
+            }
+        }
+    }
+
+    // Nodal lines: where the displacement crosses zero. For a single mode these are
+    // exactly the nodal circles and diameters, which is the whole point of the
+    // panel, so they are drawn solid black on top of everything.
+    for (int j = 0; j < kDiscResolution; ++j) {
+        for (int i = 0; i < kDiscResolution; ++i) {
+            const int cell_i = j * kDiscResolution + i;
+            if (band_index[cell_i] == kNoCell) continue;
+
+            const bool crossed =
+                (band_index[cell_i] == 0) ||
+                (i + 1 < kDiscResolution && band_index[cell_i + 1] == kNoCell) ||
+                (j + 1 < kDiscResolution && band_index[cell_i + kDiscResolution] == kNoCell);
+            (void)crossed;
+            if (band_index[cell_i] != 0) continue;
+
+            const float u = ((static_cast<float>(i) + 0.5f) / static_cast<float>(kDiscResolution)) * 2.0f - 1.0f;
+            const float v = ((static_cast<float>(j) + 0.5f) / static_cast<float>(kDiscResolution)) * 2.0f - 1.0f;
+            DrawRectangle(static_cast<int>(cx + u * radius - cell * 0.5f),
+                          static_cast<int>(cy + v * radius - cell * 0.5f),
+                          static_cast<int>(cell) + 1, static_cast<int>(cell) + 1,
+                          Color{30, 32, 38, 255});
+        }
+    }
+
+    // Colour key, so the bands mean something without a manual.
+    {
+        const float key_w = 10.0f * s;
+        const float key_h = radius * 1.2f;
+        const float key_x = plot.x + 6.0f;
+        const float key_y = cy - key_h * 0.5f;
+        for (int b = 0; b <= 2 * kContourBands; ++b) {
+            const int idx = kContourBands - b;
+            const float y0 = key_y + (key_h / static_cast<float>(2 * kContourBands + 1)) * static_cast<float>(b);
+            DrawRectangle(static_cast<int>(key_x), static_cast<int>(y0),
+                          static_cast<int>(key_w),
+                          static_cast<int>(key_h / static_cast<float>(2 * kContourBands + 1)) + 1,
+                          band_colour(idx));
+        }
+        DrawRectangleLinesEx(Rectangle{key_x, key_y, key_w, key_h}, 1.0f, Color{160, 166, 180, 255});
+        const int ks = static_cast<int>(9.0f * s);
+        DrawText("+", static_cast<int>(key_x + key_w + 3.0f), static_cast<int>(key_y - 2.0f), ks,
+                 Color{110, 114, 126, 255});
+        DrawText("-", static_cast<int>(key_x + key_w + 3.0f),
+                 static_cast<int>(key_y + key_h - static_cast<float>(ks)), ks,
+                 Color{110, 114, 126, 255});
     }
 
     // Rim, so the disc reads as a head rather than a smear.
     DrawRing(Vector2{cx, cy}, radius - 1.0f, radius + 1.0f, 0.0f, 360.0f, 72,
-             Color{120, 126, 140, 255});
+             Color{90, 96, 110, 255});
 
     // Label so the panel is self-explanatory, and names the strongest mode in
     // Loudest mode so the reader knows which family they are looking at.
@@ -209,12 +321,13 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
     char caption[96];
     if (mode == DiscMode::Loudest) {
         const core::Mode &md = core::mode_table().modes[strongest];
-        std::snprintf(caption, sizeof(caption), "strongest mode  n=%d m=%d", md.n, md.m);
+        std::snprintf(caption, sizeof(caption), "strongest mode  n=%d m=%d  (%d nodal diam.)",
+                      md.n, md.m, md.n);
     } else {
         std::snprintf(caption, sizeof(caption), "sum of all modes");
     }
     DrawText(caption, static_cast<int>(plot.x + 4.0f), static_cast<int>(plot.y + plot.h - size - 2.0f),
-             size, Color{120, 124, 136, 255});
+             size, Color{110, 114, 126, 255});
 }
 
 // --- shared ----------------------------------------------------------------
@@ -295,7 +408,7 @@ void draw_legend(const UiRect &plot, float s)
 } // namespace
 
 void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, float,
-                      bool loudest_only)
+                      bool loudest_only, CurveScale curve_scale)
 {
     const float margin_top = 20.0f * s;
     const float axis_label_h = 20.0f * s;
@@ -336,15 +449,41 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     std::sort(order, order + core::kModeCount,
               [&](int a, int b) { return snap.envelope[a] < snap.envelope[b]; });
 
+    // The loudest envelope on this frame, used only for the amplitude mode's
+    // relative sizing.
+    float loudest_env = 0.0f;
+    for (int i = 0; i < core::kModeCount; ++i)
+        loudest_env = std::max(loudest_env, snap.envelope[i]);
+
     for (int k = 0; k < core::kModeCount; ++k) {
         const int i = order[k];
         const core::Mode &md = table.modes[i];
-        const float gain = display_gain(snap.amplitude[i], snap.envelope[i]);
-        if (std::fabs(gain) < 0.004f) continue;
 
-        sample_mode_shape(md.n, md.m, gain, kSamples, samples);
-        const unsigned char alpha = static_cast<unsigned char>(90 + 165.0f * std::fabs(gain));
-        const float thickness = 1.4f + 1.6f * std::fabs(gain);
+        // Level, in [0,1], independent of how the curve is sized. Drives opacity
+        // and thickness so a quiet mode is still visible but visibly quiet.
+        const float level = (loudest_env > 1e-9f) ? (snap.envelope[i] / loudest_env) : 0.0f;
+
+        float height_gain = 0.0f;
+        if (curve_scale == CurveScale::Normalised) {
+            // Every mode draws at full height: the question here is "what shape is
+            // this", and answer that is what makes the families comparable.
+            height_gain = (snap.amplitude[i] < 0.0f) ? -1.0f : 1.0f;
+        } else {
+            height_gain = display_gain(snap.amplitude[i], snap.envelope[i]);
+        }
+
+        // Skip only what is genuinely silent. In normalised mode a mode still
+        // draws while it is audible, however far down the decay it is.
+        if (level < 0.002f) continue;
+        if (curve_scale == CurveScale::Amplitude && std::fabs(height_gain) < 0.004f) continue;
+
+        sample_mode_shape(md.n, md.m, height_gain, kSamples, samples);
+
+        // Opacity ramps with sqrt(level) so quiet modes stay legible rather than
+        // fading out entirely.
+        const float a = std::sqrt(std::clamp(level, 0.0f, 1.0f));
+        const unsigned char alpha = static_cast<unsigned char>(70.0f + 175.0f * a);
+        const float thickness = 1.2f + 1.5f * a;
         draw_polyline(plot, samples, kSamples,
                       with_alpha(unpack(mode_colour(md.n)), alpha), thickness);
     }

@@ -423,17 +423,33 @@ membrane mode is a function of two coordinates and one panel could only show hal
 of it.
 
 **Left: radial profile.** Every mode `J_n(k rho)` across normalised radius
-`rho = r/R`, scaled by that mode's **current envelope**. Strike a note and the
-curves rise as the partials ring, then shrink as they die; the colours group modes
-by angular order `n`. This is where the zeros are visible, and a curve's zero is a
-nodal circle — which is exactly a mode frequency.
+`rho = r/R`. This is where the zeros are visible, and a curve's zero is a nodal
+circle — which is exactly a mode frequency.
+
+Two controls make this readable, and both exist because of a measured problem:
+
+1. **Height and level are separate questions.** Scaling height by amplitude made
+   the panel nearly useless: on Tabla Dayan, 18 of the 24 curves sat under 15% of
+   the tallest, so they were visually flat on the axis and the tab appeared to show
+   only a handful of curves. Height now shows the *shape* (every audible mode draws
+   at full height by default) while **opacity** encodes the level. A "real level"
+   toggle restores amplitude-proportional height for anyone who wants to read
+   loudness off the plot instead.
+2. **Colour groups by angular order `n`**, so the six families are distinguishable
+   even when 20+ curves are on screen at once.
 
 **Right: top-down surface.** The same modes summed with their angular parts,
 `cos(n (phi - strike_phi))`, drawn as a filled disc. This is the shape actually
-sounding, so the lobes are real, and it is where nodal diameters become visible —
-something the radial profiles structurally cannot show, since they drop `phi`
-entirely. Before this, four modes of the same `n` family drew as four similar
-squiggles with no way to tell that they differ in azimuth.
+sounding, and it is where nodal diameters become visible — something the radial
+profiles structurally cannot show, since they drop `phi` entirely. Four modes of
+the same `n` family drew as four similar squiggles before this panel existed.
+
+The disc is a **contour map, not a gradient**. A smooth gradient was tried first and
+was reported, correctly, as "just colourful" — you could not tell where one lobe
+ended. The field is now quantised into 11 bands with the band boundaries drawn as
+outlines, and the zero set drawn as solid black. Those black lines *are* the nodal
+circles and diameters, so the lobe count is countable at a glance. A colour key sits
+on the left.
 
 Two honest caveats about the right panel:
 

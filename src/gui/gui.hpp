@@ -102,6 +102,7 @@ private:
     void draw_tabs();
     void draw_presets();
     bool draw_disc_toggle();
+    bool draw_scale_toggle();
     void draw_keybed();
     void handle_keyboard();
     void release_all_notes();
@@ -137,6 +138,9 @@ private:
     float last_frame_time_ = 1.0f / 60.0f;
     bool preset_open_ = false;     // instrument dropdown state
     bool bessel_show_loudest_ = true; // Bessel tab: isolate one mode, not the sum
+    // Bessel tab: true = every curve at full height (shapes), false = sized by
+    // amplitude (levels). Defaults to shapes because that is what the tab is for.
+    bool bessel_normalise_curves_ = true;
 
     // Base note of the computer keyboard, transposable with Z and X.
     int computer_base_note_ = 48; // C3

@@ -12,8 +12,9 @@ Last audited: commit `d876778`.
 **Fixed since that audit:** the two mode-ordering bugs in §2.11, the link-line
 duplication that made the standalone fail to link, the preset button row replaced
 by a dropdown, the dropdown's z-order (it was painted before the panel, which
-covered 10 of its 12 rows), and the Bessel tab's missing angular dimension.
-Everything else below still stands.
+covered 10 of its 12 rows), the Bessel tab's missing angular dimension, the disc
+rendered as an unreadable gradient, and the radial curves scaled so that 18 of 24
+lay flat on the axis. Everything else below still stands.
 
 ---
 
@@ -389,7 +390,12 @@ mode kinking at the patch edge, because the renderer cannot draw one.
 ### 4.6 The Bessel tab's y axis has no units
 
 It shows a normalised "mode shape" between -1 and 1. Real displacement is in some
-arbitrary unit, and the reference is a magic constant (2.10).
+arbitrary unit, and the reference is a magic constant (`kDisplayReference`, 0.45).
+
+In the default "full shape" mode the y axis is a pure shape, so the lack of units
+is honest. In "real level" mode the heights are proportional to the module
+envelopes, which are themselves unnormalised phasor magnitudes, so the axis has no
+physical meaning there either.
 
 ---
 

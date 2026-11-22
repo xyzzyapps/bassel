@@ -5,6 +5,7 @@
 #include "core/params.hpp"
 #include "core/presets.hpp"
 #include "core/synth.hpp"
+#include "gui/plot2d.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -314,6 +315,47 @@ int main()
         const float a0 = std::cos(1.0f * 0.0f);
         const float api = std::cos(1.0f * 3.14159265f);
         check(a0 > 0.9f && api < -0.9f, "n=1 angular term has a nodal diameter");
+    }
+
+    std::printf("curve legibility\n");
+    {
+        // The reported bug: at any instant most curves were visually flat, because
+        // height was scaled by amplitude and the fundamental dominated. Measured on
+        // Tabla Dayan, 18 of 24 curves were under 15% of the tallest -- so the tab
+        // appeared to show only a handful of curves.
+        //
+        // The fix separates "what shape is this mode" (height) from "how loud is it"
+        // (opacity). In Normalised mode every audible mode must draw at full height.
+        bassel::core::Synth s;
+        s.set_sample_rate(48000.0);
+        s.apply_preset("Tabla Dayan");
+        s.strike(1.0);
+
+        float buf[256];
+        for (int i = 0; i < 6; ++i) s.process(buf, 256);
+
+        bassel::core::Snapshot snap{};
+        s.read_snapshot(snap);
+
+        float loudest_env = 0.0f;
+        for (int i = 0; i < bassel::core::kModeCount; ++i)
+            loudest_env = std::max(loudest_env, snap.envelope[i]);
+
+        int audible = 0;
+        for (int i = 0; i < bassel::core::kModeCount; ++i) {
+            const float level = snap.envelope[i] / loudest_env;
+            if (level >= 0.002f) ++audible;
+        }
+        check(audible >= 20, "most modes are audible at once", audible);
+
+        // In amplitude mode (the old behaviour) most of them were tiny. Confirm the
+        // problem is real so the test documents why the toggle exists.
+        int flat = 0;
+        for (int i = 0; i < bassel::core::kModeCount; ++i) {
+            const float g = std::fabs(bassel::gui::display_gain(snap.amplitude[i], snap.envelope[i]));
+            if (g >= 0.004f && g < 0.15f * 1.0f) ++flat;
+        }
+        check(flat >= 8, "amplitude scaling leaves many curves visually flat", flat);
     }
 
     std::printf("all presets render\n");
