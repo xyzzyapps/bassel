@@ -1,0 +1,144 @@
+#include "core/params.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace bassel::core {
+namespace {
+
+const ParamInfo kParams[kParamCount] = {
+    {ParamId::Tune, "tune", "Tune", "Hz", 30.0, 220.0, 55.0, false,
+     ParamInfo::Curve::NoteName},
+    {ParamId::Decay, "decay", "Decay", "s", 0.05, 12.0, 2.20, false,
+     ParamInfo::Curve::Logarithmic},
+    {ParamId::Damping, "damping", "Damping", "%", 0.0, 1.0, 0.55, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Beater, "beater", "Beater", "%", 0.0, 1.0, 0.45, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::PitchDrop, "pitch_drop", "Pitch Drop", "st", 0.0, 12.0, 2.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::StrikeRadius, "strike_radius", "Strike", "%", 0.0, 1.0, 0.32, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Gain, "gain", "Gain", "dB", -24.0, 12.0, -3.0, false,
+     ParamInfo::Curve::Linear},
+};
+
+const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+
+double clamp_d(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+} // namespace
+
+const ParamInfo *param_info(ParamId id)
+{
+    const int i = static_cast<int>(id);
+    if (i < 0 || i >= kParamCount) return nullptr;
+    return &kParams[i];
+}
+
+const ParamInfo *param_info_by_symbol(const char *symbol)
+{
+    if (!symbol) return nullptr;
+    for (const ParamInfo &p : kParams)
+        if (std::strcmp(p.symbol, symbol) == 0) return &p;
+    return nullptr;
+}
+
+double param_clamp(ParamId id, double value)
+{
+    const ParamInfo *p = param_info(id);
+    if (!p) return value;
+    return clamp_d(value, p->min, p->max);
+}
+
+double param_to_normalised(ParamId id, double value)
+{
+    const ParamInfo *p = param_info(id);
+    if (!p) return 0.0;
+    value = clamp_d(value, p->min, p->max);
+    if (p->curve == ParamInfo::Curve::Logarithmic && p->min > 0.0) {
+        return std::log(value / p->min) / std::log(p->max / p->min);
+    }
+    return (value - p->min) / (p->max - p->min);
+}
+
+double param_from_normalised(ParamId id, double normalised)
+{
+    const ParamInfo *p = param_info(id);
+    if (!p) return 0.0;
+    normalised = clamp_d(normalised, 0.0, 1.0);
+    if (p->curve == ParamInfo::Curve::Logarithmic && p->min > 0.0) {
+        return p->min * std::pow(p->max / p->min, normalised);
+    }
+    return p->min + normalised * (p->max - p->min);
+}
+
+double midi_note_to_hz(double note)
+{
+    return 440.0 * std::pow(2.0, (note - 69.0) / 12.0);
+}
+
+const char *hz_to_note_name(double hz, char *buffer, int buffer_size)
+{
+    if (!(hz > 0.0)) {
+        std::snprintf(buffer, static_cast<std::size_t>(buffer_size), "-");
+        return buffer;
+    }
+    const double exact = 69.0 + 12.0 * std::log2(hz / 440.0);
+    const int note = static_cast<int>(std::lround(exact));
+    const int octave = note / 12 - 1;
+    const int pc = ((note % 12) + 12) % 12;
+    std::snprintf(buffer, static_cast<std::size_t>(buffer_size), "%s%d", kNoteNames[pc], octave);
+    return buffer;
+}
+
+double hz_to_cents_off(double hz)
+{
+    if (!(hz > 0.0)) return 0.0;
+    const double exact = 69.0 + 12.0 * std::log2(hz / 440.0);
+    return 100.0 * (exact - std::round(exact));
+}
+
+const char *param_text(ParamId id, double value, char *buffer, int size)
+{
+    const ParamInfo *p = param_info(id);
+    if (!p) {
+        std::snprintf(buffer, static_cast<std::size_t>(size), "?");
+        return buffer;
+    }
+    value = clamp_d(value, p->min, p->max);
+
+    switch (p->curve) {
+    case ParamInfo::Curve::NoteName: {
+        char note[16];
+        hz_to_note_name(value, note, sizeof(note));
+        std::snprintf(buffer, static_cast<std::size_t>(size), "%s  %.1f Hz", note, value);
+        return buffer;
+    }
+    case ParamInfo::Curve::Logarithmic:
+        if (std::strcmp(p->unit, "s") == 0) {
+            std::snprintf(buffer, static_cast<std::size_t>(size), "%.2f s", value);
+            return buffer;
+        }
+        break;
+    case ParamInfo::Curve::Linear:
+        break;
+    }
+
+    if (std::strcmp(p->unit, "%") == 0) {
+        std::snprintf(buffer, static_cast<std::size_t>(size), "%d%%",
+                      static_cast<int>(std::lround(value * 100.0)));
+    } else if (std::strcmp(p->unit, "dB") == 0) {
+        std::snprintf(buffer, static_cast<std::size_t>(size), "%+.1f dB", value);
+    } else if (std::strcmp(p->unit, "st") == 0) {
+        std::snprintf(buffer, static_cast<std::size_t>(size), "%.1f st", value);
+    } else if (std::strcmp(p->unit, "Hz") == 0) {
+        std::snprintf(buffer, static_cast<std::size_t>(size), "%.1f Hz", value);
+    } else {
+        std::snprintf(buffer, static_cast<std::size_t>(size), "%.2f %s", value, p->unit);
+    }
+    return buffer;
+}
+
+} // namespace bassel::core

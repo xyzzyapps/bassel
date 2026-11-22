@@ -70,7 +70,7 @@ void init(const char *path_override)
 
     g_file = std::fopen(g_path, "w");
     if (!g_file) {
-        std::snprintf(g_path, sizeof(g_path), "");
+        g_path[0] = '\0';
         g_echo_debugger = true;
         return;
     }

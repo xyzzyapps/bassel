@@ -1,0 +1,110 @@
+// Modal synthesis of the drum head. Each head mode is a damped resonator whose
+// frequency is set by its Bessel zero ratio. A strike sets every mode's initial
+// amplitude from the strike position and then the bank is simply run forward.
+//
+// Realtime contract: strike(), set_param(), process() and reset() never
+// allocate, never lock and never log. All state is inline in the object.
+#pragma once
+
+#include "core/membrane.hpp"
+#include "core/params.hpp"
+
+#include <atomic>
+#include <cstdint>
+
+namespace bassel::core {
+
+// Snapshot published to the GUI. Written under a seqlock so the GUI can read it
+// without blocking the audio thread.
+struct Snapshot {
+    float amplitude[kModeCount]; // signed per-mode displacement, display units
+    float energy;                // total RMS energy of the head, 0..1-ish
+    float strike_phi;            // azimuth of the last strike, radians
+    float tuning_hz;             // current fundamental
+    float pitch_scale;           // current bend factor applied to frequencies
+    std::uint32_t strike_count;  // increments on every strike
+};
+
+class Synth {
+public:
+    Synth();
+
+    void set_sample_rate(double sr);
+    double sample_rate() const { return sample_rate_; }
+
+    // Retunes to the given fundamental. Safe to call between blocks.
+    void set_tuning_hz(double hz);
+    double tuning_hz() const { return tuning_hz_; }
+
+    // Sets a parameter by id from its physical value.
+    void set_param(ParamId id, double value);
+    double param(ParamId id) const { return params_[static_cast<int>(id)]; }
+
+    // Strikes the head. velocity in [0,1]. retrigger: kill the current tail
+    // instead of adding to it.
+    void strike(double velocity);
+    // Releases (damping by hand). Starts a fast decay.
+    void choke();
+
+    // Renders `frames` mono samples.
+    void process(float *out, std::uint32_t frames);
+
+    void reset();
+
+    // Copies the current display state for the GUI. Wait-free for the writer.
+    void read_snapshot(Snapshot &out) const;
+
+    // True while anything is still ringing.
+    bool active() const { return active_; }
+
+private:
+    void recalc_modes();
+    void publish();
+
+    static constexpr int kModeN = kModeCount;
+
+    double sample_rate_ = 48000.0;
+    double inv_sample_rate_ = 1.0 / 48000.0;
+
+    // Resonator state. Each mode is a complex phasor rotated and shrunk by one
+    // multiply per sample; `re` is the audible displacement.
+    double y1_[kModeN] = {};
+    double y2_[kModeN] = {};
+    double decay_[kModeN] = {};  // per-sample magnitude decay
+    double weight_[kModeN] = {}; // radiated weight of the mode
+    double amp_[kModeN] = {};    // initial amplitude from the last strike
+    double freq_[kModeN] = {};
+
+    double params_[kParamCount] = {};
+
+    double tuning_hz_ = 55.0;
+    double bend_ = 1.0;        // current pitch-bend factor, 1.0 = none
+    double bend_coeff_ = 0.0;
+    // Choke target: 1 = ringing freely, 0 = hand-damped. Smoothing toward the
+    // target is what turns a choke into a fast fade rather than a click.
+    double choke_gain_ = 1.0;
+    double choke_target_ = 1.0;
+    double choke_coeff_ = 0.0;
+
+    double beater_env_ = 0.0;
+    double beater_decay_ = 0.0;
+    double beater_lp_ = 0.0;
+
+    double dc_x1_ = 0.0;
+    double dc_y1_ = 0.0;
+
+    // Snapshot published to the GUI through a seqlock. `seq_` must be the last
+    // member touched by the writer and the first read by the reader.
+    mutable std::atomic<std::uint32_t> seq_{0};
+    Snapshot snap_{};
+
+    std::uint32_t strike_count_ = 0;
+    bool active_ = false;
+    bool modes_dirty_ = true;
+
+    double strike_phi_ = 0.0;
+
+    void publish_snapshot(const Snapshot &s);
+};
+
+} // namespace bassel::core
