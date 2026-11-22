@@ -52,6 +52,9 @@ void UiLayout::compute(float width, float height)
 
     reset_view = UiRect{plot.x + plot.w - 92.0f, plot.y + 10.0f, 82.0f, 26.0f};
 
+    // Toggle for the top-down panel, pinned to the top-right of the plot area.
+    disc_toggle = UiRect{plot.x + plot.w - 150.0f, plot.y + 4.0f, 140.0f, 20.0f};
+
     // Piano: white keys split the keybed evenly, black keys overlap their
     // neighbours and sit on top.
     const float white_w = keybed.w / static_cast<float>(kWhiteKeyCount);

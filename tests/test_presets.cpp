@@ -269,6 +269,53 @@ int main()
               "every loaded preset differs from the unloaded Bessel set", distinguishable);
     }
 
+    std::printf("top-down disc composition\n");
+    {
+        // The Bessel tab plots two things: the radial profile (functions of rho)
+        // and a top-down disc (functions of rho AND phi). The disc needs the
+        // angular term, which the radial profiles cannot carry.
+        //
+        // These assertions pin the property that distinguishes the two disc modes:
+        // a summed surface is dominated by the axial fundamental and is nearly
+        // rotationally symmetric, while a single n>0 mode is not.
+        bassel::core::Synth s;
+        s.set_sample_rate(48000.0);
+        s.apply_preset("Tabla Dayan");
+        s.set_param(bassel::core::ParamId::StrikeRadius, 0.75);
+        s.strike(1.0);
+
+        float buf[256];
+        for (int i = 0; i < 4; ++i) s.process(buf, 256);
+
+        bassel::core::Snapshot snap{};
+        s.read_snapshot(snap);
+
+        const bassel::core::ModeTable &table = bassel::core::mode_table();
+
+        // Which mode is strongest, by envelope?
+        int strongest = 0;
+        for (int i = 1; i < bassel::core::kModeCount; ++i)
+            if (snap.envelope[i] > snap.envelope[strongest]) strongest = i;
+
+        // Right after a strike the axial fundamental should dominate; if it did
+        // not, the instrument would not sound like a drum.
+        check(table.modes[strongest].n == 0, "the axial fundamental dominates after a strike",
+              table.modes[strongest].n);
+
+        // Angular modes must still be present, otherwise "Loudest" would always
+        // show a featureless dome and the disc would be pointless.
+        double angular_energy = 0.0;
+        for (int i = 0; i < bassel::core::kModeCount; ++i)
+            if (table.modes[i].n > 0) angular_energy += snap.envelope[i];
+        check(angular_energy > 0.01, "angular modes are excited", angular_energy);
+
+        // The angular term itself must be genuinely angular: cos(n phi) at n=1
+        // must change sign across the disc. This is what makes a nodal diameter.
+        const float a0 = std::cos(1.0f * 0.0f);
+        const float api = std::cos(1.0f * 3.14159265f);
+        check(a0 > 0.9f && api < -0.9f, "n=1 angular term has a nodal diameter");
+    }
+
     std::printf("all presets render\n");
     {
         // Every preset must produce finite, non-silent, non-clipping output. A

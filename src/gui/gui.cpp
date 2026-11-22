@@ -320,7 +320,8 @@ void Gui::render_frame()
         // The Bessel tab is 2D only, so it needs no render target.
         DrawRectangleRec(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h},
                          Color{252, 252, 254, 255});
-        draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_);
+        draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_,
+                         bessel_show_loudest_);
     }
 
     draw_ui();
@@ -379,13 +380,14 @@ void Gui::draw_ui()
                  static_cast<int>(ui_.reset_view.y + 7.0f), static_cast<int>(12.0f * s), kInkDim);
         if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) view_.reset();
     } else {
-        const char *title = "Radial mode shapes, live";
-        DrawText(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 6.0f),
-                 static_cast<int>(14.0f * s), kInkDim);
+        const char *title = "Live mode shapes";
+        DrawText(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 4.0f),
+                 static_cast<int>(13.0f * s), kInkDim);
+        draw_disc_toggle();
     }
 
-    // Instrument selector.
-    draw_presets();
+    // Instrument selector is drawn at the end of draw_ui so its open list paints
+    // above the plot, the panel and the keybed.
 
     // Control panel.
     draw_round_rect(Rectangle{ui_.panel.x, ui_.panel.y, ui_.panel.w, ui_.panel.h}, 0.06f, kPanel);
@@ -455,6 +457,11 @@ void Gui::draw_ui()
     }
 
     draw_keybed();
+
+    // Instrument selector last: its open list is a floating menu over the plot
+    // and the panel, so it must paint on top of both. Drawing it earlier left the
+    // panel covering 10 of its 12 rows.
+    draw_presets();
 }
 
 // Draws the instrument dropdown. The closed field always shows the current
@@ -550,6 +557,31 @@ void Gui::draw_presets()
 
     // Escape closes it too.
     if (IsKeyPressed(KEY_ESCAPE)) preset_open_ = false;
+}
+
+// Draw glyph button for the Bessel tab's disc mode. Returns true if clicked.
+bool Gui::draw_disc_toggle()
+{
+    const float s = ui_.scale;
+    const Vector2 mouse = GetMousePosition();
+    const UiRect &r = ui_.disc_toggle;
+    const bool hot = r.contains(mouse.x, mouse.y);
+
+    draw_round_rect(Rectangle{r.x, r.y, r.w, r.h}, 0.4f,
+                    hot ? rgba(236, 240, 252, 255) : kPanel);
+    draw_round_outline(Rectangle{r.x, r.y, r.w, r.h}, 0.4f, 1.0f, rgba(210, 214, 224, 255));
+
+    const int size = static_cast<int>(10.5f * s);
+    const char *label = bessel_show_loudest_ ? "showing: strongest mode" : "showing: all modes";
+    const int w = MeasureText(label, size);
+    DrawText(label, static_cast<int>(r.x + (r.w - w) * 0.5f),
+             static_cast<int>(r.y + (r.h - size) * 0.5f), size, kInkDim);
+
+    if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        bessel_show_loudest_ = !bessel_show_loudest_;
+        return true;
+    }
+    return false;
 }
 
 void Gui::draw_tabs()

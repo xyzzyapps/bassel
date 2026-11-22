@@ -60,9 +60,11 @@ float display_gain(float amplitude, float envelope)
 
 const char *bessel_tab_caption()
 {
-    return "Each curve is one mode of the drum head, drawn across its radius. "
-           "Hit a note: the curves rise as that partial rings and shrink as it "
-           "decays. Colours group modes that share a shape around the rim.";
+    return "Left: each mode's radial shape across the head, where the zeros are "
+           "its nodal circles. Right: the same modes summed with their angular "
+           "parts, seen from above -- so the lobes you see are the shape that is "
+           "actually sounding, and colours group modes by how many diameters they "
+           "divide the head into.";
 }
 
 } // namespace bassel::gui

@@ -32,6 +32,8 @@ struct HostCallbacks {
     void (*note_off)(void *user, int midi_note) = nullptr;
     // Selects a tab programmatically (0 = Membrane, 1 = Bessel).
     void (*select_tab)(void *user, int tab) = nullptr;
+    // Bessel tab: false shows the summed surface, true isolates one mode.
+    void (*set_disc_sum)(void *user, bool summed) = nullptr;
     // Applies an instrument preset by index. The GUI's preset selector calls this.
     void (*apply_preset)(void *user, int index) = nullptr;
     // Index of the currently active preset, or -1 if the parameters were edited
@@ -64,6 +66,13 @@ public:
     // Selects a view tab. 0 = Membrane, 1 = Bessel.
     void select_tab(int tab);
 
+    // Bessel tab disc composition: true sums all modes, false isolates the
+    // strongest. Exposed so the standalone can capture either state headlessly.
+    void set_disc_sum(bool summed) { bessel_show_loudest_ = !summed; }
+
+    // Opens or closes the instrument list. For headless capture of the menu.
+    void set_preset_menu_open(bool open) { preset_open_ = open; }
+
     void destroy();
 
     // Renders exactly one frame. The plugin's timer callback calls this; the
@@ -92,6 +101,7 @@ private:
     void draw_ui();
     void draw_tabs();
     void draw_presets();
+    bool draw_disc_toggle();
     void draw_keybed();
     void handle_keyboard();
     void release_all_notes();
@@ -126,6 +136,7 @@ private:
     int held_computer_note_ = -1;  // note being played from the computer keyboard
     float last_frame_time_ = 1.0f / 60.0f;
     bool preset_open_ = false;     // instrument dropdown state
+    bool bessel_show_loudest_ = true; // Bessel tab: isolate one mode, not the sum
 
     // Base note of the computer keyboard, transposable with Z and X.
     int computer_base_note_ = 48; // C3

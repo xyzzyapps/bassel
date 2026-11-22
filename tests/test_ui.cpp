@@ -133,6 +133,13 @@ int main()
         check(placed_open == 12, "open dropdown lays out every preset", placed_open);
         check(open.preset_list.h > 0.0f, "open list has height", open.preset_list.h);
 
+        // The list must overlap the panel region it opens over, which is why it
+        // has to be drawn after the panel. If this ever stops overlapping, the
+        // draw order no longer matters and the comment in gui.cpp is stale.
+        const bool overlaps_panel = open.preset_list.y < open.panel.y + open.panel.h &&
+                                    open.preset_list.y + open.preset_list.h > open.panel.y;
+        check(overlaps_panel, "open list overlaps the panel (so draw order matters)");
+
         // The list must not overlap the fields it would obscure, and must stay on
         // screen: it opens upward, so the top must not go above the plot.
         check(open.preset_list.y >= open.plot.y - 0.5f, "list opens inside the plot area",

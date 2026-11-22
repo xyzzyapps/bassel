@@ -12,6 +12,8 @@
 //   bassel_standalone --tab N             start on tab 0 (Membrane) or 1 (Bessel)
 //   bassel_standalone --set PARAM=VALUE   set a parameter at startup, repeatable
 //   bassel_standalone --preset NAME       start on a named instrument
+//   bassel_standalone --disc-sum          Bessel tab: show the summed surface
+//   bassel_standalone --menu-open         start with the instrument list open
 #include "core/log.hpp"
 #include "core/params.hpp"
 #include "core/synth.hpp"
@@ -209,6 +211,8 @@ int main(int argc, char **argv)
     double run_seconds = 0.0;
     int start_tab = 0;
     const char *start_preset = nullptr;
+    bool disc_sum = false;
+    bool menu_open = false;
 
     // Parameter overrides applied before the first frame. Kept as a small list
     // so --set can be repeated.
@@ -228,6 +232,10 @@ int main(int argc, char **argv)
             tune = std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--silent"))
             strike = false;
+        else if (!std::strcmp(argv[i], "--menu-open"))
+            menu_open = true;
+        else if (!std::strcmp(argv[i], "--disc-sum"))
+            disc_sum = true;
         else if (!std::strcmp(argv[i], "--preset") && i + 1 < argc)
             start_preset = argv[++i];
         else if (!std::strcmp(argv[i], "--tab") && i + 1 < argc)
@@ -297,6 +305,8 @@ int main(int argc, char **argv)
         }
     }
 
+    if (disc_sum) app->gui.set_disc_sum(true);
+    if (menu_open) app->gui.set_preset_menu_open(true);
     app->gui.select_tab(start_tab);
 
     // Headless screenshot mode: no audio device, fixed frame count.

@@ -10,8 +10,10 @@ fidelity, then scope.
 Last audited: commit `d876778`.
 
 **Fixed since that audit:** the two mode-ordering bugs in §2.11, the link-line
-duplication that made the standalone fail to link, and the preset button row
-replaced by a dropdown. Everything else below still stands.
+duplication that made the standalone fail to link, the preset button row replaced
+by a dropdown, the dropdown's z-order (it was painted before the panel, which
+covered 10 of its 12 rows), and the Bessel tab's missing angular dimension.
+Everything else below still stands.
 
 ---
 
@@ -96,28 +98,30 @@ snapshot instead of reporting silence.
 ### 2.1 The visualisation does not show the loaded mode shapes
 
 **What.** The sound uses the solver's partial ratios, but the 3D surface and the
-Bessel tab still draw `J_n(j_nm rho)` from `mode_table()`, i.e. the **unloaded**
-Bessel basis, with only the frequencies changed.
+Bessel tab's radial panel still draw `J_n(j_nm rho)` from `mode_table()`, i.e. the
+**unloaded** Bessel basis, with only the frequencies changed.
 
-**Confirmed.** `render.cpp:216` and `plot2d_draw.cpp:205` both call
-`core::radial_shape` / `core::mode_table()`, which know nothing about
-`ratio_[i]` or the patch.
+**Confirmed.** `render.cpp:216` and `plot2d_draw.cpp` both call
+`core::radial_shape` / `core::mode_table()`, which know nothing about `ratio_[i]`
+or the patch.
 
 **User experience.** Switch to Tabla Dayan and the picture is still the plain
-Bessel surface. The syahi disc is drawn correctly, and the pitch is right, but the
+Bessel surface. The syahi disc is drawn correctly and the pitch is right, but the
 mode *shapes* shown are the unloaded ones. For a concentric patch the real modes
 are `J_n(k_in rho)` inside the patch and `A J_n(k rho) + B Y_n(k rho)` outside, so
 the curves should visibly kink at the patch edge and should not be normalised the
 same way.
 
-**Why.** The solver returns eigenvalues, not eigenfunctions. The renderer has no
-way to ask for the loaded shape.
+**Note.** The top-down disc added to the Bessel tab inherits this: it plots the
+correct amplitudes but the unloaded shapes. This is now the most visible instance
+of the problem, because the disc is presented as "the shape that is actually
+sounding".
 
 **Fix.** Extend `solve_loaded_modes` to return the inner and outer amplitudes as
 well as `k`, then add a `loaded_radial_shape(loading, n, m, rho)` that evaluates
-the pieced-together function. The renderer and the Bessel tab would then match the
-sound. This is a contained change but touches the solver's API and both drawing
-paths.
+the pieced-together function. The renderer, the radial panel and the disc would
+then match the sound. This is a contained change but touches the solver's API and
+three drawing paths.
 
 ### 2.2 Damping is applied using the unloaded ratio, not the sounding one
 

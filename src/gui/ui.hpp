@@ -46,6 +46,7 @@ struct UiLayout {
     UiRect keybed;               // the piano along the bottom
     UiRect slot[kSlots];         // one per parameter, left to right
     UiRect reset_view;           // small "reset camera" button
+    UiRect disc_toggle;          // "show sum / strongest mode" on the Bessel tab
     UiRect white_key[kWhiteKeyCount];
     UiRect black_key[kWhiteKeyCount]; // .w == 0 when the slot has no black key
     float scale = 1.0f;

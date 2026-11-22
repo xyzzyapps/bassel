@@ -418,19 +418,40 @@ so the instrument is playable from either.
 - **Membrane** — the 3D surface, camera controls, beater.
 - **Bessel** — the head's live radial mode shapes.
 
-The Bessel tab plots every mode `J_n(j_nm rho)` across normalised radius
+The Bessel tab plots the head's live mode shapes in **two panels**, because a
+membrane mode is a function of two coordinates and one panel could only show half
+of it.
+
+**Left: radial profile.** Every mode `J_n(k rho)` across normalised radius
 `rho = r/R`, scaled by that mode's **current envelope**. Strike a note and the
 curves rise as the partials ring, then shrink as they die; the colours group modes
-by angular order `n`, so a curve's family is identifiable from the legend. This is
-what connects the maths to the sound: a curve's zero is a nodal circle, and its
-order is the number of nodal diameters.
+by angular order `n`. This is where the zeros are visible, and a curve's zero is a
+nodal circle — which is exactly a mode frequency.
 
-Three details matter for this to be legible and honest:
+**Right: top-down surface.** The same modes summed with their angular parts,
+`cos(n (phi - strike_phi))`, drawn as a filled disc. This is the shape actually
+sounding, so the lobes are real, and it is where nodal diameters become visible —
+something the radial profiles structurally cannot show, since they drop `phi`
+entirely. Before this, four modes of the same `n` family drew as four similar
+squiggles with no way to tell that they differ in azimuth.
+
+Two honest caveats about the right panel:
+
+1. **In "all modes" it usually looks like a plain dome, and that is correct.** Right
+   after a strike the axially symmetric fundamental genuinely dominates, measured
+   at roughly twice the strongest angular mode, so the real surface *is* nearly a
+   dome. Drawing something more interesting would be a lie.
+2. **The toggle isolates the strongest mode**, showing it alone at full height and
+   naming it (`n=… m=…`). A dome communicates nothing about mode structure;
+   isolating one mode makes its nodal diameters visible.
+
+Four details matter for the tab to be legible and honest:
 
 1. **Magnitude comes from the envelope, not the displacement.** The snapshot's
    `amplitude[]` is real-valued displacement, which crosses zero at the mode
-   frequency; drawing it made every curve shimmer at audio rate. `envelope[]` is
-   the phasor magnitude, which decays smoothly. Only the *sign* is taken from the
+   frequency; drawing it made every curve shimmer at audio rate, and summing it
+   made the disc flicker to nothing between frames. `envelope[]` is the phasor
+   magnitude, which decays smoothly. Only the *sign* is taken from the
    displacement, so a mode can still draw inverted.
 2. **The divisor is a constant, not the frame peak.** Normalising by the loudest
    mode in the frame made the plot scale-invariant: every curve held its height
