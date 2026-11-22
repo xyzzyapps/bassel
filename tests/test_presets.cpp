@@ -317,6 +317,65 @@ int main()
         check(a0 > 0.9f && api < -0.9f, "n=1 angular term has a nodal diameter");
     }
 
+    std::printf("strike phase signs\n");
+    {
+        // Regression, and a physics bug rather than a cosmetic one: the synth used
+        // fabs(strike_excitation(...)), discarding the sign of J_n(j_nm rho_s). That
+        // made every mode start in phase, which collapses the modal sum into a
+        // featureless dome -- and meant displays that derive a sign from the
+        // oscillating displacement strobed between polarity states every frame.
+        //
+        // Two properties must hold: the signs must not all be equal, and they must be
+        // STABLE over time (phase_sign is fixed at the strike; amplitude is not).
+        bassel::core::Synth s;
+        s.set_sample_rate(48000.0);
+        s.set_param(bassel::core::ParamId::LoadRadius, 0.0);
+        s.set_param(bassel::core::ParamId::LoadDensity, 1.0);
+        // Strike between the zeros of adjacent radial modes, where the excitation
+        // really does change sign.
+        s.set_param(bassel::core::ParamId::StrikeRadius, 0.75);
+        s.strike(1.0);
+
+        float buf[256];
+        for (int i = 0; i < 6; ++i) s.process(buf, 256);
+
+        bassel::core::Snapshot snap{};
+        s.read_snapshot(snap);
+
+        int pos = 0, neg = 0;
+        for (int i = 0; i < bassel::core::kModeCount; ++i) {
+            if (snap.envelope[i] < 1e-4f) continue;
+            if (snap.phase_sign[i] > 0.0f) ++pos;
+            else if (snap.phase_sign[i] < 0.0f) ++neg;
+        }
+        char buf2[96];
+        std::snprintf(buf2, sizeof(buf2), "signs are mixed (+%d / -%d)", pos, neg);
+        check(pos > 0 && neg > 0, buf2, pos - neg);
+
+        // Stability: sign must not change as the note rings.
+        bool stable = true;
+        float first[bassel::core::kModeCount];
+        for (int i = 0; i < bassel::core::kModeCount; ++i) first[i] = snap.phase_sign[i];
+        for (int f = 0; f < 30; ++f) {
+            for (int i = 0; i < 4; ++i) s.process(buf, 256);
+            s.read_snapshot(snap);
+            for (int i = 0; i < bassel::core::kModeCount; ++i)
+                if (snap.phase_sign[i] != first[i]) stable = false;
+        }
+        check(stable, "phase sign is stable for the life of the note");
+
+        // And the instantaneous amplitude sign must NOT be stable -- that is the
+        // whole reason displays cannot use it.
+        bool amplitude_flips = false;
+        float amp0 = snap.amplitude[0];
+        for (int f = 0; f < 40; ++f) {
+            for (int i = 0; i < 2; ++i) s.process(buf, 256);
+            s.read_snapshot(snap);
+            if ((amp0 < 0.0f) != (snap.amplitude[0] < 0.0f)) amplitude_flips = true;
+        }
+        check(amplitude_flips, "instantaneous amplitude sign does flip (why phase_sign exists)");
+    }
+
     std::printf("curve legibility\n");
     {
         // The reported bug: at any instant most curves were visually flat, because

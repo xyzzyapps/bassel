@@ -13,8 +13,14 @@ Last audited: commit `d876778`.
 duplication that made the standalone fail to link, the preset button row replaced
 by a dropdown, the dropdown's z-order (it was painted before the panel, which
 covered 10 of its 12 rows), the Bessel tab's missing angular dimension, the disc
-rendered as an unreadable gradient, and the radial curves scaled so that 18 of 24
-lay flat on the axis. Everything else below still stands.
+rendered as an unreadable gradient, the radial curves scaled so that 18 of 24 lay
+flat on the axis, and the disc strobing because it derived polarity from the
+rotating displacement. Everything else below still stands.
+
+The strobing fix went deeper than the display: the synth had been discarding the
+sign of the strike excitation with `fabs()`, so every mode started in phase. That
+was a physics error, not only a rendering one, and it is recorded because it
+survived several rounds of review.
 
 ---
 

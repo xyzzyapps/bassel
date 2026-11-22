@@ -24,6 +24,12 @@ struct Snapshot {
     // mode frequency, so anything drawing a level over time (the Bessel tab, a
     // meter) must use this instead or it flickers at audio rate.
     float envelope[kModeCount];
+    // Per-mode SIGN, fixed at the strike from the excitation. Displays must use
+    // this rather than deriving a sign from `amplitude`: the displacement's sign
+    // flips every cycle, so a pattern built from it visibly changes polarity at
+    // audio rate and the picture strobes. This is the physically meaningful sign
+    // (adjacent radial modes really do start in antiphase).
+    float phase_sign[kModeCount];
     float energy;                // total RMS energy of the head, 0..1-ish
     float strike_phi;            // azimuth of the last strike, radians
     float tuning_hz;             // current fundamental

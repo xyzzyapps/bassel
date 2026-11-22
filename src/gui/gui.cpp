@@ -382,9 +382,6 @@ void Gui::draw_ui()
                  static_cast<int>(ui_.reset_view.y + 7.0f), static_cast<int>(12.0f * s), kInkDim);
         if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) view_.reset();
     } else {
-        const char *title = "Live mode shapes";
-        DrawText(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 4.0f),
-                 static_cast<int>(13.0f * s), kInkDim);
         draw_disc_toggle();
         draw_scale_toggle();
     }

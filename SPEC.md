@@ -458,8 +458,23 @@ Two honest caveats about the right panel:
    at roughly twice the strongest angular mode, so the real surface *is* nearly a
    dome. Drawing something more interesting would be a lie.
 2. **The toggle isolates the strongest mode**, showing it alone at full height and
-   naming it (`n=… m=…`). A dome communicates nothing about mode structure;
-   isolating one mode makes its nodal diameters visible.
+   naming it with its nodal diameters. A dome communicates nothing about mode
+   structure; isolating one mode makes the counts visible.
+
+**Sign stability.** Both panels take the mode's *sign* from `Snapshot::phase_sign`,
+which is fixed at the strike from the signed excitation `J_n(j_nm rho_s)`. They must
+not derive a sign from `amplitude[]`: that is the rotating displacement, so its sign
+flips once per cycle and the disc visibly strobes between polarity states — reported
+as "constantly changing colours". `test_presets` asserts both that `phase_sign` is
+stable for the life of a note and that `amplitude`'s sign does flip, so the reason
+the field exists cannot be quietly removed.
+
+**Signed excitation is also a physics fix, not only a display one.** The synth
+previously took `fabs()` of the excitation, which made every mode start in phase.
+Adjacent radial modes genuinely start in antiphase where the strike point sits
+between two of their zeros, and discarding that sign collapses the modal sum into a
+featureless dome. Measured on a rim strike, the signs now come out mixed (+14/−9)
+rather than uniformly positive.
 
 Four details matter for the tab to be legible and honest:
 

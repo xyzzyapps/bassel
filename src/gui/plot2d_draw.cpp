@@ -170,7 +170,11 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
     float peak = 0.0f;
     float gain[core::kModeCount];
     for (int i = 0; i < core::kModeCount; ++i) {
-        gain[i] = display_gain(snap.amplitude[i], snap.envelope[i]);
+        // Envelope for magnitude, phase_sign for the sign. NOT amplitude: its sign
+        // rotates at the mode frequency, which made this disc strobe between
+        // polarity states every frame -- exactly what the user reported as
+        // "constantly changing colours".
+        gain[i] = snap.envelope[i] * snap.phase_sign[i];
         peak = std::max(peak, std::fabs(gain[i]));
     }
 
@@ -183,8 +187,8 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
 
     if (mode == DiscMode::Loudest) {
         for (int i = 0; i < core::kModeCount; ++i) gain[i] = 0.0f;
-        // Show the strongest mode at full height, with its real sign.
-        gain[strongest] = (snap.amplitude[strongest] < 0.0f) ? -1.0f : 1.0f;
+        // Show the strongest mode at full height, with its fixed sign.
+        gain[strongest] = snap.phase_sign[strongest];
         peak = 1.0f;
     }
 
@@ -410,7 +414,7 @@ void draw_legend(const UiRect &plot, float s)
 void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, float,
                       bool loudest_only, CurveScale curve_scale)
 {
-    const float margin_top = 20.0f * s;
+    const float margin_top = 30.0f * s;
     const float axis_label_h = 20.0f * s;
     const float caption_h = 3.0f * 15.0f * s;
 
@@ -466,10 +470,12 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
         float height_gain = 0.0f;
         if (curve_scale == CurveScale::Normalised) {
             // Every mode draws at full height: the question here is "what shape is
-            // this", and answer that is what makes the families comparable.
-            height_gain = (snap.amplitude[i] < 0.0f) ? -1.0f : 1.0f;
+            // this", and answering that is what makes the families comparable. The
+            // sign is the mode's fixed strike phase, not the rotating displacement.
+            height_gain = snap.phase_sign[i];
         } else {
-            height_gain = display_gain(snap.amplitude[i], snap.envelope[i]);
+            // Level mode: magnitude from the envelope, fixed sign.
+            height_gain = snap.envelope[i] * snap.phase_sign[i];
         }
 
         // Skip only what is genuinely silent. In normalised mode a mode still
@@ -491,11 +497,13 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     DrawRectangleLinesEx(Rectangle{plot.x, plot.y, plot.w, plot.h}, 1.0f,
                          Color{150, 156, 168, 255});
 
-    // Panel title.
+    // Panel titles sit on their own row ABOVE the plot rect, so they cannot collide
+    // with the toggles that float in the top-right corner.
     {
         const int size = static_cast<int>(11.0f * s);
         DrawText("radial profile  J_n(k r)", static_cast<int>(plot.x),
-                 static_cast<int>(plot.y - 15.0f * s), size, Color{96, 100, 112, 255});
+                 static_cast<int>(area.y + margin_top - 14.0f * s), size,
+                 Color{96, 100, 112, 255});
     }
 
     // --- right: the actual surface, top-down -------------------------------
@@ -508,7 +516,8 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     {
         const int size = static_cast<int>(11.0f * s);
         DrawText("top-down surface  J_n(k r) cos(n phi)", static_cast<int>(disc_area.x),
-                 static_cast<int>(disc_area.y - 15.0f * s), size, Color{96, 100, 112, 255});
+                 static_cast<int>(area.y + margin_top - 14.0f * s), size,
+                 Color{96, 100, 112, 255});
     }
 
     draw_legend(plot, s);

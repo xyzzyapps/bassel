@@ -200,15 +200,21 @@ void Synth::strike(double velocity)
     double total_weight = 0.0;
     for (int i = 0; i < kModeN; ++i) {
         const Mode &md = table.modes[i];
-        const double exc = std::fabs(strike_excitation(md.n, md.m, radius));
+        // SIGNED excitation. This was `fabs()`, which threw away the sign of
+        // J_n(j_nm rho_s) and made every mode start in phase. That is not just a
+        // visual problem: adjacent radial modes of a real head start in opposite
+        // phase where the strike point sits between two of their zeros, and
+        // discarding that sign collapses the modal sum into a featureless dome.
+        const double exc = strike_excitation(md.n, md.m, radius);
         const double w = exc * weight_[i];
-        amp_[i] = (std::isfinite(w) && w > 0.0) ? w : 0.0;
-        total_weight += amp_[i];
+        amp_[i] = std::isfinite(w) ? w : 0.0;
+        total_weight += std::fabs(amp_[i]);
     }
     if (!(total_weight > 0.0)) total_weight = 1.0;
 
-    // Normalise so the modes sum to `velocity` at the instant of the strike:
-    // the head starts displaced, not ringing at a random level.
+    // Normalise so the modes sum to `velocity` at the instant of the strike: the
+    // head starts displaced, not ringing at a random level. The normaliser is the
+    // sum of magnitudes, so signs survive.
     const double scale = velocity / total_weight;
     for (int i = 0; i < kModeN; ++i) {
         y1_[i] = amp_[i] * scale; // real part: displacement
@@ -327,6 +333,10 @@ void Synth::process(float *out, std::uint32_t frames)
         // which decays monotonically and is therefore the honest energy readout.
         staging.amplitude[i] = static_cast<float>(y1_[i]);
         staging.envelope[i] = static_cast<float>(std::sqrt(y1_[i] * y1_[i] + y2_[i] * y2_[i]));
+        // The sign of the mode's initial amplitude, which is fixed for the life of
+        // the note. Derived from amp_ (set at the strike and only ever scaled), not
+        // from y1_ (which rotates).
+        staging.phase_sign[i] = (amp_[i] < 0.0f) ? -1.0f : 1.0f;
         energy_sq += y1_[i] * y1_[i] + y2_[i] * y2_[i];
     }
     staging.energy = static_cast<float>(std::sqrt(energy_sq));
