@@ -26,6 +26,17 @@ struct ViewState {
     void reset() { *this = ViewState{}; }
 };
 
+// Where the beater sits, in head coordinates. Derived from the stick parameters
+// and passed straight to the renderer so the drawing and the sound cannot drift
+// apart: the synth strikes at (radius, azimuth) and the stick is drawn there.
+struct StickPlacement {
+    float radius = 0.32f;        // 0 = centre, 1 = rim
+    float azimuth_deg = 90.0f;   // degrees around the head
+    float height = 0.55f;        // 0 = resting on the head, 1 = raised
+    float tilt_deg = 22.0f;      // lean away from vertical
+    float strike_pulse = 0.0f;   // 0..1, animates the stick down on impact
+};
+
 // Builds the mesh once; the grid and mode table never change, only the heights
 // and colours per frame.
 class MembraneRenderer {
@@ -37,15 +48,16 @@ public:
     MembraneRenderer &operator=(const MembraneRenderer &) = delete;
 
     // Recomputes vertex heights, normals and colours from the snapshot.
-    // `dt_seconds` drives the idle-pattern rotation and the crossfade between the
-    // live surface and the decorative resting pattern.
+    // `dt_seconds` drives the strike animation and the live/idle crossfade.
     // Must be called with a current GL context (i.e. inside begin/end frame).
-    void update(const core::Snapshot &snap, float dt_seconds);
+    void update(const core::Snapshot &snap, float dt_seconds, const StickPlacement &stick);
 
-    // Renders the shaded surface, wireframe and axes into an offscreen target of
-    // the given size, then returns it so the caller can composite it into the
-    // plot rectangle. Returns 0 if the target could not be created.
-    unsigned int draw_to_target(int width, int height, const ViewState &view);
+    // Renders the shaded surface, the beater, the wireframe and axes into an
+    // offscreen target of the given size, then returns it so the caller can
+    // composite it into the plot rectangle. Returns 0 if the target could not be
+    // created.
+    unsigned int draw_to_target(int width, int height, const ViewState &view,
+                                const StickPlacement &stick);
 
     bool valid() const { return valid_; }
     const char *last_error() const { return error_; }
@@ -62,6 +74,7 @@ private:
     void build_geometry();
     void upload_vertices();
     void draw_axes(const ViewState &view, float radius);
+    void draw_stick(const ViewState &view, const StickPlacement &stick);
 
     bool valid_ = false;
     const char *error_ = "";
@@ -90,11 +103,11 @@ private:
 
     float last_peak_ = 0.0f;
 
-    // Live/idle crossfade and the animated resting pattern.
+    // Live/idle crossfade. The head is flat at rest, so the blend only decides
+    // how strongly the live displacement is drawn; there is no decorative
+    // pattern any more.
     DisplayBlend blend_{};
-    float idle_time_ = 0.0f;
-    float idle_phase_ = kIdlePhase; // rotating azimuth of the decorative pattern
-    float idle_scale_ = kIdleTargetPeak; // world relief of the resting pattern
+    float strike_pulse_ = 0.0f; // 0..1, drives the stick's downward jab
 };
 
 } // namespace bassel::gui

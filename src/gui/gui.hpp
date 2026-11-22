@@ -6,6 +6,7 @@
 #include "core/params.hpp"
 #include "core/synth.hpp"
 #include "gui/platform.hpp"
+#include "gui/plot2d_draw.hpp"
 #include "gui/render.hpp"
 #include "gui/ui.hpp"
 
@@ -29,6 +30,9 @@ struct HostCallbacks {
     // A note was struck from the on-screen or computer keyboard.
     void (*note_on)(void *user, int midi_note, float velocity) = nullptr;
     void (*note_off)(void *user, int midi_note) = nullptr;
+    // Selects a tab programmatically (0 = Membrane, 1 = Bessel). Used by the
+    // standalone's --tab flag so both views can be captured headlessly.
+    void (*select_tab)(void *user, int tab) = nullptr;
 };
 
 class Gui {
@@ -51,6 +55,9 @@ public:
     // Shows or hides the window without destroying the GL context.
     void set_visible(bool visible);
 
+    // Selects a view tab. 0 = Membrane, 1 = Bessel.
+    void select_tab(int tab);
+
     void destroy();
 
     // Renders exactly one frame. The plugin's timer callback calls this; the
@@ -70,11 +77,20 @@ public:
     static bool context_taken();
 
 private:
+    // Which view is showing. The control panel and piano stay visible either
+    // way, so the instrument is playable from both tabs.
+    enum class Tab { Membrane = 0, Bessel = 1 };
+    Tab tab_ = Tab::Membrane;
+
     void layout();
     void draw_ui();
+    void draw_tabs();
     void draw_keybed();
     void handle_keyboard();
     void release_all_notes();
+
+    // Builds the stick placement from the current stick parameters.
+    StickPlacement stick_placement() const;
 
     bool created_ = false;
     bool embedded_ = false;

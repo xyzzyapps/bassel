@@ -6,9 +6,14 @@ and draws the vibrating membrane in 3D while it rings.
 The physics is real: each mode's frequency is a ratio of Bessel zeros
 (`J_n(j_nm r)`), a strike at the centre excites only the axially symmetric modes,
 and a strike near the rim brings in the angular ones. The editor shows the actual
-superposition, not a canned animation.
+superposition, not a canned animation, and a mallet sits at the strike point you
+choose.
 
-![bassel editor](docs/screenshot-live.png)
+![bassel editor](docs/tab_membrane.png)
+
+There is a second tab that plots the Bessel functions themselves:
+
+![Bessel tab](docs/tab_bessel.png)
 
 ## Requirements
 
@@ -63,9 +68,15 @@ Open the plugin's editor. It is playable with a mouse and a computer keyboard:
 | left-drag on the surface | orbit the camera |
 | shift + left-drag | pan |
 | mouse wheel | zoom |
+| click a tab | switch to the Bessel function plots |
 
 MIDI notes retune the head before striking, so it plays melodies as well as
 single hits.
+
+The head is **flat at rest** and only warps while it is sounding. The mallet's
+position is controlled by the **Strike**, **Stick Angle**, **Stick Height** and
+**Stick Tilt** parameters; the first two also change which partials you hear,
+because hitting nearer the rim brings out the angular modes.
 
 ## The standalone
 
@@ -81,6 +92,8 @@ Useful flags:
 ```powershell
 .\build\bassel_standalone.exe --tune 82.41     # start tuned to E2
 .\build\bassel_standalone.exe --no-audio       # visual work, no device
+.\build\bassel_standalone.exe --tab 1          # open on the Bessel tab
+.\build\bassel_standalone.exe --set stick_azimuth=200 --set stick_tilt=40
 .\build\bassel_standalone.exe --shot out.png --frames 60   # headless screenshot
 ```
 
@@ -103,7 +116,24 @@ silent or clipping render is obvious.
 | **Beater** | amount of stick noise in the attack |
 | **Pitch Drop** | the sharp attack bend that makes it sound struck |
 | **Strike** | where the head is hit; centre is pure boom, rim is bright |
+| **Stick Angle** | where around the head the mallet sits, in degrees |
+| **Stick Height** | how high the mallet is held above the skin |
+| **Stick Tilt** | how far the mallet leans from vertical |
 | **Gain** | output level |
+
+`Stick Height` and `Stick Tilt` are visual only — they move the drawn mallet and
+provably do not touch the audio. `Stick Angle` moves the mallet *and* rotates
+which lobes light up on the surface.
+
+## The Bessel tab
+
+The second tab plots `J_0`, `J_1`, `J_2` and `J_3` from `x = 0` to `30`, with the
+dashed `0.5·cos(x)` curve for comparison — a Bessel function is a wave that
+overshoots and then slowly dies away.
+
+The small ticks along the bottom axis mark where each curve crosses zero. Those
+crossings are the drum's mode frequencies, which is why a drum does not sound
+like a simple harmonic series.
 
 ## How it works, briefly
 
@@ -129,7 +159,7 @@ see [SPEC.md](SPEC.md).
 
 ```
 src/core/      Bessel maths, membrane modes, modal synth, parameters  (no OS, no GL)
-src/gui/       raylib renderer, widgets, Win32 window host            (no CLAP)
+src/gui/       raylib renderer, 2D Bessel plot, widgets, Win32 host (no CLAP)
 src/plugin/    CLAP entry, ports, params, state, GUI wiring           (no raylib)
 src/platform/  generated GLFW IAT shim
 tools/         standalone, headless host, WAV renderer

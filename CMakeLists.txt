@@ -59,6 +59,8 @@ add_library(bassel_gui STATIC
   src/gui/render.cpp
   src/gui/ui.cpp
   src/gui/display.cpp
+  src/gui/plot2d.cpp
+  src/gui/plot2d_draw.cpp
   src/gui/w32_host.cpp
   src/gui/capture.cpp
   src/platform/glfw_iat_shim.cpp
@@ -115,12 +117,12 @@ endif()
 # ---------------------------------------------------------------------------
 enable_testing()
 
-foreach(t bessel synth params membrane ui display)
+foreach(t bessel synth params membrane ui display plot2d)
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${t}.cpp)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(test_${t} PRIVATE bassel_core)
-    if(t STREQUAL "ui" OR t STREQUAL "display")
+    if(t STREQUAL "ui" OR t STREQUAL "display" OR t STREQUAL "plot2d")
       target_link_libraries(test_${t} PRIVATE bassel_gui)
     endif()
     add_test(NAME ${t} COMMAND test_${t})

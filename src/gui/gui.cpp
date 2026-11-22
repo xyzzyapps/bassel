@@ -208,6 +208,12 @@ void Gui::set_visible(bool visible)
     platform::set_visible(raylib_window_, visible);
 }
 
+void Gui::select_tab(int tab)
+{
+    if (tab < 0 || tab >= kTabCount) return;
+    tab_ = static_cast<Tab>(tab);
+}
+
 void Gui::set_size(int width, int height)
 {
     if (!created_) {
@@ -252,8 +258,11 @@ void Gui::render_frame()
     // when the pointer is over the plot, so slider drags do not spin the view.
     const Vector2 mouse = GetMousePosition();
     const bool over_plot = ui_.plot.contains(mouse.x, mouse.y);
+    // Orbiting only makes sense on the 3D tab; on the Bessel tab the plot is a
+    // flat chart and dragging it should do nothing.
+    const bool can_orbit = over_plot && tab_ == Tab::Membrane;
 
-    if (over_plot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    if (can_orbit && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         dragging_ = true;
         last_mouse_x_ = mouse.x;
         last_mouse_y_ = mouse.y;
@@ -275,7 +284,7 @@ void Gui::render_frame()
         }
     }
 
-    if (over_plot) {
+    if (over_plot && tab_ == Tab::Membrane) {
         const float wheel = GetMouseWheelMove();
         if (wheel != 0.0f)
             view_.zoom = std::clamp(view_.zoom * (1.0f + wheel * 0.12f), 0.35f, 4.0f);
@@ -286,17 +295,26 @@ void Gui::render_frame()
 
     // --- 3D plot -----------------------------------------------------------
     last_frame_time_ = GetFrameTime();
-    renderer_.update(snap_, last_frame_time_);
-    const unsigned int plot_tex = renderer_.draw_to_target(
-        static_cast<int>(ui_.plot.w), static_cast<int>(ui_.plot.h), view_);
-    if (plot_tex != 0) {
-        // Render textures are stored flipped, hence the negative source height.
-        Rectangle src{0.0f, 0.0f, static_cast<float>(ui_.plot.w),
-                      -static_cast<float>(ui_.plot.h)};
-        Rectangle dst{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h};
-        DrawTexturePro(Texture2D{plot_tex, static_cast<int>(ui_.plot.w),
-                                 static_cast<int>(ui_.plot.h), 1, 1},
-                       src, dst, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+    const StickPlacement stick = stick_placement();
+    renderer_.update(snap_, last_frame_time_, stick);
+
+    if (tab_ == Tab::Membrane) {
+        const unsigned int plot_tex = renderer_.draw_to_target(
+            static_cast<int>(ui_.plot.w), static_cast<int>(ui_.plot.h), view_, stick);
+        if (plot_tex != 0) {
+            // Render textures are stored flipped, hence the negative source height.
+            Rectangle src{0.0f, 0.0f, static_cast<float>(ui_.plot.w),
+                          -static_cast<float>(ui_.plot.h)};
+            Rectangle dst{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h};
+            DrawTexturePro(Texture2D{plot_tex, static_cast<int>(ui_.plot.w),
+                                     static_cast<int>(ui_.plot.h), 1, 1},
+                           src, dst, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+        }
+    } else {
+        // The Bessel tab is 2D only, so it needs no render target.
+        DrawRectangleRec(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h},
+                         Color{252, 252, 254, 255});
+        draw_bessel_plot(ui_.plot, ui_.scale);
     }
 
     draw_ui();
@@ -305,24 +323,36 @@ void Gui::render_frame()
     EndDrawing();
 }
 
+StickPlacement Gui::stick_placement() const
+{
+    StickPlacement s;
+    if (!cb_.param_get) return s;
+    s.radius = static_cast<float>(cb_.param_get(cb_.user, core::ParamId::StrikeRadius));
+    s.azimuth_deg =
+        static_cast<float>(cb_.param_get(cb_.user, core::ParamId::StickAzimuth));
+    s.height = static_cast<float>(cb_.param_get(cb_.user, core::ParamId::StickHeight));
+    s.tilt_deg = static_cast<float>(cb_.param_get(cb_.user, core::ParamId::StickTilt));
+    return s;
+}
+
 void Gui::draw_ui()
 {
     const float s = ui_.scale;
     const Vector2 mouse = GetMousePosition();
 
-    // Plot frame and title.
+    draw_tabs();
+
+    // Plot frame.
     draw_round_outline(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h}, 0.02f, 1.0f,
                        rgba(210, 214, 224, 255));
 
-    {
+    if (tab_ == Tab::Membrane) {
         char title[64];
         std::snprintf(title, sizeof(title), "J%d(j%d%d r)   %.1f Hz", 2, 2, 2, snap_.tuning_hz);
         DrawText(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 10.0f),
                  static_cast<int>(15.0f * s), kInkDim);
-    }
 
-    // Camera reset button.
-    {
+        // Camera reset button.
         const bool hot = ui_.reset_view.contains(mouse.x, mouse.y);
         draw_round_rect(Rectangle{ui_.reset_view.x, ui_.reset_view.y, ui_.reset_view.w,
                                   ui_.reset_view.h},
@@ -333,6 +363,10 @@ void Gui::draw_ui()
         DrawText("reset view", static_cast<int>(ui_.reset_view.x + 10.0f),
                  static_cast<int>(ui_.reset_view.y + 7.0f), static_cast<int>(12.0f * s), kInkDim);
         if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) view_.reset();
+    } else {
+        const char *title = "Bessel functions of the first kind";
+        DrawText(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 6.0f),
+                 static_cast<int>(15.0f * s), kInkDim);
     }
 
     // Control panel.
@@ -393,13 +427,44 @@ void Gui::draw_ui()
         ui_state_.active_slot = -1;
     }
 
-    // Footer hint.
-    const char *hint = "drag: orbit   shift+drag: pan   wheel: zoom   keyboard: A W S E D F T G Y H U J K";
-    DrawText(hint, static_cast<int>(ui_.plot.x + 14.0f),
-             static_cast<int>(ui_.plot.y + ui_.plot.h - 22.0f), static_cast<int>(11.0f * s),
-             rgba(150, 154, 166, 255));
+    // Footer hint. Only meaningful on the membrane tab, where the camera exists.
+    if (tab_ == Tab::Membrane) {
+        const char *hint =
+            "drag: orbit   shift+drag: pan   wheel: zoom   keyboard: A W S E D F T G Y H U J K";
+        DrawText(hint, static_cast<int>(ui_.plot.x + 14.0f),
+                 static_cast<int>(ui_.plot.y + ui_.plot.h - 22.0f), static_cast<int>(11.0f * s),
+                 rgba(150, 154, 166, 255));
+    }
 
     draw_keybed();
+}
+
+void Gui::draw_tabs()
+{
+    const float s = ui_.scale;
+    const Vector2 mouse = GetMousePosition();
+    const int hover = ui_tab_at(ui_, mouse.x, mouse.y);
+
+    for (int i = 0; i < kTabCount; ++i) {
+        const UiRect &r = ui_.tab_button[i];
+        const bool selected = (static_cast<int>(tab_) == i);
+        const bool hot = (hover == i);
+
+        // The selected tab reads as connected to the panel below: filled white
+        // with the bottom edge removed, which is the standard tab affordance.
+        const Color fill = selected ? kPanel : (hot ? rgba(238, 241, 248, 255) : rgba(246, 247, 250, 255));
+        draw_round_rect(Rectangle{r.x, r.y, r.w, r.h}, 0.28f, fill);
+        draw_round_outline(Rectangle{r.x, r.y, r.w, r.h}, 0.28f, 1.0f,
+                           selected ? rgba(64, 110, 220, 255) : rgba(214, 218, 228, 255));
+
+        const int size = static_cast<int>(13.0f * s);
+        const int w = MeasureText(kTabTitles[i], size);
+        DrawText(kTabTitles[i], static_cast<int>(r.x + (r.w - w) * 0.5f),
+                 static_cast<int>(r.y + (r.h - size) * 0.5f), size,
+                 selected ? kAccent : kInkDim);
+    }
+
+    if (hover >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) tab_ = static_cast<Tab>(hover);
 }
 
 void Gui::draw_keybed()

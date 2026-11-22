@@ -84,10 +84,6 @@ void line3(Vector3 a, Vector3 b, Color c)
 MembraneRenderer::MembraneRenderer()
 {
     build_geometry();
-    // The resting pattern is a single normalised mode shape, so its peak is
-    // always 1 and the relief scale is just the target peak. radial_shape()
-    // already normalises each mode to peak 1 over the head.
-    idle_scale_ = kIdleTargetPeak;
     valid_ = true;
 }
 
@@ -171,16 +167,24 @@ void MembraneRenderer::build_geometry()
     }
 }
 
-void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds)
+void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
+                             const StickPlacement &stick)
 {
     if (!positions_) return;
 
     const core::ModeTable &table = core::mode_table();
 
     blend_.update(snap.energy, dt_seconds);
-    idle_time_ += dt_seconds;
-    // A slow drift keeps the resting pattern alive without being distracting.
-    idle_phase_ = 0.35f + idle_time_ * 0.12f;
+
+    // The strike pulse is driven by the snapshot's strike counter, which the
+    // renderer sees change when a note lands. It decays over ~120 ms so the
+    // stick visibly jabs the head on impact instead of teleporting there.
+    static std::uint32_t last_strike_count = 0;
+    if (snap.strike_count != last_strike_count) {
+        last_strike_count = snap.strike_count;
+        strike_pulse_ = 1.0f;
+    }
+    strike_pulse_ = std::max(0.0f, strike_pulse_ - dt_seconds / 0.12f);
 
     // Normalise the display by the snapshot energy so a hard hit does not throw
     // the surface off screen, while soft hits stay visible.
@@ -205,22 +209,12 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds)
                                 : std::cos(static_cast<float>(md.n) * (phi - snap.strike_phi));
                 h += a * radial * angular;
             }
-            const float live_h = h * norm;
 
-            // Idle pattern: one genuine mode of this head, slowly rotating. A strike-weighted
-    // sum would be dominated by the axially symmetric fundamental and read as a
-    // plain dome, so the resting display shows a higher mode instead, which is
-    // what makes the surface plot legible.
-    const float idle_angular =
-        std::cos(static_cast<float>(kIdleModeN) * (phi - idle_phase_));
-    const float idle_radial =
-        static_cast<float>(core::radial_shape(kIdleModeN, kIdleModeM, rho));
-    const float idle_h = idle_radial * idle_angular * idle_scale_;
-
-            const float mixed = idle_h * (1.0f - blend_.live) + live_h * blend_.live;
-
+            // The head is flat at rest: the live displacement is scaled by the
+            // blend, so silence collapses the disc to a plane with no decorative
+            // pattern of its own.
             const int idx = v * (grid_u_ + 1) + u;
-            heights_[idx] = mixed;
+            heights_[idx] = h * norm * blend_.live;
             peak = std::max(peak, std::fabs(heights_[idx]));
 
             const float r = rho * kRadius;
@@ -314,7 +308,8 @@ void MembraneRenderer::upload_vertices()
     UpdateMeshBuffer(*m, 2, colors_, static_cast<int>(vertex_count_ * 4 * sizeof(unsigned char)), 0);
 }
 
-unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewState &view)
+unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewState &view,
+                                             const StickPlacement &stick)
 {
     if (!mesh_ || !uploaded_) return 0;
 
@@ -391,11 +386,77 @@ unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewS
         }
     }
 
+    draw_stick(view, stick);
     draw_axes(view, kRadius);
     EndMode3D();
     EndTextureMode();
 
     return rt->texture.id;
+}
+
+// Draws the beater: a tapered shaft whose tip sits at the strike point on the
+// head, angled by the tilt parameter. The stick's contact point is derived from
+// the same radius and azimuth the synth uses, so what you see is where the head
+// was actually hit.
+void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &stick)
+{
+    const float angle = stick.azimuth_deg * (kPiF / 180.0f);
+    const float rho = std::clamp(stick.radius, 0.0f, 1.0f);
+    const float tip_r = rho * kRadius;
+
+    // The head surface height at the strike point, so the tip meets the skin
+    // rather than floating above or sinking through it.
+    const int u_idx = static_cast<int>((angle / (2.0f * kPiF)) * grid_u_ + 0.5f) % grid_u_;
+    const int v_idx = std::clamp(static_cast<int>(rho * grid_v_ + 0.5f), 0, grid_v_);
+    const int idx = v_idx * (grid_u_ + 1) + u_idx;
+    const float surface_y = positions_[idx * 3 + 1];
+
+    const Vector3 tip{tip_r * std::cos(angle), surface_y, tip_r * std::sin(angle)};
+
+    // Raised position: the stick lifts along the head's normal direction. Height
+    // 0 rests the tip on the skin, 1 lifts it clear. The total reach is kept
+    // under the axes box height so the stick stays inside the viewport.
+    const float hover = stick.height * 2.4f;
+
+    // On impact the stick jabs downward, which is what the strike pulse is for.
+    const float jab = strike_pulse_ * 0.40f;
+    const float lift = std::max(0.0f, hover - jab);
+
+    // Shaft direction: up from the tip, leaning by the tilt. The tilt rotates
+    // the shaft away from vertical in the azimuthal plane, which reads as the
+    // drummer holding the stick at an angle from outside the head.
+    const float tilt = stick.tilt_deg * (kPiF / 180.0f);
+    const float shaft_len = 4.6f;
+    const Vector3 lean{std::sin(tilt) * std::cos(angle), std::cos(tilt),
+                       std::sin(tilt) * std::sin(angle)};
+
+    const Vector3 base{tip.x, tip.y + lift, tip.z};
+    const Vector3 top{base.x + lean.x * shaft_len, base.y + lean.y * shaft_len,
+                      base.z + lean.z * shaft_len};
+
+    // Shaft: a thin cylinder with a slightly bulbous head at the tip, which is
+    // what a timpani mallet looks like. Draw the head first so the shaft joins it.
+    const Color shaft_col{196, 150, 104, 255};
+    const Color head_col{242, 236, 226, 255};
+    const Color shadow_col{150, 156, 170, 140};
+
+    // Contact marker on the head, so the strike point is unambiguous even when
+    // the stick is raised high.
+    DrawCylinderEx(Vector3{tip.x, tip.y + 0.01f, tip.z}, Vector3{tip.x, tip.y + 0.02f, tip.z}, 0.32f,
+                   0.32f, 20, shadow_col);
+
+    DrawCylinderEx(base, top, 0.16f, 0.10f, 12, shaft_col);
+
+    // Mallet head at the contact end.
+    DrawSphereEx(Vector3{base.x, base.y + 0.26f, base.z}, 0.46f, 12, 16, head_col);
+
+    // A short highlight down the shaft sells the cylindrical shading without a
+    // custom shader.
+    const Vector3 a{base.x + lean.z * 0.07f, base.y + 0.4f, base.z - lean.x * 0.07f};
+    const Vector3 b{top.x + lean.z * 0.05f, top.y - 0.1f, top.z - lean.x * 0.05f};
+    line3(a, b, Color{255, 246, 232, 120});
+
+    (void)view;
 }
 
 void MembraneRenderer::draw_axes(const ViewState &view, float radius)

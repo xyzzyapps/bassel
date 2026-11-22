@@ -1,6 +1,7 @@
 # bassel — task list
 
 Approved decisions:
+- Beater stick with configurable position; head flat at rest; Bessel tab.
 - CLAP instrument, C++20, ucrt64 g++ toolchain.
 - GUI: raylib 5.5.0 static (GLFW + OpenGL 3.3), embedded child window via `SetParent`.
 - One raylib GUI per process (raylib is process-global). Additional instances report no GUI.
@@ -65,6 +66,18 @@ Approved decisions:
 - [x] 8.3 Screenshots in `docs/` compared with the reference image.
 - [x] 8.4 Warnings clean (`-Wall -Wextra`), 6/6 test suites pass.
 - [x] 8.5 Git commits.
+
+## Phase 9 — beater and Bessel tab
+- [x] 9.1 Stick parameters: `stick_azimuth`, `stick_height`, `stick_tilt` (10 params total).
+- [x] 9.2 3D mallet at the strike point, driven by radius + azimuth.
+- [x] 9.3 Stick jabs on impact via the snapshot strike counter.
+- [x] 9.4 Head flat at rest; live relief faded by `DisplayBlend`.
+- [x] 9.5 `plot2d`: sampling, axis mapping, zero extraction (raylib-free, tested).
+- [x] 9.6 Bessel tab: J0..J3, 0.5*cos reference, legend, grid, zero ticks, caption.
+- [x] 9.7 Tab bar with hit testing; camera input disabled on the 2D tab.
+- [x] 9.8 `--tab` and repeatable `--set` flags on the standalone.
+- [x] 9.9 Tests: plot2d suite, stick azimuth/height/tilt in synth suite, tab hits in ui suite.
+- [x] 9.10 Docs updated (SPEC, README).
 
 ## Known gaps (deliberately not done)
 - Velocity from the computer keyboard is a fixed 1.0.

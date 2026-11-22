@@ -13,7 +13,10 @@ enum class ParamId : std::uint32_t {
     Damping,       // how much faster high modes decay
     Beater,        // strike noise / attack click amount
     PitchDrop,     // downward pitch bend at the attack
-    StrikeRadius,  // where the head is struck, 0 = centre, 1 = rim
+    StrikeRadius,  // where on the head the stick lands, 0 = centre, 1 = rim
+    StickAzimuth,  // angle around the head where the stick sits, degrees
+    StickHeight,   // how far the stick is held above the head
+    StickTilt,     // stick lean away from vertical, degrees
     Gain,
     Count
 };

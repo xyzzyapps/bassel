@@ -228,6 +228,69 @@ int main()
         check(after < before * 0.1, "choke silences the tail", after / before);
     }
 
+    std::printf("stick azimuth\n");
+    {
+        // The stick angle must reach the snapshot, because the renderer draws the
+        // lobes at the strike azimuth. It must NOT change the sound: rotating the
+        // pattern does not move any mode's amplitude or frequency.
+        Synth a;
+        a.set_sample_rate(sr);
+        a.set_param(ParamId::StickAzimuth, 0.0);
+        a.strike(1.0);
+        render(a, 0.05, sr);
+        Snapshot sa{};
+        a.read_snapshot(sa);
+
+        Synth b;
+        b.set_sample_rate(sr);
+        b.set_param(ParamId::StickAzimuth, 180.0);
+        b.strike(1.0);
+        render(b, 0.05, sr);
+        Snapshot sb{};
+        b.read_snapshot(sb);
+
+        check(std::fabs(sa.strike_phi) < 1e-6, "azimuth 0 gives phi 0", sa.strike_phi);
+        check(std::fabs(sb.strike_phi - 3.14159265) < 1e-5, "azimuth 180 gives phi pi",
+              sb.strike_phi);
+
+        // Identical modes and energy: only the phase of the pattern differs.
+        bool same_modes = true;
+        for (int i = 0; i < kModeCount; ++i)
+            if (std::fabs(sa.amplitude[i] - sb.amplitude[i]) > 1e-6f) same_modes = false;
+        check(same_modes, "azimuth does not change modal amplitudes");
+        check(std::fabs(sa.energy - sb.energy) < 1e-4f, "azimuth does not change energy",
+              sa.energy - sb.energy);
+    }
+
+    std::printf("stick height and tilt\n");
+    {
+        // These are presentation-only. Changing them must leave the audio path
+        // bit-identical, otherwise a cosmetic control would alter the sound.
+        auto render_with = [&](double height, double tilt) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::Beater, 0.0);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::StickHeight, height);
+            s.set_param(ParamId::StickTilt, tilt);
+            s.strike(1.0);
+            return render(s, 0.2, sr);
+        };
+
+        const auto base = render_with(0.55, 22.0);
+        const auto raised = render_with(1.0, 22.0);
+        const auto tilted = render_with(0.55, 75.0);
+
+        bool same_h = base.size() == raised.size();
+        bool same_t = base.size() == tilted.size();
+        for (std::size_t i = 0; i < base.size() && same_h && same_t; ++i) {
+            if (base[i] != raised[i]) same_h = false;
+            if (base[i] != tilted[i]) same_t = false;
+        }
+        check(same_h, "stick height does not affect audio");
+        check(same_t, "stick tilt does not affect audio");
+    }
+
     std::printf("snapshot\n");
     {
         Synth s;

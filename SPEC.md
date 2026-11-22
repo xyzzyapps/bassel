@@ -226,7 +226,7 @@ an accepted constraint of choosing raylib (see `docs/probes.md`).
 
 ## 4. Parameters
 
-Seven parameters, all automatable and modulatable.
+Ten parameters, all automatable and modulatable.
 
 | id | symbol | range | default | display |
 |---|---|---|---|---|
@@ -236,11 +236,18 @@ Seven parameters, all automatable and modulatable.
 | 3 | `beater` | 0–1 | 0.45 | percent |
 | 4 | `pitch_drop` | 0–12 st | 2.0 st | semitones |
 | 5 | `strike_radius` | 0–1 | 0.32 | percent |
-| 6 | `gain` | -24–+12 dB | -3.0 dB | dB |
+| 6 | `stick_azimuth` | 0–360 deg | 125 deg | degrees |
+| 7 | `stick_height` | 0–1 | 0.55 | percent |
+| 8 | `stick_tilt` | 0–75 deg | 22 deg | degrees |
+| 9 | `gain` | -24–+12 dB | -3.0 dB | dB |
 
 `decay` is mapped logarithmically for display; `tune` shows the nearest
 equal-tempered note name plus the exact frequency. Text conversion round-trips,
 which the tests assert.
+
+`strike_radius`, `stick_azimuth`, `stick_height` and `stick_tilt` together place
+the beater. Only the first two affect the instrument; the last two are visual
+(see §5.2a), and the tests assert that they leave the audio bit-identical.
 
 A MIDI note-on **retunes** the head to that note before striking, so the
 instrument plays melodies, not just single hits. The `Tune` parameter follows,
@@ -275,22 +282,62 @@ the white halo bilinear edge sampling produced.
 
 ### 5.2 Idle vs live
 
-When the head is silent there is no displacement to show. Rather than display a
-blank disc, the renderer draws **one genuine mode of this head** — `(n=2, m=2)`,
-which has four lobes and a nodal circle — slowly rotating. This is a real
-solution of the membrane equation, not decoration, and it matches the
-multi-lobe look of the reference image. `DisplayBlend` crossfades between that
-and the live superposition over ~180 ms, with a hysteresis band
-(0.004–0.02 energy) so a note decaying out dissolves instead of cutting.
+The head is drawn **flat at rest**. When it is silent there is no displacement to
+show, so the surface collapses to a plane rather than displaying any decorative
+pattern. `DisplayBlend` fades the live relief in and out over ~180 ms, with a
+hysteresis band (0.004–0.02 energy), so a note decaying out settles to flat
+instead of cutting abruptly.
+
+### 5.2a The beater
+
+A mallet is drawn at the strike point, so the impact is visible. Its placement is
+derived from the same `(radius, azimuth)` the synth uses, which guarantees the
+drawing cannot drift from the sound. Four parameters drive it:
+
+| parameter | effect |
+|---|---|
+| `Strike` | radius of the contact point, 0 = centre, 1 = rim |
+| `Stick Angle` | azimuth around the head in degrees |
+| `Stick Height` | 0 = tip resting on the skin, 1 = raised (lifts by 2.4 units) |
+| `Stick Tilt` | lean away from vertical, 0–75 degrees |
+
+`Stick Height` and `Stick Tilt` are presentation-only and are asserted by the
+tests to leave the audio bit-identical. `Stick Angle` reaches the audio path only
+as the pattern's rotation, so it changes which lobes appear and not the sound;
+the tests assert that it leaves every mode amplitude and the energy unchanged.
+
+The stick jabs downward on impact: the renderer watches the snapshot's strike
+counter and decays a 120 ms pulse, which is why the stick appears to hit rather
+than teleport.
+
+### 5.2b Tabs
+
+The view area has two tabs, and the control panel and piano stay visible on both,
+so the instrument is playable from either.
+
+- **Membrane** — the 3D surface, camera controls, beater.
+- **Bessel** — a 2D plot of `J_0`..`J_3` over `x = 0..30`, matching the classic
+  reference figure: light grid, axis labels, legend, and the dashed `0.5·cos(x)`
+  comparison curve. The zeros of each curve are marked with ticks on the x axis,
+  because those points are exactly the drum's mode frequencies — the visual bridge
+  between the maths and why the instrument is inharmonic. A one-line plain-language
+  caption sits under the plot.
+
+The Bessel tab is 2D only, so it needs no render target, and camera input is
+suppressed there (dragging a chart should not orbit anything).
+
+Tab selection is exposed to the standalone as `--tab 0|1` so both views can be
+captured headlessly.
 
 ### 5.3 Interaction
 
 | input | action |
 |---|---|
-| left-drag on plot | orbit (yaw / pitch) |
+| left-drag on plot | orbit (yaw / pitch), membrane tab only |
 | shift + left-drag | pan |
 | wheel over plot | zoom 0.35–4x |
 | "reset view" | restore default camera |
+| click a tab | switch between Membrane and Bessel |
 | click / drag on piano | play notes, glissando between keys |
 | `A W S E D F T G Y H U J K` | play a chromatic octave and a half |
 | `O L P` | continue upward |
@@ -298,7 +345,7 @@ and the live superposition over ~180 ms, with a hysteresis band
 | `space` | choke the head |
 
 Dragging on the plot never triggers a strike; the plot and the piano are
-separate hit-test region, and the tests assert that the piano's black keys
+separate hit-test regions, and the tests assert that the piano's black keys
 shadow the white keys beneath them.
 
 ---
@@ -332,10 +379,11 @@ Six suites, all passing, run by `ctest`.
 |---|---|
 | `bessel` | J_n against reference values; 25 reference zeros to 1e-9; roots are roots (scaled by local slope); monotonicity in m |
 | `membrane` | partial ratios 1.593 / 2.135; rim vanishes; basis normalised to peak 1; centre strike excites no angular mode; fundamental axisymmetric; n=2 is pi-periodic |
-| `synth` | 10 s stability at 4 tunings; silence before a strike; exact tuning at 4 sample rates (all within 0.00 cents); decay; choke; velocity scaling; strike position; snapshot monotonicity |
+| `synth` | 10 s stability at 4 tunings; silence before a strike; exact tuning at 4 sample rates (all within 0.00 cents); decay; choke; velocity scaling; strike position; stick angle drives the snapshot but not the sound; stick height/tilt leave audio bit-identical; snapshot monotonicity |
 | `params` | table integrity; normalised round-trip; clamping; text formatting; note naming; cents; MIDI |
-| `ui` | band stacking; slot hit tests; piano tiling; black keys shadow white; chromatic key mapping |
+| `ui` | band stacking; tab strip layout and hit tests; slot hit tests; piano tiling; black keys shadow white; chromatic key mapping |
 | `display` | blend targets; hysteresis; no single-frame snap; degenerate input |
+| `plot2d` | curve set and colours; sampling against core `J_n`; cosine reference; axis mapping; zeros are true roots, ascending, and match the core table; origin root excluded; range edge cases |
 
 Tuning accuracy is measured two independent ways: a Goertzel scan near the
 expected frequency (reported in cents) and the partial-ratio table.
@@ -343,6 +391,10 @@ expected frequency (reported in cents) and the partial-ratio table.
 Two real bugs were found and fixed by these tests rather than by inspection:
 the choke ramped the wrong way, and snapshot "energy" tracked oscillating
 displacement instead of the phasor envelope (so it was not monotonic).
+
+A third was found while building the Bessel tab: the zero finder reported the
+trivial `J_n(0) = 0` at the origin as a mode frequency, because that point tests
+as a sign change against a zero neighbour. The origin is now excluded explicitly.
 
 ---
 

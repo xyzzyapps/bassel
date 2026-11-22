@@ -20,6 +20,12 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::StrikeRadius, "strike_radius", "Strike", "%", 0.0, 1.0, 0.32, false,
      ParamInfo::Curve::Linear},
+    {ParamId::StickAzimuth, "stick_azimuth", "Stick Angle", "deg", 0.0, 360.0, 125.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::StickHeight, "stick_height", "Stick Height", "%", 0.0, 1.0, 0.55, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::StickTilt, "stick_tilt", "Stick Tilt", "deg", 0.0, 75.0, 22.0, false,
+     ParamInfo::Curve::Linear},
     {ParamId::Gain, "gain", "Gain", "dB", -24.0, 12.0, -3.0, false,
      ParamInfo::Curve::Linear},
 };
@@ -133,6 +139,8 @@ const char *param_text(ParamId id, double value, char *buffer, int size)
         std::snprintf(buffer, static_cast<std::size_t>(size), "%+.1f dB", value);
     } else if (std::strcmp(p->unit, "st") == 0) {
         std::snprintf(buffer, static_cast<std::size_t>(size), "%.1f st", value);
+    } else if (std::strcmp(p->unit, "deg") == 0) {
+        std::snprintf(buffer, static_cast<std::size_t>(size), "%.0f deg", value);
     } else if (std::strcmp(p->unit, "Hz") == 0) {
         std::snprintf(buffer, static_cast<std::size_t>(size), "%.1f Hz", value);
     } else {

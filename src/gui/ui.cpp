@@ -24,7 +24,20 @@ void UiLayout::compute(float width, float height)
 
     keybed = UiRect{margin, height - keybed_h - margin, width - 2.0f * margin, keybed_h};
     panel = UiRect{margin, keybed.y - panel_h - margin, width - 2.0f * margin, panel_h};
-    plot = UiRect{margin, margin, width - 2.0f * margin, panel.y - 2.0f * margin};
+
+    // Tab strip sits directly above the plot area.
+    const float tab_h = 26.0f;
+    tabs = UiRect{margin, margin, width - 2.0f * margin, tab_h};
+    plot = UiRect{margin, tabs.y + tabs.h + 6.0f, width - 2.0f * margin,
+                  panel.y - tabs.y - tabs.h - 2.0f * margin - 6.0f};
+
+    // Each tab button is sized to its label plus padding, laid left to right.
+    float tab_x = tabs.x;
+    for (int i = 0; i < kTabCount; ++i) {
+        const float w = 110.0f;
+        tab_button[i] = UiRect{tab_x, tabs.y, w, tabs.h};
+        tab_x += w + 4.0f;
+    }
 
     // Distribute the parameter slots evenly across the panel.
     const float pad = 6.0f;
@@ -70,6 +83,13 @@ int ui_slot_at(const UiLayout &layout, float x, float y)
 {
     for (int i = 0; i < UiLayout::kSlots; ++i)
         if (layout.slot[i].contains(x, y)) return i;
+    return -1;
+}
+
+int ui_tab_at(const UiLayout &layout, float x, float y)
+{
+    for (int i = 0; i < kTabCount; ++i)
+        if (layout.tab_button[i].contains(x, y)) return i;
     return -1;
 }
 

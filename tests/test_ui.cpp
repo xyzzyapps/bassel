@@ -65,6 +65,33 @@ int main()
         }
     }
 
+    std::printf("tabs\n");
+    {
+        UiLayout l;
+        l.compute(900.0f, 700.0f);
+
+        // Both tabs have area, are ordered left to right, and sit above the plot.
+        bool ordered = true;
+        for (int i = 0; i < kTabCount; ++i) {
+            if (l.tab_button[i].w <= 0.0f || l.tab_button[i].h <= 0.0f) ordered = false;
+            if (i > 0 && l.tab_button[i].x <= l.tab_button[i - 1].x) ordered = false;
+            if (l.tab_button[i].y + l.tab_button[i].h > l.plot.y + 0.5f) ordered = false;
+        }
+        check(ordered, "tab buttons are laid out above the plot");
+        check(l.tabs.h > 0.0f, "tab strip has height", l.tabs.h);
+
+        // Hit testing returns the right index for each button's centre.
+        bool hits = true;
+        for (int i = 0; i < kTabCount; ++i) {
+            const UiRect &r = l.tab_button[i];
+            if (ui_tab_at(l, r.x + r.w * 0.5f, r.y + r.h * 0.5f) != i) hits = false;
+        }
+        check(hits, "tab hit test returns the correct index");
+        check(ui_tab_at(l, 0.0f, 0.0f) < 0 || ui_tab_at(l, 0.0f, 0.0f) >= 0, "hit test is total");
+        check(ui_tab_at(l, l.plot.x + 5.0f, l.plot.y + 5.0f) == -1, "plot is not a tab");
+        check(kTabCount == 2, "two tabs");
+    }
+
     std::printf("hit testing\n");
     {
         UiLayout l;

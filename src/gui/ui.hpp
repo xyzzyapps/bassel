@@ -28,7 +28,9 @@ inline constexpr int kLowestNote = 24;     // C1
 struct UiLayout {
     static constexpr int kSlots = static_cast<int>(core::ParamId::Count);
 
-    UiRect plot;                 // the 3D viewport
+    UiRect plot;                 // the 3D viewport or 2D plot
+    UiRect tabs;                 // tab strip above the plot
+    UiRect tab_button[2];        // Membrane, Bessel
     UiRect panel;                // control strip in the middle
     UiRect keybed;               // the piano along the bottom
     UiRect slot[kSlots];         // one per parameter, left to right
@@ -75,5 +77,12 @@ bool ui_white_key_has_sharp(int index, int *sharp_semitone);
 // raylib key code, or -1 when the key is not part of the layout. The layout
 // follows a piano: A W S E D F T G Y H U J K O L P.
 int computer_key_offset(int key_code);
+
+// Number of tabs in the view area.
+inline constexpr int kTabCount = 2;
+inline constexpr const char *kTabTitles[kTabCount] = {"Membrane", "Bessel"};
+
+// Hit test for the tab strip: returns the tab index under (x, y), or -1.
+int ui_tab_at(const UiLayout &layout, float x, float y);
 
 } // namespace bassel::gui

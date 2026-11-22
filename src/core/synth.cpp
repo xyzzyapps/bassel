@@ -15,7 +15,6 @@ namespace {
 constexpr double kTwoPi = 6.283185307179586476925;
 constexpr double kLn1000 = 6.9077552789821370521; // T60 -> per-sample magnitude decay
 constexpr int kSubBlock = 32;                     // frequency-update granularity
-constexpr double kGoldenAngle = 2.39996322972865332;
 
 // xorshift32: deterministic, allocation-free noise for the beater transient.
 struct Rng {
@@ -120,11 +119,13 @@ void Synth::strike(double velocity)
     const double beater = params_[static_cast<int>(ParamId::Beater)];
     const double drop_st = params_[static_cast<int>(ParamId::PitchDrop)];
 
-    // The strike azimuth walks around the head by the golden angle so repeated
-    // hits do not produce identical patterns. It only rotates the angular
-    // modes, so it has no effect on the sound.
-    strike_phi_ += kGoldenAngle;
-    if (strike_phi_ > kTwoPi) strike_phi_ -= kTwoPi;
+    // The strike azimuth comes from the stick's angle parameter, so where the
+    // head is hit (and therefore which lobes light up) is directly controlled by
+    // the user rather than drifting on its own.
+    const double azimuth_deg = params_[static_cast<int>(ParamId::StickAzimuth)];
+    strike_phi_ = azimuth_deg * (kTwoPi / 360.0);
+    if (strike_phi_ >= kTwoPi) strike_phi_ -= kTwoPi;
+    if (strike_phi_ < 0.0) strike_phi_ = 0.0;
 
     double total_weight = 0.0;
     for (int i = 0; i < kModeN; ++i) {
