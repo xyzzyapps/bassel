@@ -346,6 +346,7 @@ StickPlacement Gui::stick_placement() const
     s.azimuth_deg = static_cast<float>(physical(core::ParamId::StickAzimuth));
     s.height = static_cast<float>(physical(core::ParamId::StickHeight));
     s.tilt_deg = static_cast<float>(physical(core::ParamId::StickTilt));
+    s.load_radius = static_cast<float>(physical(core::ParamId::LoadRadius));
     return s;
 }
 

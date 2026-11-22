@@ -55,10 +55,64 @@ The first ratios, which are the classic inharmonic drum partials:
 | (0,2) | 2.2954 | second axially symmetric partial |
 | (3,1) | 2.6531 | |
 
-bassel uses `n = 0..5` and `m = 1..4`, i.e. 24 modes, sorted by frequency. This
-is the smallest set that contains several audible partials of each angular
-family without wasting CPU on modes above the audio band for the instrument's
-range.
+### 2.1a Loaded heads: why a tabla has a pitch and a timpani does not
+
+Those ratios are **inharmonic**: 1.59 is not a musical interval, so an unloaded
+membrane has no clear pitch. That is correct for a timpani, a bass drum or a
+frame drum, and it is why they sound like drums rather than notes.
+
+The tabla, mridangam, dholak and most other South Asian drums escape this by
+gluing a heavier patch — the *syahi*, a paste of iron oxide, soot and starch —
+onto the head. The patch is roughly eight times the skin's density and covers
+about a quarter of the area. Raman (1934) showed that the first nine modes then
+collapse into five nearly harmonic partials, which is why these drums are tuned to
+the tonic and can play pitched phrases.
+
+bassel models this directly rather than faking it. The head becomes piecewise
+uniform:
+
+- Wave speed is `c = sqrt(T/rho)`, so inside a heavier patch the wavenumber is
+  **larger**: `k_in = k * sqrt(sigma)` where `sigma` is the density ratio.
+- Inside (`rho < b`) the solution must be finite at the origin, so it is
+  `J_n(k_in rho)`.
+- Outside (`b < rho < 1`) the origin is not in the domain, so a second independent
+  solution is needed; the general solution is a combination of `J_n` and `Y_n`.
+- Matching displacement and slope at `rho = b`, with the rim clamped, leaves one
+  equation whose roots are the mode frequencies.
+
+Two parameters expose it: `load_radius` (patch size) and `load_density` (how much
+heavier than the skin). With `load_density = 1` the model reduces exactly to the
+Bessel zeros, which is asserted by the tests and is the correctness proof.
+
+Measured behaviour of the solver, sweeping the parameters:
+
+| loading | first five partial ratios |
+|---|---|
+| none | 1.000, 1.593, 2.136, 2.295, 2.653 |
+| syahi = 60x, r = 0.375 | 1.000, 1.996, 3.045, 3.216, 4.069 |
+
+The loaded column has a genuine octave at the second partial: that is the pitch.
+
+### 2.1b Why the outer region is integrated, not evaluated
+
+The textbook route is `Y_n` for the outer region. bassel does **not** use it. `Y_n`
+has no simple closed form at integer order, and a hand-rolled series for it was
+wrong twice during development with no cheap way to tell. Instead the outer
+solution is obtained by integrating Bessel's equation
+
+```
+rho^2 u'' + rho u' + (k^2 rho^2 - n^2) u = 0
+```
+
+outward from the patch edge with RK4, starting from the inner `J_n` solution and
+its derivative. This needs no second special function, and its unloaded limit
+self-checks: with `sigma = 1` the initial condition is `J_n` at every step, so the
+rim value is exactly `J_n(k)` and the roots are exactly the Bessel zeros.
+
+Cost note: the solver is the hot path of a loading change, because the bisection
+calls it ~100 times per root. 16 integration steps per wavelength brings a solve to
+2.9 ms; the first version used 4000 steps per unit and took 65 ms. It runs only
+when the loading parameters change, never in the audio callback.
 
 ### 2.2 Excitation
 
@@ -226,11 +280,11 @@ an accepted constraint of choosing raylib (see `docs/probes.md`).
 
 ## 4. Parameters
 
-Ten parameters, all automatable and modulatable.
+Twelve parameters, all automatable and modulatable.
 
 | id | symbol | range | default | display |
 |---|---|---|---|---|
-| 0 | `tune` | 30–220 Hz | 55 Hz | note name + Hz |
+| 0 | `tune` | 30–400 Hz | 55 Hz | note name + Hz |
 | 1 | `decay` | 0.05–12 s | 2.20 s | seconds, log-mapped |
 | 2 | `damping` | 0–1 | 0.55 | percent |
 | 3 | `beater` | 0–1 | 0.45 | percent |
@@ -238,20 +292,38 @@ Ten parameters, all automatable and modulatable.
 | 5 | `strike_radius` | 0–1 | 0.32 | percent |
 | 6 | `stick_azimuth` | 0–360 deg | 125 deg | degrees |
 | 7 | `stick_height` | 0–1 | 0.55 | percent |
-| 8 | `stick_tilt` | 0–75 deg | 22 deg | degrees |
-| 9 | `gain` | -24–+12 dB | -3.0 dB | dB |
+| 8 | `stick_tilt` | 0–85 deg | 58 deg | degrees |
+| 9 | `load_radius` | 0–0.95 | 0 | percent |
+| 10 | `load_density` | 1–60 | 1 | ratio |
+| 11 | `gain` | -24–+12 dB | -3.0 dB | dB |
 
-`decay` is mapped logarithmically for display; `tune` shows the nearest
-equal-tempered note name plus the exact frequency. Text conversion round-trips,
-which the tests assert.
+`load_radius` and `load_density` are the syahi. They are the parameters that
+decide *which instrument* this is; everything else shapes the stroke.
 
-`strike_radius`, `stick_azimuth`, `stick_height` and `stick_tilt` together place
-the beater. Only the first two affect the instrument; the last two are visual
-(see §5.2a), and the tests assert that they leave the audio bit-identical.
+### 4.1 Presets
 
-A MIDI note-on **retunes** the head to that note before striking, so the
-instrument plays melodies, not just single hits. The `Tune` parameter follows,
-so the on-screen slider tracks what was played.
+`core/presets.cpp` holds twelve named instruments. The presets are physically
+motivated rather than sampled, and each carries a one-line note on what its
+loading does acoustically.
+
+| preset | family | loading | character |
+|---|---|---|---|
+| Tabla Dayan | Indian | 60x, r=0.375 | near 1:2:3:4, sharp pitched stroke |
+| Tabla Bayan | Indian | 22x, r=0.52 | deep, gliding, hand-modulated |
+| Mridangam | Indian | 40x, r=0.42 | heavy shell, long sustain |
+| Ghatam | Indian | 12x, r=0.22 | clay pot, bright and ringing |
+| Dholak | Indian | 18x, r=0.18 | loose slappy skin, mid pitch |
+| Dhol | Indian | 8x, r=0.10 | large barrel, boom and slap |
+| Kanjira | Indian | none | small frame drum, very short |
+| Thavil | Indian | 20x, r=0.28 | Tamil barrel drum, hard attack |
+| Timpani | Western | none | long soft boom |
+| Bass Drum | Western | none | deep and damped |
+| Snare Drum | Western | none | very short, bright |
+| Frame Drum | Folk | none | loose mid-pitch skin |
+
+A preset is a pure parameter bundle, so a user who drags any slider away from its
+preset values gets a custom instrument, and the selector then highlights the
+preset whose loading is closest.
 
 ---
 
@@ -412,6 +484,8 @@ Six suites, all passing, run by `ctest`.
 | suite | covers |
 |---|---|
 | `bessel` | J_n against reference values; 25 reference zeros to 1e-9; roots are roots (scaled by local slope); monotonicity in m |
+| `loading` | the unloaded limit reduces EXACTLY to the Bessel zeros; loading only lowers pitch; monotone in density and patch size; tabla-like loading is measurably more harmonic; continuity across a density sweep; degenerate inputs |
+| `presets` | table integrity and unique names; every value inside its parameter range; tabla measurably more harmonic than timpani; applying a preset moves every mirrored value; unknown preset rejected; different presets render different audio; every preset renders finite, audible, bounded audio |
 | `membrane` | partial ratios 1.593 / 2.135; rim vanishes; basis normalised to peak 1; centre strike excites no angular mode; fundamental axisymmetric; n=2 is pi-periodic |
 | `synth` | 10 s stability at 4 tunings; silence before a strike; exact tuning at 4 sample rates (all within 0.00 cents); decay; choke; velocity scaling; strike position; stick angle drives the snapshot but not the sound; stick height/tilt leave audio bit-identical; snapshot monotonicity |
 | `params` | table integrity; normalised round-trip; clamping; text formatting; note naming; cents; MIDI |
@@ -498,12 +572,20 @@ in `docs/probes.md`:
 
 ---
 
-## 11. Future work
+## Future work
 
-Not started, listed so it is not mistaken for done:
+Deliberately not done yet, listed so it is not mistaken for finished:
 
-- Strike-position-aware visual damping of high modes as they die.
+- **Two sticks on one membrane.** The longer-term goal is two beaters playing the
+  same head at different points simultaneously, which is how tabla and mridangam
+  are actually played. The head is shared — only the stick position, angle and
+  height would be per-stick. Not started.
+- **Eccentric loading** (`load_offset`): the bayan's syahi is off-centre, which is
+  what lets the player press the bare side and glide the pitch. The solver already
+  handles the concentric case; this needs the asymmetric boundary condition.
+- **Palm pressure / pitch glide** as a real-time modulation rather than the
+  current fixed `Pitch Drop`.
+- **Kettle air coupling**, which is how a timpani gets its harmonic partials. The
+  current timpani preset approximates the character with decay and damping.
+- macOS and Linux GUI backends.
 - Per-mode meters in the editor.
-- Velocity from the computer keyboard (currently a fixed 1.0).
-- macOS (Cocoa) and Linux (X11) GUI backends.
-- MIDI learn for the note range.

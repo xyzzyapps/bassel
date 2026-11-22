@@ -36,6 +36,7 @@ struct StickPlacement {
     float height = 0.55f;        // 0 = resting on the head, 1 = raised
     float tilt_deg = 22.0f;      // lean away from vertical
     float strike_pulse = 0.0f;   // 0..1, animates the stick down on impact
+    float load_radius = 0.0f;    // size of the loaded patch, 0 = unloaded head
 };
 
 // Builds the mesh once; the grid and mode table never change, only the heights
@@ -81,6 +82,7 @@ private:
     void build_geometry();
     void upload_vertices();
     void draw_axes(const ViewState &view, float radius);
+    void draw_loading(const ViewState &view, const StickPlacement &stick);
     void draw_stick(const ViewState &view, const StickPlacement &stick);
 
     bool valid_ = false;

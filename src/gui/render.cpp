@@ -396,6 +396,7 @@ unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewS
         }
     }
 
+    draw_loading(view, stick);
     draw_stick(view, stick);
     draw_axes(view, kRadius);
     EndMode3D();
@@ -501,6 +502,30 @@ void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &s
     if (lit) prop_shader_.end();
 
     (void)view;
+}
+
+// Disc of the loaded patch, drawn just above the skin so it reads as material on
+// the head rather than as a shading artefact. The syahi is what makes a tabla
+// pitched, so showing it is the visual counterpart of the sound.
+void MembraneRenderer::draw_loading(const ViewState &view, const StickPlacement &stick)
+{
+    (void)view;
+    if (!(stick.load_radius > 0.002f)) return;
+
+    const float r = std::clamp(stick.load_radius, 0.0f, 0.98f) * kRadius;
+    // Opaque and dark: the syahi is a black paste, and a translucent disc was
+    // invisible against the wireframe.
+    const Color patch{48, 38, 33, 255};
+    const Color rim{78, 64, 55, 255};
+
+    // The patch follows the displaced head, so it must be drawn at the height of
+    // the surface under it rather than at a fixed plane, or it floats above the
+    // skin when the head moves.
+    const float lift = heights_[0] * kHeightGain + 0.02f;
+
+    DrawCylinderEx(Vector3{0.0f, lift, 0.0f}, Vector3{0.0f, lift + 0.014f, 0.0f}, r, r, 56, rim);
+    DrawCylinderEx(Vector3{0.0f, lift + 0.018f, 0.0f}, Vector3{0.0f, lift + 0.032f, 0.0f},
+                   r * 0.93f, r * 0.93f, 56, patch);
 }
 
 void MembraneRenderer::draw_axes(const ViewState &view, float radius)

@@ -92,6 +92,25 @@ Approved decisions:
 - [x] 10.10 Fixed shot mode bypassing the note queue, so no capture had a ringing head.
 - [x] 10.11 Tests updated for the new API; 7/7 pass, warning-free.
 
+## Phase 11 — loaded membranes (the Indian drums work)
+- [x] 11.1 `loading`: composite-membrane eigenvalue solver (stepped density).
+- [x] 11.2 Outer region by ODE integration instead of `Y_n`, with the unloaded limit as the proof.
+- [x] 11.3 Rejected the hand-rolled `Y_n` series after it was wrong twice; documented why.
+- [x] 11.4 Cut solver cost 65 ms -> 2.9 ms (16 integration steps per wavelength).
+- [x] 11.5 `load_radius` / `load_density` parameters; synth takes partials from the solver.
+- [x] 11.6 Twelve presets with per-instrument acoustic notes.
+- [x] 11.7 Preset bar in the GUI, 12 buttons fit at default width.
+- [x] 11.8 Presets wired through the plugin (params rescan) and the standalone.
+- [x] 11.9 New test suites: `loading` (9 checks), `presets` (6 groups); 9/9 pass.
+- [x] 11.10 Verified spectra differ: tabla dayan's 2nd partial lands at ~2x (an octave).
+- [x] 11.11 Docs: SPEC physics section, README instrument table.
+
+## Future work (documented, not started)
+- Two sticks on one membrane at different points.
+- Eccentric loading (`load_offset`) for the bayan's pitch glide.
+- Palm pressure as a real-time modulation.
+- Kettle air coupling for proper timpani harmonics.
+
 ## Known gaps (deliberately not done)
 - Velocity from the computer keyboard is a fixed 1.0.
 - macOS / Linux GUI backends.

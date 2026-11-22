@@ -9,6 +9,12 @@ and a strike near the rim brings in the angular ones. The editor shows the actua
 superposition, not a canned animation, and a mallet sits at the strike point you
 choose.
 
+A circular membrane covers a surprising range of percussion once it is allowed to
+be **loaded** with a heavier patch. That one property separates an unpitched drum
+from a pitched one, and it is why tabla, mridangam, dholak, timpani and a plain
+bass drum can all be the same synth. Twelve instruments ship as presets; they are
+parameter bundles derived from the physics, not samples.
+
 ![bassel editor](docs/tab_membrane.png)
 
 There is a second tab that plots the Bessel functions themselves:
@@ -110,7 +116,7 @@ silent or clipping render is obvious.
 
 | control | effect |
 |---|---|
-| **Tune** | fundamental, 30–220 Hz; shown as a note name |
+| **Tune** | fundamental, 30–400 Hz; shown as a note name |
 | **Decay** | how long the fundamental rings, 0.05–12 s |
 | **Damping** | how much faster the higher partials die |
 | **Beater** | amount of stick noise in the attack |
@@ -119,11 +125,36 @@ silent or clipping render is obvious.
 | **Stick Angle** | where around the head the mallet sits, in degrees |
 | **Stick Height** | how high the mallet is held above the skin |
 | **Stick Tilt** | how far the mallet leans, 0-85 degrees |
+| **Syahi Size** | radius of the loaded patch — **this decides the instrument** |
+| **Syahi Mass** | how much heavier the patch is than the skin |
 | **Gain** | output level |
 
 `Stick Height` and `Stick Tilt` are visual only — they move the drawn mallet and
 provably do not touch the audio. `Stick Angle` moves the mallet *and* rotates
 which lobes light up on the surface.
+
+## Loaded heads: one membrane, many drums
+
+An unloaded membrane's partials are 1 : 1.59 : 2.14 — inharmonic, so it has no
+pitch. That's a timpani or a bass drum, and it's correct.
+
+A tabla gets a definite pitch by gluing a heavier patch (*syahi*) to the head.
+Raman showed in 1934 that the right loading collapses the low modes onto a
+harmonic ladder. bassel models that: **Syahi Size** and **Syahi Mass** change the
+boundary-value problem, and the partials follow.
+
+| preset | what the loading does |
+|---|---|
+| Tabla Dayan | 60x patch, partials near 1 : 2 : 3 : 4 — a clear octave |
+| Tabla Bayan | 22x, larger, deep and gliding |
+| Mridangam | 40x, heavy shell, long sustain |
+| Ghatam | 12x, small bright patch, clay-pot ring |
+| Dholak / Dhol / Thavil | lighter patches, more skin slap than pitch |
+| Kanjira / Timpani / Bass Drum / Snare / Frame Drum | no patch, inharmonic |
+
+Each preset carries a note on its acoustics. Pick one and drag the size or mass to
+interpolate between instruments — the physics stays valid in between, it doesn't
+snap between samples.
 
 ## The Bessel tab
 
@@ -160,7 +191,7 @@ see [SPEC.md](SPEC.md).
 ## Project layout
 
 ```
-src/core/      Bessel maths, membrane modes, modal synth, parameters  (no OS, no GL)
+src/core/      Bessel maths, loaded-membrane solver, presets, synth  (no OS, no GL)
 src/gui/       raylib renderer, live mode-shape plot, widgets, Win32 host (no CLAP)
 src/plugin/    CLAP entry, ports, params, state, GUI wiring           (no raylib)
 src/platform/  generated GLFW IAT shim
