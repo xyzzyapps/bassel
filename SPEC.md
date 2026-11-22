@@ -316,18 +316,46 @@ The view area has two tabs, and the control panel and piano stay visible on both
 so the instrument is playable from either.
 
 - **Membrane** — the 3D surface, camera controls, beater.
-- **Bessel** — a 2D plot of `J_0`..`J_3` over `x = 0..30`, matching the classic
-  reference figure: light grid, axis labels, legend, and the dashed `0.5·cos(x)`
-  comparison curve. The zeros of each curve are marked with ticks on the x axis,
-  because those points are exactly the drum's mode frequencies — the visual bridge
-  between the maths and why the instrument is inharmonic. A one-line plain-language
-  caption sits under the plot.
+- **Bessel** — the head's live radial mode shapes.
 
-The Bessel tab is 2D only, so it needs no render target, and camera input is
-suppressed there (dragging a chart should not orbit anything).
+The Bessel tab plots every mode `J_n(j_nm rho)` across normalised radius
+`rho = r/R`, scaled by that mode's **current envelope**. Strike a note and the
+curves rise as the partials ring, then shrink as they die; the colours group modes
+by angular order `n`, so a curve's family is identifiable from the legend. This is
+what connects the maths to the sound: a curve's zero is a nodal circle, and its
+order is the number of nodal diameters.
+
+Three details matter for this to be legible and honest:
+
+1. **Magnitude comes from the envelope, not the displacement.** The snapshot's
+   `amplitude[]` is real-valued displacement, which crosses zero at the mode
+   frequency; drawing it made every curve shimmer at audio rate. `envelope[]` is
+   the phasor magnitude, which decays smoothly. Only the *sign* is taken from the
+   displacement, so a mode can still draw inverted.
+2. **The divisor is a constant, not the frame peak.** Normalising by the loudest
+   mode in the frame made the plot scale-invariant: every curve held its height
+   for the whole note and the tab looked frozen. A fixed reference
+   (`kDisplayReference`) means the decay is visible.
+3. **Ghost curves** show the unit shape of the brightest families at low alpha, so
+   the live curve is visibly a scaled version of something.
+
+Camera input is suppressed on this tab (dragging a chart should not orbit
+anything), and the tab needs no render target.
 
 Tab selection is exposed to the standalone as `--tab 0|1` so both views can be
 captured headlessly.
+
+### 5.2c Prop lighting
+
+raylib's built-in material shader is **unlit**: it copies the vertex colour
+straight to `fragColor`. Every `DrawSphereEx` and `DrawCylinderEx` therefore
+renders as a flat silhouette, which made the mallet look like a paper cutout.
+Stacking offset primitives does not help either — the depth test hides every shell
+inside the first.
+
+`gui/prop_shader.cpp` is a small Blinn-Phong shader used only for solid props.
+raylib's generated primitives already supply normals, so this costs one shader and
+no geometry changes.
 
 ### 5.3 Interaction
 
@@ -383,7 +411,7 @@ Six suites, all passing, run by `ctest`.
 | `params` | table integrity; normalised round-trip; clamping; text formatting; note naming; cents; MIDI |
 | `ui` | band stacking; tab strip layout and hit tests; slot hit tests; piano tiling; black keys shadow white; chromatic key mapping |
 | `display` | blend targets; hysteresis; no single-frame snap; degenerate input |
-| `plot2d` | curve set and colours; sampling against core `J_n`; cosine reference; axis mapping; zeros are true roots, ascending, and match the core table; origin root excluded; range edge cases |
+| `plot2d` | family colours; mode-shape sampling agrees with core `J_n`; rim vanishes; gain scales linearly; ghost equals unit shape; display gain is envelope-based, sign-correct, decay-visible and clamped; a real strike produces several visible curves and they flatten after decay |
 
 Tuning accuracy is measured two independent ways: a Goertzel scan near the
 expected frequency (reported in cents) and the partial-ratio table.
@@ -395,6 +423,23 @@ displacement instead of the phasor envelope (so it was not monotonic).
 A third was found while building the Bessel tab: the zero finder reported the
 trivial `J_n(0) = 0` at the origin as a mode frequency, because that point tests
 as a sign change against a zero neighbour. The origin is now excluded explicitly.
+
+Four more were caught while making the tab live, all of which had produced
+silently wrong output:
+
+- The Bessel tab normalised by the frame's peak, which made the plot
+  scale-invariant: the entire note's decay was invisible and two screenshots at
+  different frame counts came out byte-identical. Fixed with a constant reference.
+- The tab animated from `amplitude[]`, which is real-valued displacement and
+  therefore crosses zero at the mode frequency, so curves shimmered instead of
+  breathing. `Snapshot` now also carries `envelope[]`, the phasor magnitude.
+- `PropShader` and `MembraneRenderer` unloaded GL objects from their destructors,
+  after `CloseWindow()`. That is a use-after-free on a dead context and crashed
+  with heap corruption on every exit. Teardown moved to explicit
+  `release_gpu()` / `destroy()` calls made while the context is current.
+- `UnloadMaterial` was called on materials from `LoadMaterialDefault`, whose
+  texture is raylib's shared default white texture. Unloading it freed memory
+  still in use by every other material. Only the CPU-side struct is deleted now.
 
 ---
 

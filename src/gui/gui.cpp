@@ -151,8 +151,13 @@ void Gui::destroy()
 
     std::lock_guard<std::mutex> lock(g_gui_mutex);
 
-    // Order matters: detach the child from the host while raylib still owns a
+    // Order matters: release every GPU resource while the context is still
+    // current, then detach the child from the host while raylib still owns a
     // valid HWND, then tear down the GL context, then the host window.
+    // Skipping the first step is not just a leak: unloading a shader or mesh
+    // after CloseWindow() touches a dead context and corrupts the heap.
+    renderer_.release_gpu();
+
     if (raylib_window_) {
         platform::set_child_rect(raylib_window_, 0, 0, 1, 1);
     }
@@ -314,7 +319,7 @@ void Gui::render_frame()
         // The Bessel tab is 2D only, so it needs no render target.
         DrawRectangleRec(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h},
                          Color{252, 252, 254, 255});
-        draw_bessel_plot(ui_.plot, ui_.scale);
+        draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_);
     }
 
     draw_ui();
@@ -364,9 +369,9 @@ void Gui::draw_ui()
                  static_cast<int>(ui_.reset_view.y + 7.0f), static_cast<int>(12.0f * s), kInkDim);
         if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) view_.reset();
     } else {
-        const char *title = "Bessel functions of the first kind";
+        const char *title = "Radial mode shapes, live";
         DrawText(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 6.0f),
-                 static_cast<int>(15.0f * s), kInkDim);
+                 static_cast<int>(14.0f * s), kInkDim);
     }
 
     // Control panel.

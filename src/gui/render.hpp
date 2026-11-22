@@ -9,6 +9,7 @@
 
 #include "core/synth.hpp"
 #include "gui/display.hpp"
+#include "gui/prop_shader.hpp"
 
 #include <cstdint>
 
@@ -59,6 +60,12 @@ public:
     unsigned int draw_to_target(int width, int height, const ViewState &view,
                                 const StickPlacement &stick);
 
+    // Releases every GPU resource (mesh, material, shader, render target).
+    // MUST be called while the GL context is still current: destroying these
+    // from the destructor is a use-after-free, which crashed with heap corruption
+    // because the context had already been closed by then. Safe to call twice.
+    void release_gpu();
+
     bool valid() const { return valid_; }
     const char *last_error() const { return error_; }
 
@@ -108,6 +115,12 @@ private:
     // pattern any more.
     DisplayBlend blend_{};
     float strike_pulse_ = 0.0f; // 0..1, drives the stick's downward jab
+
+    // Lit shader for the beater. raylib's default material is unlit, so without
+    // this the mallet renders as a flat silhouette.
+    PropShader prop_shader_;
+    bool shader_attempted_ = false;
+    bool released_ = false;
 };
 
 } // namespace bassel::gui

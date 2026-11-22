@@ -1,56 +1,60 @@
-// 2D curve plotting for the Bessel tab. The sampling and axis mapping live here
-// and are raylib-free so they can be unit tested; drawing is in plot2d_draw.cpp.
+// 2D curve plotting for the Bessel tab.
 //
-// The tab exists because Bessel functions look intimidating and are not: each
-// J_n is just a wave that starts at the origin, overshoots, and then dies away
-// while oscillating with a period approaching 2*pi. The zeros of these curves
-// are exactly the drum's mode frequencies, which is the whole reason the
-// instrument sounds inharmonic.
+// The tab shows the head's actual radial mode shapes, live. Every mode (n, m) is
+// a curve J_n(j_nm * rho) over normalised radius rho in [0,1]; its height is
+// scaled by that mode's current amplitude, so hitting a note makes the curves
+// swell and then decay as the partials die. Plotting the static J_n(x) chart was
+// truthful but inert: it did not tell you anything about what you were hearing.
+//
+// Sampling and axis mapping live here and are raylib-free so they can be unit
+// tested; drawing is in plot2d_draw.cpp.
 #pragma once
+
+#include "core/membrane.hpp"
+#include "core/synth.hpp"
 
 #include <cstdint>
 
 namespace bassel::gui {
 
-// One plotted curve.
-struct Curve {
-    int order;              // Bessel order n
-    const char *label;      // legend text, e.g. "J_1"
-    unsigned int rgba;      // packed 0xRRGGBBAA
-};
-
-// The curves the Bessel tab shows, in the order of the reference figure.
-inline constexpr int kCurveCount = 4;
-const Curve *bessel_curves();
-
-// Sampling range of the x axis.
+// x axis is normalised radius; y is scaled displacement.
 inline constexpr double kPlotXMin = 0.0;
-inline constexpr double kPlotXMax = 30.0;
-inline constexpr double kPlotYMin = -0.6;
-inline constexpr double kPlotYMax = 1.05;
+inline constexpr double kPlotXMax = 1.0;
+inline constexpr double kPlotYMin = -1.0;
+inline constexpr double kPlotYMax = 1.0;
 
-// Samples a curve at `count` evenly spaced x values across [xmin, xmax].
-// Returns the number written, which is `count` unless count < 2.
-// `out` must hold `count` floats.
-int sample_bessel(int order, double xmin, double xmax, int count, float *out);
+// Colour for a mode, keyed by its angular order n. Modes with the same n are the
+// same family (same number of nodal diameters) and share a colour.
+unsigned int mode_colour(int n);
 
-// The dashed reference curve 0.5 * cos(x), so the reader can see that a Bessel
-// function is a wave whose amplitude decays and whose phase drifts.
-int sample_cosine_reference(double xmin, double xmax, int count, float *out);
+// Fills `out` with the radial shape J_n(j_nm rho) over rho in [0,1], scaled by
+// `gain`. `out` must hold `count` floats.
+int sample_mode_shape(int n, int m, double gain, int count, float *out);
+
+// The full-amplitude shape, used as a ghost so motion is visible: the real curve
+// moves away from this ghost as the mode rings down.
+int sample_mode_ghost(int n, int m, int count, float *out);
 
 // Maps a data value to plot-normalised coordinates in [0,1] (y up).
-// inline: these are defined here because they are trivial, but a header
-// definition still needs inline or every including TU emits a symbol.
 inline double plot_normalise_y(double y) { return (y - kPlotYMin) / (kPlotYMax - kPlotYMin); }
 inline double plot_normalise_x(double x) { return (x - kPlotXMin) / (kPlotXMax - kPlotXMin); }
 
-// The zeros of J_n inside the plotted range, in ascending order. These are the
-// drum's radial eigenvalues, so marking them ties the maths to the sound.
-// Returns how many were written; `out` must hold `max_out` doubles.
-int plot_zeros(int order, double xmin, double xmax, double *out, int max_out);
+// Reference envelope that maps to full plot height.
+//
+// This is deliberately a *constant*, not the frame's peak. Normalising by the
+// frame peak made the plot scale-invariant: every curve stayed the same height
+// for the whole note, so the tab looked frozen. With a fixed reference a hard
+// strike fills the plot and the curves visibly shrink as the partials die, which
+// is the whole point of the tab being live.
+inline constexpr float kDisplayReference = 0.45f;
 
-// Human-readable explanation shown under the plot, chosen so a non-specialist
-// can tell what they are looking at.
+// Display gain for one mode: the phasor envelope against the fixed reference.
+// The sign is carried through from the displacement so a mode whose displacement
+// is negative draws inverted, which is physically meaningful, while the magnitude
+// comes from the envelope and therefore does not flicker at the mode frequency.
+float display_gain(float amplitude, float envelope);
+
+// Human-readable explanation shown under the plot.
 const char *bessel_tab_caption();
 
 } // namespace bassel::gui

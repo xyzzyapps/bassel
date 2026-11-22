@@ -87,17 +87,17 @@ MembraneRenderer::MembraneRenderer()
     valid_ = true;
 }
 
-MembraneRenderer::~MembraneRenderer()
+void MembraneRenderer::release_gpu()
 {
+    if (released_) return;
+    released_ = true;
+
     // Order matters. UploadMesh hands the arrays to raylib, which keeps the
-    // pointers and frees them in UnloadMesh. So the mesh must be unloaded while
-    // a GL context is still current, and the arrays must NOT be deleted here or
-    // it is a double free.
+    // pointers and frees them in UnloadMesh, so the arrays must NOT be deleted
+    // here or it is a double free.
     if (mesh_) {
         Mesh *m = static_cast<Mesh *>(mesh_);
         UnloadMesh(*m);
-        // UnloadMesh frees vertices/normals/colors/indices; clear the pointers we
-        // cached so nothing below touches them again.
         positions_ = nullptr;
         normals_ = nullptr;
         colors_ = nullptr;
@@ -106,9 +106,10 @@ MembraneRenderer::~MembraneRenderer()
         mesh_ = nullptr;
     }
     if (material_) {
-        Material *mat = static_cast<Material *>(material_);
-        UnloadMaterial(*mat);
-        delete mat;
+        // Same trap as PropShader: the material came from LoadMaterialDefault,
+        // so UnloadMaterial would free raylib's shared default texture. Only the
+        // CPU-side struct is ours to delete.
+        delete static_cast<Material *>(material_);
         material_ = nullptr;
     }
     if (target_) {
@@ -116,6 +117,15 @@ MembraneRenderer::~MembraneRenderer()
         delete static_cast<RenderTexture *>(target_);
         target_ = nullptr;
     }
+    prop_shader_.destroy();
+    uploaded_ = false;
+}
+
+MembraneRenderer::~MembraneRenderer()
+{
+    // If the owner did not call release_gpu() while the context was current we
+    // must not try to unload anything now: the context is gone and touching it
+    // corrupts the heap. Only plain CPU memory is freed here.
     delete[] heights_;
     heights_ = nullptr;
 }
@@ -394,17 +404,26 @@ unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewS
     return rt->texture.id;
 }
 
-// Draws the beater: a tapered shaft whose tip sits at the strike point on the
-// head, angled by the tilt parameter. The stick's contact point is derived from
-// the same radius and azimuth the synth uses, so what you see is where the head
-// was actually hit.
+// Draws the beater: a felt-headed mallet whose tip sits at the strike point on
+// the head, angled by the tilt parameter. The stick's contact point is derived
+// from the same radius and azimuth the synth uses, so what you see is where the
+// head was actually hit.
+//
+// Geometry notes, because the first version looked wrong for three reasons:
+//  - the shaft started at the skin and passed straight through the head, so the
+//    head and shaft read as separate objects instead of one mallet;
+//  - the shaft was a thin 0.13-radius rod, which looks like a pencil;
+//  - the head was a flat white ball with no felt texture.
+// The head is now built first, the shaft starts at the top of the head, and the
+// proportions are a real timpani mallet: a wound felt ball on a tapered wooden
+// shaft with a grip band.
 void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &stick)
 {
     const float angle = stick.azimuth_deg * (kPiF / 180.0f);
     const float rho = std::clamp(stick.radius, 0.0f, 1.0f);
     const float tip_r = rho * kRadius;
 
-    // The head surface height at the strike point, so the tip meets the skin
+    // The head surface height at the strike point, so the mallet meets the skin
     // rather than floating above or sinking through it.
     const int u_idx = static_cast<int>((angle / (2.0f * kPiF)) * grid_u_ + 0.5f) % grid_u_;
     const int v_idx = std::clamp(static_cast<int>(rho * grid_v_ + 0.5f), 0, grid_v_);
@@ -413,48 +432,67 @@ void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &s
 
     const Vector3 tip{tip_r * std::cos(angle), surface_y, tip_r * std::sin(angle)};
 
-    // Raised position: the stick lifts along the head's normal direction. Height
-    // 0 rests the tip on the skin, 1 lifts it clear. The total reach is kept
-    // under the axes box height so the stick stays inside the viewport.
+    // Raised position: height 0 rests the mallet on the skin, 1 lifts it clear.
+    // The total reach stays under the axes box height so it stays in frame.
     const float hover = stick.height * 2.4f;
 
-    // On impact the stick jabs downward, which is what the strike pulse is for.
+    // On impact the mallet jabs downward, which is what the strike pulse is for.
     const float jab = strike_pulse_ * 0.40f;
     const float lift = std::max(0.0f, hover - jab);
 
     // Shaft direction: up from the tip, leaning by the tilt. The tilt rotates
-    // the shaft away from vertical in the azimuthal plane, which reads as the
-    // drummer holding the stick at an angle from outside the head.
+    // the shaft away from vertical in the azimuthal plane, which reads as a
+    // player holding the mallet at an angle from outside the head.
     const float tilt = stick.tilt_deg * (kPiF / 180.0f);
     const float shaft_len = 4.6f;
     const Vector3 lean{std::sin(tilt) * std::cos(angle), std::cos(tilt),
                        std::sin(tilt) * std::sin(angle)};
 
-    const Vector3 base{tip.x, tip.y + lift, tip.z};
+    // Mallet head: a felt ball sitting on the skin. The shaft starts at the top
+    // of this ball, so the two parts join instead of overlapping.
+    const float head_radius = 0.52f;
+    const Vector3 contact{tip.x, tip.y + lift, tip.z};
+    const Vector3 head_centre{contact.x + lean.x * head_radius, contact.y + lean.y * head_radius,
+                              contact.z + lean.z * head_radius};
+
+    const Vector3 base{head_centre.x + lean.x * head_radius,
+                       head_centre.y + lean.y * head_radius,
+                       head_centre.z + lean.z * head_radius};
     const Vector3 top{base.x + lean.x * shaft_len, base.y + lean.y * shaft_len,
                       base.z + lean.z * shaft_len};
 
-    // Shaft: a thin cylinder with a slightly bulbous head at the tip, which is
-    // what a timpani mallet looks like. Draw the head first so the shaft joins it.
-    const Color shaft_col{196, 150, 104, 255};
-    const Color head_col{242, 236, 226, 255};
-    const Color shadow_col{150, 156, 170, 140};
+    const Color head_col{214, 202, 186, 255};
+    const Color shaft_col{184, 138, 92, 255};
+    const Color grip_col{74, 62, 50, 255};
+    const Color contact_mark{150, 156, 170, 140};
 
     // Contact marker on the head, so the strike point is unambiguous even when
-    // the stick is raised high.
+    // the mallet is raised high. Drawn before the lit props, unlit, because it is
+    // a flat annotation on the surface rather than an object.
     DrawCylinderEx(Vector3{tip.x, tip.y + 0.01f, tip.z}, Vector3{tip.x, tip.y + 0.02f, tip.z}, 0.32f,
-                   0.32f, 20, shadow_col);
+                   0.32f, 20, contact_mark);
 
-    DrawCylinderEx(base, top, 0.16f, 0.10f, 12, shaft_col);
+    // The beater is drawn with a Blinn-Phong shader: raylib's default material is
+    // unlit, so without it the mallet collapses to a flat silhouette.
+    if (!shader_attempted_) {
+        prop_shader_.create();
+        shader_attempted_ = true;
+    }
+    const bool lit = prop_shader_.ready();
+    if (lit) prop_shader_.begin();
 
-    // Mallet head at the contact end.
-    DrawSphereEx(Vector3{base.x, base.y + 0.26f, base.z}, 0.46f, 12, 16, head_col);
+    // Felt head.
+    DrawSphereEx(head_centre, head_radius, 14, 18, head_col);
 
-    // A short highlight down the shaft sells the cylindrical shading without a
-    // custom shader.
-    const Vector3 a{base.x + lean.z * 0.07f, base.y + 0.4f, base.z - lean.x * 0.07f};
-    const Vector3 b{top.x + lean.z * 0.05f, top.y - 0.1f, top.z - lean.x * 0.05f};
-    line3(a, b, Color{255, 246, 232, 120});
+    // Shaft: tapered wood from the top of the head upward.
+    DrawCylinderEx(base, top, 0.19f, 0.12f, 14, shaft_col);
+
+    // Grip band near the top, where a player's hand would be on a real mallet.
+    const Vector3 grip_a{top.x - lean.x * 0.55f, top.y - lean.y * 0.55f, top.z - lean.z * 0.55f};
+    const Vector3 grip_b{top.x - lean.x * 0.28f, top.y - lean.y * 0.28f, top.z - lean.z * 0.28f};
+    DrawCylinderEx(grip_a, grip_b, 0.205f, 0.20f, 14, grip_col);
+
+    if (lit) prop_shader_.end();
 
     (void)view;
 }

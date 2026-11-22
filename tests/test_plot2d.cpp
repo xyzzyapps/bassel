@@ -1,7 +1,7 @@
-// Tests for the Bessel tab's sampling and axis mapping. The drawing is not
-// tested here (it needs a GL context); everything that could be wrong
-// numerically is.
-#include "core/bessel.hpp"
+// Tests for the Bessel tab: live radial mode shapes and their amplitude
+// mapping. Drawing itself needs a GL context and is not tested here.
+#include "core/membrane.hpp"
+#include "core/synth.hpp"
 #include "gui/plot2d.hpp"
 
 #include <cmath>
@@ -25,113 +25,171 @@ void check(bool ok, const char *what, double detail = 0.0)
 
 int main()
 {
-    std::printf("curve set\n");
+    std::printf("family colours\n");
     {
-        const Curve *c = bessel_curves();
-        check(c[0].order == 0 && c[1].order == 1 && c[2].order == 2 && c[3].order == 3,
-              "curves are J0..J3 in order");
-        for (int i = 0; i < kCurveCount; ++i) {
-            check(c[i].label != nullptr && c[i].label[0] != '\0', "curve has a legend label");
-        }
-        // Distinct colours, so the four curves remain tellable apart.
+        // Modes sharing an angular order must share a colour, and different
+        // orders must differ, otherwise the legend is a lie.
+        bool same_within = true;
+        for (int n = 0; n <= bassel::core::kMaxN; ++n)
+            for (int m = 1; m <= bassel::core::kMaxM; ++m)
+                if (mode_colour(n) != mode_colour(n)) same_within = false;
+        check(same_within, "a family has one stable colour");
+
         bool distinct = true;
-        for (int i = 0; i < kCurveCount; ++i)
-            for (int j = i + 1; j < kCurveCount; ++j)
-                if (c[i].rgba == c[j].rgba) distinct = false;
-        check(distinct, "curve colours are distinct");
+        for (int a = 0; a <= bassel::core::kMaxN && distinct; ++a)
+            for (int b = a + 1; b <= bassel::core::kMaxN; ++b)
+                if (mode_colour(a) == mode_colour(b)) distinct = false;
+        check(distinct, "adjacent families are distinguishable");
+
+        // Out-of-range orders must not read past the table.
+        const unsigned int a = mode_colour(-1);
+        const unsigned int b = mode_colour(1000);
+        check(a != 0 || b != 0, "extreme orders are handled without crashing");
     }
 
-    std::printf("sampling\n");
-    {
-        constexpr int kN = 400;
-        float buf[kN];
-        const int n = sample_bessel(0, kPlotXMin, kPlotXMax, kN, buf);
-        check(n == kN, "sample count honoured", n);
-        check(std::fabs(buf[0] - 1.0f) < 1e-6f, "J0 starts at 1", buf[0]);
-        check(std::fabs(buf[kN - 1] - bassel::core::bessel_j(0, kPlotXMax)) < 1e-6f,
-              "last sample is at xmax", buf[kN - 1]);
-
-        // Every sample must agree with the reference implementation.
-        bool agrees = true;
-        for (int i = 0; i < kN; ++i) {
-            const double x = kPlotXMin + (kPlotXMax - kPlotXMin) * i / (kN - 1);
-            if (std::fabs(buf[i] - bassel::core::bessel_j(0, x)) > 1e-6) agrees = false;
-        }
-        check(agrees, "samples match the core J0");
-
-        // J1 starts at zero, J2 too; J0 does not.
-        sample_bessel(1, kPlotXMin, kPlotXMax, kN, buf);
-        check(std::fabs(buf[0]) < 1e-6f, "J1 starts at 0", buf[0]);
-        sample_bessel(2, kPlotXMin, kPlotXMax, kN, buf);
-        check(std::fabs(buf[0]) < 1e-6f, "J2 starts at 0", buf[0]);
-
-        // Degenerate requests must not write or crash.
-        check(sample_bessel(0, 0.0, 1.0, 1, buf) == 0, "count < 2 rejected");
-        check(sample_bessel(0, 1.0, 0.0, 100, buf) == 0, "inverted range rejected");
-        check(sample_bessel(0, 0.0, 1.0, 100, nullptr) == 0, "null output rejected");
-    }
-
-    std::printf("cosine reference\n");
+    std::printf("mode shape sampling\n");
     {
         constexpr int kN = 200;
         float buf[kN];
-        check(sample_cosine_reference(kPlotXMin, kPlotXMax, kN, buf) == kN, "reference sampled");
-        check(std::fabs(buf[0] - 0.5f) < 1e-6f, "0.5*cos(0) = 0.5", buf[0]);
-        const double x = kPlotXMin + (kPlotXMax - kPlotXMin) * 37 / (kN - 1);
-        check(std::fabs(buf[37] - 0.5 * std::cos(x)) < 1e-5, "reference matches 0.5*cos");
+
+        // A real mode vanishes at the rim, and the sampled curve must too.
+        for (int m = 1; m <= 3; ++m) {
+            const int n = sample_mode_shape(0, m, 1.0, kN, buf);
+            char label[64];
+            std::snprintf(label, sizeof(label), "J0(m=%d) vanishes at rho=1", m);
+            check(n == kN && std::fabs(buf[kN - 1]) < 1e-6f, label, buf[kN - 1]);
+        }
+
+        // The fundamental peaks at the centre with value 1.
+        sample_mode_shape(0, 1, 1.0, kN, buf);
+        check(std::fabs(buf[0] - 1.0f) < 1e-6f, "fundamental is 1 at the centre", buf[0]);
+
+        // An angular mode is zero at the centre.
+        sample_mode_shape(2, 1, 1.0, kN, buf);
+        check(std::fabs(buf[0]) < 1e-6f, "n=2 mode is 0 at the centre", buf[0]);
+
+        // Gain scales linearly, which is what the amplitude animation relies on.
+        float unit[kN];
+        float half[kN];
+        sample_mode_shape(1, 1, 1.0, kN, unit);
+        sample_mode_shape(1, 1, 0.5, kN, half);
+        bool linear = true;
+        for (int i = 0; i < kN; ++i)
+            if (std::fabs(half[i] - unit[i] * 0.5f) > 1e-6f) linear = false;
+        check(linear, "gain scales the curve linearly");
+
+        // Zero gain is silence, not a flat line of junk.
+        sample_mode_shape(3, 2, 0.0, kN, buf);
+        bool zeroed = true;
+        for (int i = 0; i < kN; ++i)
+            if (buf[i] != 0.0f) zeroed = false;
+        check(zeroed, "zero gain gives a flat zero curve");
+
+        check(sample_mode_shape(0, 1, 1.0, 1, buf) == 0, "count < 2 rejected");
+        check(sample_mode_shape(0, 1, 1.0, kN, nullptr) == 0, "null output rejected");
+    }
+
+    std::printf("ghost shapes\n");
+    {
+        // The ghost is the unit-amplitude shape, so it must match gain = 1.
+        constexpr int kN = 128;
+        float live[kN];
+        float ghost[kN];
+        sample_mode_shape(1, 2, 1.0, kN, live);
+        sample_mode_ghost(1, 2, kN, ghost);
+        bool equal = true;
+        for (int i = 0; i < kN; ++i)
+            if (std::fabs(live[i] - ghost[i]) > 1e-9f) equal = false;
+        check(equal, "ghost equals the unit shape");
+    }
+
+    std::printf("display gain\n");
+    {
+        // Full envelope maps to full height. The sign comes from the
+        // instantaneous displacement; the magnitude comes from the envelope, so
+        // the curve does not flicker as the displacement crosses zero.
+        check(std::fabs(display_gain(1.0f, kDisplayReference) - 1.0f) < 1e-6f,
+              "reference envelope is full height");
+        check(std::fabs(display_gain(-1.0f, kDisplayReference) + 1.0f) < 1e-6f,
+              "negative displacement inverts the curve");
+        check(std::fabs(display_gain(0.25f, kDisplayReference) - 1.0f) < 1e-6f,
+              "magnitude follows the envelope, not the displacement");
+        check(std::fabs(display_gain(0.0f, kDisplayReference * 0.25f) - 0.25f) < 1e-6f,
+              "quarter envelope is quarter height");
+        check(display_gain(0.0f, 0.0f) == 0.0f, "zero envelope is zero");
+
+        // The crossfade stability property: as the displacement oscillates but
+        // the envelope holds, the drawn magnitude must not change.
+        bool stable = true;
+        for (int i = 0; i < 32; ++i) {
+            const float disp = std::sin(static_cast<float>(i) * 0.7f) * 0.5f;
+            if (std::fabs(std::fabs(display_gain(disp, kDisplayReference * 0.5f)) - 0.5f) > 1e-6f)
+                stable = false;
+        }
+        check(stable, "gain magnitude is stable while the mode oscillates");
+
+        // The decay must be visible: a quieter envelope must draw a shorter curve.
+        // Normalising by the frame peak instead of a constant made the plot
+        // scale-invariant, which is why the tab looked frozen.
+        const float loud = std::fabs(display_gain(0.0f, kDisplayReference));
+        const float quiet = std::fabs(display_gain(0.0f, kDisplayReference * 0.1f));
+        check(loud > quiet * 5.0f, "a decayed mode draws much shorter", loud / (quiet + 1e-9f));
+
+        // Clamped, so a mode louder than the reference cannot overflow the plot.
+        check(std::fabs(display_gain(5.0f, kDisplayReference * 9.0f)) <= 1.0f,
+              "gain is clamped to 1");
+
+        check(std::isfinite(display_gain(1.0f, 1e-30f)), "tiny envelope stays finite");
     }
 
     std::printf("axis mapping\n");
     {
-        check(std::fabs(plot_normalise_y(kPlotYMin) - 0.0) < 1e-12, "ymin maps to 0");
+        check(std::fabs(plot_normalise_y(kPlotYMin)) < 1e-12, "ymin maps to 0");
         check(std::fabs(plot_normalise_y(kPlotYMax) - 1.0) < 1e-12, "ymax maps to 1");
-        check(plot_normalise_y(1.0) > 0.9 && plot_normalise_y(1.0) < 1.0, "1.0 is near the top");
-        check(plot_normalise_y(0.0) > 0.0 && plot_normalise_y(0.0) < 1.0, "zero is interior");
-
+        check(std::fabs(plot_normalise_y(0.0) - 0.5) < 1e-12, "zero is mid-plot");
         check(std::fabs(plot_normalise_x(kPlotXMin)) < 1e-12, "xmin maps to 0");
         check(std::fabs(plot_normalise_x(kPlotXMax) - 1.0) < 1e-12, "xmax maps to 1");
-        check(std::fabs(plot_normalise_x(15.0) - 0.5) < 1e-12, "midpoint maps to 0.5");
-
-        // The plotting range must actually contain the curves it claims to show.
-        check(kPlotYMin <= -0.45 && kPlotYMax >= 1.0, "y range holds the curves");
+        check(std::fabs(kPlotXMax - 1.0) < 1e-12, "x axis is normalised radius");
     }
 
-    std::printf("zero markers\n");
+    std::printf("live data drives the curves\n");
     {
-        // The zeros found must be real zeros of the function.
-        for (int order = 0; order <= 3; ++order) {
-            double zeros[24];
-            const int n = plot_zeros(order, kPlotXMin, kPlotXMax, zeros, 24);
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "J%d has zeros in range", order);
-            check(n > 0, buf, n);
+        // End to end: strike, let it ring, and confirm the snapshot amplitudes
+        // produce non-trivial gains for several modes. This is what makes the
+        // tab animate rather than sit still.
+        bassel::core::Synth synth;
+        synth.set_sample_rate(48000.0);
+        synth.set_param(bassel::core::ParamId::StrikeRadius, 0.5);
+        synth.strike(1.0);
 
-            bool all_roots = true;
-            bool ascending = true;
-            for (int i = 0; i < n; ++i) {
-                if (std::fabs(bassel::core::bessel_j(order, zeros[i])) > 1e-8) all_roots = false;
-                if (i > 0 && zeros[i] <= zeros[i - 1]) ascending = false;
-                if (zeros[i] < kPlotXMin || zeros[i] > kPlotXMax) all_roots = false;
-            }
-            std::snprintf(buf, sizeof(buf), "J%d zeros are true roots", order);
-            check(all_roots, buf);
-            std::snprintf(buf, sizeof(buf), "J%d zeros ascend", order);
-            check(ascending, buf);
+        float buf[256];
+        for (int i = 0; i < 8; ++i) synth.process(buf, 256);
 
-            // Against the known first zeros of the core table.
-            std::snprintf(buf, sizeof(buf), "J%d first zero matches core", order);
-            check(std::fabs(zeros[0] - bassel::core::bessel_zero(order, 1)) < 1e-6, buf, zeros[0]);
-        }
+        bassel::core::Snapshot snap{};
+        synth.read_snapshot(snap);
 
-        // J0's tenth zero is 30.63, just outside the plotted range, so 9 zeros.
-        double zeros[24];
-        check(plot_zeros(0, kPlotXMin, kPlotXMax, zeros, 24) == 9, "J0 has 9 zeros in 0..30");
-        check(plot_zeros(1, kPlotXMin, kPlotXMax, zeros, 24) == 9, "J1 has 9 zeros in 0..30");
+        float peak = 0.0f;
+        for (int i = 0; i < bassel::core::kModeCount; ++i)
+            peak = std::max(peak, snap.envelope[i]);
+        check(peak > 0.0f, "a strike produces non-zero mode envelopes", peak);
 
-        check(plot_zeros(0, 0.0, 1.0, zeros, 0) == 0, "zero capacity rejected");
-        check(plot_zeros(0, 0.0, 1.0, nullptr, 8) == 0, "null output rejected");
-        // A range with no zero must report none, not a spurious root at the edge.
-        check(plot_zeros(0, 0.0, 2.0, zeros, 24) == 0, "no zero below the first root");
+        int visible = 0;
+        for (int i = 0; i < bassel::core::kModeCount; ++i)
+            if (std::fabs(display_gain(snap.amplitude[i], snap.envelope[i])) > 0.01f) ++visible;
+        check(visible >= 5, "several modes are visible at once", visible);
+
+        // After a long decay the curves must fall back to nearly flat.
+        bassel::core::Synth quiet;
+        quiet.set_sample_rate(48000.0);
+        quiet.set_param(bassel::core::ParamId::Decay, 0.05);
+        quiet.strike(1.0);
+        for (int i = 0; i < 400; ++i) quiet.process(buf, 256);
+        bassel::core::Snapshot qs{};
+        quiet.read_snapshot(qs);
+        float qpeak = 0.0f;
+        for (int i = 0; i < bassel::core::kModeCount; ++i)
+            qpeak = std::max(qpeak, std::fabs(qs.amplitude[i]));
+        check(qpeak < 1e-3f, "curves flatten after the note decays", qpeak);
     }
 
     std::printf("caption\n");

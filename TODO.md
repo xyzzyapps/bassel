@@ -79,6 +79,19 @@ Approved decisions:
 - [x] 9.9 Tests: plot2d suite, stick azimuth/height/tilt in synth suite, tab hits in ui suite.
 - [x] 9.10 Docs updated (SPEC, README).
 
+## Phase 10 — live Bessel tab, lit mallet
+- [x] 10.1 `Snapshot.envelope[]`: per-mode phasor magnitude, so level displays do not shimmer.
+- [x] 10.2 Bessel tab rewritten as live radial mode shapes scaled by envelope.
+- [x] 10.3 Fixed scale-invariant normalisation that hid the decay entirely.
+- [x] 10.4 Ghost curves for the two brightest radial families.
+- [x] 10.5 Blinn-Phong prop shader; raylib's default material is unlit.
+- [x] 10.6 Mallet geometry: head first, shaft from the top of the head, grip band.
+- [x] 10.7 Default tilt 32 degrees, so it reads as a stroke.
+- [x] 10.8 Fixed teardown crashes: GL objects unloaded after `CloseWindow()`.
+- [x] 10.9 Fixed `UnloadMaterial` on default materials (shared texture double free).
+- [x] 10.10 Fixed shot mode bypassing the note queue, so no capture had a ringing head.
+- [x] 10.11 Tests updated for the new API; 7/7 pass, warning-free.
+
 ## Known gaps (deliberately not done)
 - Velocity from the computer keyboard is a fixed 1.0.
 - macOS / Linux GUI backends.

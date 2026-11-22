@@ -261,15 +261,21 @@ int main(int argc, char **argv)
         float buf[800];
         const double dt = 1.0 / 60.0;
         for (int f = 0; f < shot_frames; ++f) {
-            if (strike && f % 60 == 0 && f > 0) app->source.note_on(36, 0.9f);
+            // Deliberately a single strike, no retriggering. Re-striking on a
+            // frame interval made every capture land at the same point in the
+            // note's decay, which hid the animation entirely and made two shots
+            // at different frame counts byte-identical.
             const int n = static_cast<int>(48000.0 * dt);
             int done = 0;
             while (done < n) {
                 const int chunk = (n - done < 800) ? n - done : 800;
-                app->source.synth().process(buf, static_cast<std::uint32_t>(chunk));
+                // Must go through render(), not the synth directly: render() is
+                // what drains the note and parameter queues. Calling process()
+                // here meant the queued strike was never applied, so no shot ever
+                // contained a ringing head.
+                app->source.render(buf, static_cast<std::uint32_t>(chunk));
                 done += chunk;
             }
-            app->source.synth().read_snapshot(app->snap);
             app->gui.render_frame();
         }
 

@@ -18,6 +18,10 @@ namespace bassel::core {
 // without blocking the audio thread.
 struct Snapshot {
     float amplitude[kModeCount]; // signed per-mode displacement, display units
+    // Per-mode envelope, i.e. the phasor magnitude. `amplitude` oscillates at the
+    // mode frequency, so anything drawing a level over time (the Bessel tab, a
+    // meter) must use this instead or it flickers at audio rate.
+    float envelope[kModeCount];
     float energy;                // total RMS energy of the head, 0..1-ish
     float strike_phi;            // azimuth of the last strike, radians
     float tuning_hz;             // current fundamental

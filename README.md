@@ -68,7 +68,7 @@ Open the plugin's editor. It is playable with a mouse and a computer keyboard:
 | left-drag on the surface | orbit the camera |
 | shift + left-drag | pan |
 | mouse wheel | zoom |
-| click a tab | switch to the Bessel function plots |
+| click a tab | switch to the live mode-shape view |
 
 MIDI notes retune the head before striking, so it plays melodies as well as
 single hits.
@@ -127,13 +127,15 @@ which lobes light up on the surface.
 
 ## The Bessel tab
 
-The second tab plots `J_0`, `J_1`, `J_2` and `J_3` from `x = 0` to `30`, with the
-dashed `0.5·cos(x)` curve for comparison — a Bessel function is a wave that
-overshoots and then slowly dies away.
+The second tab plots every mode of the head live, across its radius. Strike a
+note and the curves rise as the partials ring and shrink as they decay. Colours
+group modes that share a shape around the rim, so the legend tells you which
+family you are looking at.
 
-The small ticks along the bottom axis mark where each curve crosses zero. Those
-crossings are the drum's mode frequencies, which is why a drum does not sound
-like a simple harmonic series.
+This is the tab that explains the sound: each curve's zeros are its nodal circles,
+and its colour family is its number of nodal diameters. That is why a drum is
+inharmonic — the partials are set by where these curves cross zero, not by whole
+number multiples.
 
 ## How it works, briefly
 
@@ -159,7 +161,7 @@ see [SPEC.md](SPEC.md).
 
 ```
 src/core/      Bessel maths, membrane modes, modal synth, parameters  (no OS, no GL)
-src/gui/       raylib renderer, 2D Bessel plot, widgets, Win32 host (no CLAP)
+src/gui/       raylib renderer, live mode-shape plot, widgets, Win32 host (no CLAP)
 src/plugin/    CLAP entry, ports, params, state, GUI wiring           (no raylib)
 src/platform/  generated GLFW IAT shim
 tools/         standalone, headless host, WAV renderer

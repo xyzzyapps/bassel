@@ -61,6 +61,7 @@ add_library(bassel_gui STATIC
   src/gui/display.cpp
   src/gui/plot2d.cpp
   src/gui/plot2d_draw.cpp
+  src/gui/prop_shader.cpp
   src/gui/w32_host.cpp
   src/gui/capture.cpp
   src/platform/glfw_iat_shim.cpp

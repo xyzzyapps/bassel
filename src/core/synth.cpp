@@ -256,6 +256,7 @@ void Synth::process(float *out, std::uint32_t frames)
         // Displacement is the real part; the envelope is the phasor magnitude,
         // which decays monotonically and is therefore the honest energy readout.
         staging.amplitude[i] = static_cast<float>(y1_[i]);
+        staging.envelope[i] = static_cast<float>(std::sqrt(y1_[i] * y1_[i] + y2_[i] * y2_[i]));
         energy_sq += y1_[i] * y1_[i] + y2_[i] * y2_[i];
     }
     staging.energy = static_cast<float>(std::sqrt(energy_sq));
