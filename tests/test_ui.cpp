@@ -92,7 +92,7 @@ int main()
         check(kTabCount == 2, "two tabs");
     }
 
-    std::printf("preset bar\n");
+    std::printf("preset dropdown\n");
     {
         UiLayout l;
         l.compute(980.0f, 700.0f);
@@ -101,55 +101,77 @@ int main()
               l.preset_bar.w * l.preset_bar.h);
 
         // The bar must sit between the panel and the keybed without overlapping
-        // either, otherwise the buttons eat the sliders or the piano.
+        // either, otherwise the field eats the sliders or the piano.
         check(l.panel.y + l.panel.h <= l.preset_bar.y + 0.5f, "bar is below the panel");
         check(l.preset_bar.y + l.preset_bar.h <= l.keybed.y + 0.5f, "bar is above the keybed");
 
-        // Twelve presets must all fit at the default window size; dropping some
-        // silently is the failure this guards against.
         const char *names[12] = {"Tabla Dayan", "Tabla Bayan", "Mridangam", "Ghatam",
                                  "Dholak",      "Dhol",        "Kanjira",   "Thavil",
                                  "Timpani",     "Bass Drum",   "Snare Drum", "Frame Drum"};
-        const int placed = ui_layout_presets(l, names, 12, kPresetCapacity);
-        check(placed == 12, "all twelve presets are placed", placed);
 
-        // Buttons must not overlap and must stay inside the bar.
+        // --- closed: a single field, no list ---------------------------------
+        UiLayout closed;
+        closed.compute(980.0f, 700.0f);
+        const int placed_closed = ui_layout_presets(closed, names, 12, kPresetCapacity, false);
+        check(placed_closed == 0, "closed dropdown lays out no rows", placed_closed);
+        check(closed.preset_field.w > 0.0f && closed.preset_field.h > 0.0f,
+              "closed field has area", closed.preset_field.w);
+        check(closed.preset_list.h == 0.0f, "closed list has no height", closed.preset_list.h);
+        check(ui_preset_field_at(closed, closed.preset_field.x + 5.0f,
+                                 closed.preset_field.y + 5.0f),
+              "field hit test works");
+        check(!ui_preset_field_at(closed, closed.plot.x + 5.0f, closed.plot.y + 5.0f),
+              "plot is not the field");
+        check(ui_preset_at(closed, 12, closed.preset_field.x + 5.0f,
+                           closed.preset_field.y + 5.0f) == -1,
+              "closed dropdown has no items to hit");
+
+        // --- open: one row per preset, all inside the list -------------------
+        UiLayout open;
+        open.compute(980.0f, 700.0f);
+        const int placed_open = ui_layout_presets(open, names, 12, kPresetCapacity, true);
+        check(placed_open == 12, "open dropdown lays out every preset", placed_open);
+        check(open.preset_list.h > 0.0f, "open list has height", open.preset_list.h);
+
+        // The list must not overlap the fields it would obscure, and must stay on
+        // screen: it opens upward, so the top must not go above the plot.
+        check(open.preset_list.y >= open.plot.y - 0.5f, "list opens inside the plot area",
+              open.preset_list.y - open.plot.y);
+        check(open.preset_list.y + open.preset_list.h <= open.preset_field.y + 0.5f,
+              "list sits above the field, not over it");
+
         bool inside = true;
         bool ordered = true;
-        for (int i = 0; i < placed; ++i) {
-            const UiRect &r = l.preset_button[i];
-            if (r.x < l.preset_bar.x - 0.5f || r.x + r.w > l.preset_bar.x + l.preset_bar.w + 0.5f)
+        for (int i = 0; i < placed_open; ++i) {
+            const UiRect &r = open.preset_item[i];
+            if (r.x < open.preset_list.x - 0.5f ||
+                r.x + r.w > open.preset_list.x + open.preset_list.w + 0.5f)
                 inside = false;
-            if (i > 0 && r.x <= l.preset_button[i - 1].x) ordered = false;
-            if (i > 0 && r.x < l.preset_button[i - 1].x + l.preset_button[i - 1].w - 0.01f)
-                ordered = false;
+            if (r.y < open.preset_list.y - 0.5f ||
+                r.y + r.h > open.preset_list.y + open.preset_list.h + 0.5f)
+                inside = false;
+            if (i > 0 && r.y <= open.preset_item[i - 1].y) ordered = false;
         }
-        check(inside, "preset buttons stay inside the bar");
-        check(ordered, "preset buttons are ordered and do not overlap");
+        check(inside, "every item is inside the list");
+        check(ordered, "items are ordered top to bottom");
 
-        // Hit testing returns the right index for each button centre.
+        // Hit testing returns the right index for each row.
         bool hits = true;
-        for (int i = 0; i < placed; ++i) {
-            const UiRect &r = l.preset_button[i];
-            if (ui_preset_at(l, placed, r.x + r.w * 0.5f, r.y + r.h * 0.5f) != i) hits = false;
+        for (int i = 0; i < placed_open; ++i) {
+            const UiRect &r = open.preset_item[i];
+            if (ui_preset_at(open, placed_open, r.x + r.w * 0.5f, r.y + r.h * 0.5f) != i)
+                hits = false;
         }
-        check(hits, "preset hit test returns the correct index");
-        check(ui_preset_at(l, placed, l.plot.x + 5.0f, l.plot.y + 5.0f) == -1,
-              "plot is not a preset button");
+        check(hits, "dropdown hit test returns the correct index");
 
-        // A narrow window must degrade by placing fewer buttons, never by drawing
-        // outside the bar.
+        // A narrow window must keep the list on screen by clamping, not by
+        // spilling off the top.
         UiLayout narrow;
-        narrow.compute(420.0f, 700.0f);
-        const int few = ui_layout_presets(narrow, names, 12, kPresetCapacity);
-        check(few <= 12, "narrow window places no more than fit", few);
-        bool narrow_inside = true;
-        for (int i = 0; i < few; ++i) {
-            const UiRect &r = narrow.preset_button[i];
-            if (r.x + r.w > narrow.preset_bar.x + narrow.preset_bar.w + 0.5f)
-                narrow_inside = false;
-        }
-        check(narrow_inside, "narrow layout does not overflow the bar");
+        narrow.compute(420.0f, 560.0f);
+        const int few = ui_layout_presets(narrow, names, 12, kPresetCapacity, true);
+        check(few == 12, "narrow window still lists every preset", few);
+        check(narrow.preset_list.y >= narrow.plot.y - 0.5f, "narrow list stays on screen",
+              narrow.preset_list.y);
     }
 
     std::printf("hit testing\n");

@@ -125,6 +125,7 @@ private:
     int held_mouse_note_ = -1;     // note being played by dragging on the piano
     int held_computer_note_ = -1;  // note being played from the computer keyboard
     float last_frame_time_ = 1.0f / 60.0f;
+    bool preset_open_ = false;     // instrument dropdown state
 
     // Base note of the computer keyboard, transposable with Z and X.
     int computer_base_note_ = 48; // C3

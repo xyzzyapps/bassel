@@ -325,6 +325,28 @@ A preset is a pure parameter bundle, so a user who drags any slider away from it
 preset values gets a custom instrument, and the selector then highlights the
 preset whose loading is closest.
 
+### 4.2 Every mode comes from the Bessel solver
+
+This is a hard invariant, not an implementation detail. All 24 modes of every
+preset are eigenvalues of the membrane problem solved in `loading.cpp`: either the
+composite (loaded) problem or, for unloaded heads, the plain Bessel zeros, which the
+same solver returns as the `sigma = 1` limit. There is no sampled or hand-tuned
+partial table anywhere in the instrument.
+
+Two bugs violated this and are recorded because both were silent:
+
+- The solver's search bound was a fixed `k_max = 14.0`, but the 24 modes span `k`
+  from 2.40 to 18.98. Every loaded preset silently lost its top modes. The bound is
+  now derived from the requested orders.
+- The missing modes were then filled with *unloaded* Bessel ratios, which are
+  smaller than the solver's, so the mode list came out of frequency order. The
+  synth now refuses to mix sources: if the solver returns fewer than `kModeCount`
+  modes it keeps the previous table and logs a warning, rather than shipping a
+  scrambled instrument.
+
+`test_presets` asserts, for every preset, that the mode set is complete, that the
+ratios ascend, and that every loaded preset differs from the unloaded set.
+
 ---
 
 ## 5. Rendering

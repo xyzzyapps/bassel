@@ -457,8 +457,9 @@ void Gui::draw_ui()
     draw_keybed();
 }
 
-// Draws the instrument selector. Called from draw_ui so it sits above the
-// parameter panel and below the plot.
+// Draws the instrument dropdown. The closed field always shows the current
+// instrument; clicking it opens a list above, because the bar sits directly above
+// the piano and a downward list would be clipped by the window edge.
 void Gui::draw_presets()
 {
     const float s = ui_.scale;
@@ -467,39 +468,88 @@ void Gui::draw_presets()
     const int count = core::preset_count();
     const int current = cb_.preset_index ? cb_.preset_index(cb_.user) : -1;
 
-    // Layout is recomputed each frame because the button widths depend on the
-    // labels, and the labels are owned by the core preset table.
     const char *names[kPresetCapacity];
     const int n = std::min(count, kPresetCapacity);
     for (int i = 0; i < n; ++i) names[i] = core::presets()[i].name;
-    ui_layout_presets(ui_, names, n, kPresetCapacity);
+
+    ui_layout_presets(ui_, names, n, kPresetCapacity, preset_open_);
+
+    // --- closed field -------------------------------------------------------
+    const UiRect &f = ui_.preset_field;
+    const bool field_hot = ui_preset_field_at(ui_, mouse.x, mouse.y);
+
+    draw_round_rect(Rectangle{f.x, f.y, f.w, f.h}, 0.28f,
+                    field_hot ? rgba(238, 241, 250, 255) : kPanel);
+    draw_round_outline(Rectangle{f.x, f.y, f.w, f.h}, 0.28f, 1.0f,
+                       preset_open_ ? rgba(64, 110, 220, 255) : rgba(214, 218, 228, 255));
+
+    const int label_size = static_cast<int>(12.0f * s);
+    const char *label = "Instrument";
+    DrawText(label, static_cast<int>(f.x + 8.0f), static_cast<int>(f.y + (f.h - label_size) * 0.5f),
+             label_size, rgba(140, 144, 156, 255));
+
+    // Current instrument name, and the chevron.
+    const char *shown = (current >= 0 && current < n) ? names[current] : "Custom";
+    const int name_size = static_cast<int>(12.5f * s);
+    DrawText(shown, static_cast<int>(f.x + 76.0f * s),
+             static_cast<int>(f.y + (f.h - name_size) * 0.5f), name_size, kInk);
+
+    const float cx = f.x + f.w - 14.0f;
+    const float cy = f.y + f.h * 0.5f;
+    const float arm = 4.0f;
+    // Chevron points up when open, down when closed.
+    if (preset_open_) {
+        DrawTriangle(Vector2{cx - arm, cy + arm * 0.6f}, Vector2{cx + arm, cy + arm * 0.6f},
+                     Vector2{cx, cy - arm * 0.6f}, kInkDim);
+    } else {
+        DrawTriangle(Vector2{cx - arm, cy - arm * 0.6f}, Vector2{cx, cy + arm * 0.6f},
+                     Vector2{cx + arm, cy - arm * 0.6f}, kInkDim);
+    }
+
+    if (field_hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) preset_open_ = !preset_open_;
+
+    // --- open list ----------------------------------------------------------
+    if (!preset_open_ || ui_.preset_list.h <= 0.0f) return;
 
     const int hover = ui_preset_at(ui_, n, mouse.x, mouse.y);
 
+    // Panel behind the rows, plus an outline, so the list reads as a floating menu
+    // over the plot.
+    DrawRectangleRec(Rectangle{ui_.preset_list.x - 1.0f, ui_.preset_list.y - 1.0f,
+                               ui_.preset_list.w + 2.0f, ui_.preset_list.h + 2.0f},
+                     Color{255, 255, 255, 245});
+    DrawRectangleLinesEx(Rectangle{ui_.preset_list.x - 1.0f, ui_.preset_list.y - 1.0f,
+                                   ui_.preset_list.w + 2.0f, ui_.preset_list.h + 2.0f},
+                         1.0f, rgba(64, 110, 220, 255));
+
+    const int item_size = static_cast<int>(12.0f * s);
     for (int i = 0; i < n; ++i) {
-        const UiRect &r = ui_.preset_button[i];
+        const UiRect &r = ui_.preset_item[i];
         if (r.w <= 0.0f) continue;
 
-        const bool selected = (i == current);
-        const bool hot = (i == hover);
+        if (i == current) {
+            DrawRectangleRec(Rectangle{r.x, r.y, r.w, r.h}, rgba(232, 238, 252, 255));
+        } else if (i == hover) {
+            DrawRectangleRec(Rectangle{r.x, r.y, r.w, r.h}, rgba(242, 245, 252, 255));
+        }
 
-        const Color fill = selected ? rgba(64, 110, 220, 255)
-                                    : (hot ? rgba(236, 240, 252, 255) : kPanel);
-        draw_round_rect(Rectangle{r.x, r.y, r.w, r.h}, 0.30f, fill);
-        draw_round_outline(Rectangle{r.x, r.y, r.w, r.h}, 0.30f, 1.0f,
-                           selected ? rgba(64, 110, 220, 255) : rgba(214, 218, 228, 255));
-
-        const int size = static_cast<int>(11.5f * s);
-        const char *label = core::presets()[i].name;
-        const int w = MeasureText(label, size);
-        // Centre the label, clipping rather than overflowing the button.
-        const int tx = static_cast<int>(r.x + std::max(4.0f, (r.w - w) * 0.5f));
-        DrawText(label, tx, static_cast<int>(r.y + (r.h - size) * 0.5f), size,
-                 selected ? WHITE : kInkDim);
+        // Text baseline, clamped so a short row does not push the label out.
+        const int ty = static_cast<int>(r.y + (r.h - item_size) * 0.5f);
+        DrawText(names[i], static_cast<int>(r.x + 8.0f), ty, item_size,
+                 (i == current) ? kAccent : kInk);
     }
 
-    if (hover >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && cb_.apply_preset)
-        cb_.apply_preset(cb_.user, hover);
+    if (hover >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (cb_.apply_preset) cb_.apply_preset(cb_.user, hover);
+        preset_open_ = false;
+    }
+
+    // Clicking anywhere else closes the list, which is the behaviour a menu is
+    // expected to have.
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && hover < 0 && !field_hot) preset_open_ = false;
+
+    // Escape closes it too.
+    if (IsKeyPressed(KEY_ESCAPE)) preset_open_ = false;
 }
 
 void Gui::draw_tabs()

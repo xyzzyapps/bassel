@@ -11,6 +11,7 @@
 //   bassel_standalone --no-audio          run without opening a device
 //   bassel_standalone --tab N             start on tab 0 (Membrane) or 1 (Bessel)
 //   bassel_standalone --set PARAM=VALUE   set a parameter at startup, repeatable
+//   bassel_standalone --preset NAME       start on a named instrument
 #include "core/log.hpp"
 #include "core/params.hpp"
 #include "core/synth.hpp"
@@ -207,6 +208,7 @@ int main(int argc, char **argv)
     bool use_audio = true;
     double run_seconds = 0.0;
     int start_tab = 0;
+    const char *start_preset = nullptr;
 
     // Parameter overrides applied before the first frame. Kept as a small list
     // so --set can be repeated.
@@ -226,6 +228,8 @@ int main(int argc, char **argv)
             tune = std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--silent"))
             strike = false;
+        else if (!std::strcmp(argv[i], "--preset") && i + 1 < argc)
+            start_preset = argv[++i];
         else if (!std::strcmp(argv[i], "--tab") && i + 1 < argc)
             start_tab = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--set") && i + 1 < argc && override_count < 16) {
@@ -282,6 +286,17 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "gui create failed: %s\n", app->gui.last_error());
         return 1;
     }
+    // A named preset wins over --set, because it is the more specific request.
+    if (start_preset) {
+        const core::Preset *p = core::preset_by_name(start_preset);
+        if (p) {
+            const int idx = static_cast<int>(p - core::presets());
+            apply_preset(app, idx);
+        } else {
+            std::fprintf(stderr, "unknown preset: %s\n", start_preset);
+        }
+    }
+
     app->gui.select_tab(start_tab);
 
     // Headless screenshot mode: no audio device, fixed frame count.

@@ -109,15 +109,19 @@ void Synth::recalc_modes()
         int count = 0;
         loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count);
 
-        // Fill the mode slots. If the solver returns fewer modes than the synth
-        // uses (possible for extreme loading), the remaining slots fall back to
-        // the plain Bessel ratios so nothing is left uninitialised.
-        for (int i = 0; i < kModeN; ++i) {
-            if (i < count) {
-                ratios_[i] = ratios[i];
-            } else {
-                ratios_[i] = table.modes[i].ratio;
-            }
+        // Every mode must come from the solver. Silently substituting unloaded
+        // Bessel ratios here was a real bug: those ratios are smaller than the
+        // solver's, so the mode list came out of frequency order. If the solver
+        // ever returns too few modes, keep the previous table and log, rather than
+        // shipping a scrambled instrument.
+        if (count >= kModeN) {
+            for (int i = 0; i < kModeN; ++i) ratios_[i] = ratios[i];
+            ratios_valid_ = true;
+        } else {
+            core::log::warn("synth: solver returned %d of %d modes; keeping the previous "
+                            "table (loading radius %.3f density %.1f)",
+                            count, kModeN, load.load_radius, load.density_ratio);
+            ratios_valid_ = false;
         }
     }
 

@@ -208,6 +208,67 @@ int main()
         check(plain >= 0, "unloaded head matches an unloaded preset", plain);
     }
 
+    std::printf("all presets are Bessel-derived\n");
+    {
+        // Regression: the solver used a fixed search bound of k_max = 14, but the
+        // 24 modes the synth uses span k from 2.40 to 18.98. Every preset silently
+        // lost its top modes and the caller filled the gaps with unloaded Bessel
+        // ratios, which are SMALLER than the solver's, so the mode list came out
+        // of frequency order. The symptom was a scrambled inharmonic tail on the
+        // loaded presets.
+        bool every_preset_complete = true;
+        bool every_preset_ascending = true;
+
+        for (int i = 0; i < preset_count(); ++i) {
+            const Preset &p = presets()[i];
+            Loading l;
+            l.load_radius = p.load_radius;
+            l.density_ratio = p.load_density;
+
+            double ratios[64];
+            int count = 0;
+            loaded_partial_ratios(l, kMaxN, kMaxM, ratios, &count);
+            if (count < kModeCount) {
+                every_preset_complete = false;
+                std::printf("    %s: only %d modes\n", p.name, count);
+            }
+            for (int k = 1; k < count; ++k)
+                if (!(ratios[k] > ratios[k - 1])) every_preset_ascending = false;
+        }
+
+        check(every_preset_complete, "every preset yields a full mode set");
+        check(every_preset_ascending, "every preset's partials ascend");
+
+        // And every preset's ratios must actually differ from the unloaded set
+        // where it claims to be loaded, i.e. the Bessel solver is doing the work.
+        double plain[64];
+        int plain_count = 0;
+        Loading none;
+        loaded_partial_ratios(none, kMaxN, kMaxM, plain, &plain_count);
+
+        int loaded_presets = 0;
+        int distinguishable = 0;
+        for (int i = 0; i < preset_count(); ++i) {
+            const Preset &p = presets()[i];
+            if (!(p.load_radius > 0.0) || !(p.load_density > 1.0)) continue;
+            ++loaded_presets;
+
+            Loading l;
+            l.load_radius = p.load_radius;
+            l.density_ratio = p.load_density;
+            double ratios[64];
+            int count = 0;
+            loaded_partial_ratios(l, kMaxN, kMaxM, ratios, &count);
+
+            if (count >= 3 && plain_count >= 3 &&
+                std::fabs(ratios[1] - plain[1]) > 0.01)
+                ++distinguishable;
+        }
+        check(loaded_presets >= 7, "several presets use loading", loaded_presets);
+        check(distinguishable == loaded_presets,
+              "every loaded preset differs from the unloaded Bessel set", distinguishable);
+    }
+
     std::printf("all presets render\n");
     {
         // Every preset must produce finite, non-silent, non-clipping output. A

@@ -188,6 +188,10 @@ with a diverging blue-white-pink colormap and a black wireframe.
 For the full architecture, the numerics, the threading model and the test plan,
 see [SPEC.md](SPEC.md).
 
+Known shortcomings — including two real-time safety bugs that can cause dropouts —
+are catalogued with measurements in [LIMITATIONS.md](LIMITATIONS.md). Read that
+before relying on this live.
+
 ## Project layout
 
 ```

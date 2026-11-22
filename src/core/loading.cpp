@@ -219,18 +219,40 @@ void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double 
     if (out_count) *out_count = 0;
     if (!out || !out_count || max_n < 0 || max_m < 1) return;
 
+    // The search bound must cover the highest mode we could possibly want.
+    //
+    // This was a floating constant (14.0), which silently dropped every mode above
+    // it: the 24 modes the synth uses span k from 2.40 to 18.98, so the tabla
+    // presets returned only 18-23 of them and the caller filled the gaps with
+    // unloaded ratios. Those are smaller than the solver's, so the mode list came
+    // out of order. Deriving the bound from the problem makes that impossible.
+    //
+    // Loading only ever LOWERS k for a given mode, so the unloaded highest zero is
+    // a safe upper bound; the extra margin covers the fact that a loaded head packs
+    // more modes below a given k.
+    double k_max = 0.0;
+    for (int n = 0; n <= max_n; ++n)
+        for (int m = 1; m <= max_m; ++m) k_max = std::max(k_max, bessel_zero(n, m));
+    k_max *= 1.10;
+
     struct Raw {
         double k;
         int n;
         int m;
     };
-    Raw raw[64];
+    // Capacity for every requested mode, with slack because a loaded head can
+    // return more roots below k_max than the unloaded head has.
+    constexpr int kRawCap = 128;
+    Raw raw[kRawCap];
     int n_raw = 0;
 
-    for (int n = 0; n <= max_n && n_raw < 64; ++n) {
-        LoadedMode modes[8];
-        const int got = solve_loaded_modes(n, loading, std::min(max_m, 8), 14.0, modes);
-        for (int i = 0; i < got && n_raw < 64; ++i) {
+    for (int n = 0; n <= max_n && n_raw < kRawCap; ++n) {
+        // Ask for more than max_m per order: with strong loading some orders
+        // contribute extra low roots, and we want the true lowest set overall.
+        const int want = std::min(kRawCap - n_raw, max_m * 4);
+        LoadedMode modes[24];
+        const int got = solve_loaded_modes(n, loading, std::min(want, 24), k_max, modes);
+        for (int i = 0; i < got && n_raw < kRawCap; ++i) {
             raw[n_raw].k = modes[i].k;
             raw[n_raw].n = n;
             raw[n_raw].m = i + 1;
@@ -242,8 +264,10 @@ void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double 
     std::sort(raw, raw + n_raw, [](const Raw &a, const Raw &b) { return a.k < b.k; });
 
     const double fundamental = raw[0].k;
-    for (int i = 0; i < n_raw; ++i) out[i] = raw[i].k / fundamental;
-    *out_count = n_raw;
+    const int wanted = (max_n + 1) * max_m;
+    const int take = std::min(n_raw, std::min(wanted, 64));
+    for (int i = 0; i < take; ++i) out[i] = raw[i].k / fundamental;
+    *out_count = take;
 }
 
 } // namespace bassel::core

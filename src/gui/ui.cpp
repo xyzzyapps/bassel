@@ -71,46 +71,58 @@ void UiLayout::compute(float width, float height)
     scale = std::clamp(height / 700.0f, 0.68f, 1.5f);
 }
 
-int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int capacity)
+int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int capacity,
+                      bool open)
 {
-    if (!names || count <= 0 || capacity <= 0) return 0;
+    (void)names;
+    if (count <= 0 || capacity <= 0) return 0;
     const int n = std::min(count, capacity);
 
-    // Pack buttons left to right with a fixed minimum width, wrapping to a second
-    // row if the window is too narrow. The bar only has room for one row, so a
-    // second row is drawn inside the same rect at reduced height.
+    // Closed state: one field spanning a sensible width on the left of the bar.
     constexpr float kPad = 3.0f;
-    constexpr float kMinWidth = 62.0f;
-    const float available = layout.preset_bar.w - 2.0f * kPad;
+    const float field_w = std::clamp(layout.preset_bar.w * 0.32f, 150.0f, 280.0f);
 
-    // Fit every button by shrinking to the available width if needed, rather than
-    // silently dropping the last presets off the right edge. Twelve instruments in
-    // a 960 px bar leaves about 79 px each, which is enough for the short names.
-    const float per_button = available / static_cast<float>(n);
-    const float cap = std::clamp(per_button, kMinWidth, 150.0f);
+    layout.preset_field = UiRect{layout.preset_bar.x + kPad,
+                                 layout.preset_bar.y + kPad,
+                                 field_w,
+                                 layout.preset_bar.h - 2.0f * kPad};
 
-    int placed = 0;
-    float x = layout.preset_bar.x + kPad;
-    const float y = layout.preset_bar.y + kPad;
-    const float h = layout.preset_bar.h - 2.0f * kPad;
+    layout.preset_row_h = 22.0f;
+    layout.preset_rows = n;
+
+    if (!open) {
+        // Zero-height list so hit tests and drawing both treat it as closed.
+        layout.preset_list = UiRect{layout.preset_field.x, layout.preset_field.y, field_w, 0.0f};
+        for (int i = 0; i < capacity; ++i) layout.preset_item[i] = UiRect{};
+        return 0;
+    }
+
+    // Open: a column of rows anchored above the field, growing upward so it stays
+    // inside the plot area rather than running off the bottom of the window.
+    const float list_h = layout.preset_row_h * static_cast<float>(n);
+    const float list_y = layout.preset_field.y - list_h - 2.0f;
+    layout.preset_list = UiRect{layout.preset_field.x, std::max(layout.plot.y, list_y), field_w,
+                                list_h};
 
     for (int i = 0; i < n; ++i) {
-        const int text_w = static_cast<int>(std::strlen(names[i])) * 6;
-        const float w = std::clamp(static_cast<float>(text_w) + 14.0f, kMinWidth, cap);
-
-        if (x + w > layout.preset_bar.x + layout.preset_bar.w + 0.5f) break;
-        layout.preset_button[i] = UiRect{x, y, w - kPad, h};
-        x += w;
-        ++placed;
+        layout.preset_item[i] = UiRect{layout.preset_list.x,
+                                       layout.preset_list.y + layout.preset_row_h * static_cast<float>(i),
+                                       field_w, layout.preset_row_h};
     }
-    return placed;
+    return n;
+}
+
+bool ui_preset_field_at(const UiLayout &layout, float x, float y)
+{
+    return layout.preset_field.w > 0.0f && layout.preset_field.contains(x, y);
 }
 
 int ui_preset_at(const UiLayout &layout, int count, float x, float y)
 {
+    if (layout.preset_list.h <= 0.0f) return -1;
     const int n = std::min(count, kPresetCapacity);
     for (int i = 0; i < n; ++i)
-        if (layout.preset_button[i].w > 0.0f && layout.preset_button[i].contains(x, y)) return i;
+        if (layout.preset_item[i].w > 0.0f && layout.preset_item[i].contains(x, y)) return i;
     return -1;
 }
 

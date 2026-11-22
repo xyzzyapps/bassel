@@ -97,6 +97,7 @@ private:
     // callback.
     double ratios_[kModeN] = {};
     Mode shapes_[kModeN] = {};
+    bool ratios_valid_ = false; // false until the solver has filled ratios_
     double load_radius_cached_ = -1.0;
     double load_density_cached_ = -1.0;
 

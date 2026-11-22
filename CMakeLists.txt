@@ -95,7 +95,7 @@ target_include_directories(bassel_plugin PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${THIRD_PARTY}/clap/include
 )
-target_link_libraries(bassel_plugin PRIVATE bassel_gui ${BASSEL_LINK_GROUP})
+target_link_libraries(bassel_plugin PRIVATE ${BASSEL_LINK_GROUP})
 set_target_properties(bassel_plugin PROPERTIES
   PREFIX ""
   OUTPUT_NAME "bassel"
@@ -137,7 +137,10 @@ endforeach()
 # ---------------------------------------------------------------------------
 add_executable(bassel_standalone tools/standalone.cpp tools/standalone_audio.cpp)
 target_include_directories(bassel_standalone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(bassel_standalone PRIVATE bassel_gui ${BASSEL_LINK_GROUP})
+# bassel_gui must appear ONLY inside the rescan group. Listing it separately put it
+# on the link line twice, once outside the group, which reintroduced the circular
+# archive failure (and the diagnostic for that is just "ld returned 5").
+target_link_libraries(bassel_standalone PRIVATE ${BASSEL_LINK_GROUP})
 
 add_executable(render_wav tools/render_wav.cpp)
 target_include_directories(render_wav PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
