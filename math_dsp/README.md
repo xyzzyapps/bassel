@@ -113,6 +113,30 @@ Full index with reading paths: [`course/index.md`](course/index.md).
 
 ---
 
+## The PDF book
+
+`math_dsp_course.pdf` is the whole course in one file: cover, front matter,
+table of contents, glossary, modules M0–M16, and capstones C1–C4, with typeset
+mathematics, all figures, bookmarks, page numbers, and working internal links.
+The lab scripts, the OCR corpus, the WAV files, and the source thesis are not
+part of it.
+
+To rebuild it from the Markdown sources, create the virtualenv and install the
+build dependencies:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install reportlab pypdf Pillow
+.\.venv\Scripts\python.exe pdf_build\build_pdf.py
+```
+
+The build needs pandoc and Microsoft Edge on the machine. It writes the finished
+file to `math_dsp_course.pdf` and verifies the credits, figures, and bookmarks
+before finishing. The cover image is `cover.png`; the front-matter credits are
+kept inside the build script so they do not appear in the course text.
+
+---
+
 ## Getting the labs running
 
 The labs are small Python scripts that check the course's numbers. They are
@@ -197,7 +221,10 @@ Two such notes, so they do not surprise you:
 README.md            this file
 SPEC.md              the full specification: outcomes, module specs, architecture
 TODO.md              build tracking, with the verification log
-247503.pdf           the source thesis (see reference/README.md)
+cover.png            supplied cover image for the PDF book
+math_dsp_course.pdf  the whole course as one PDF book
+pdf_build/           reproducible PDF build script, CSS, and generated files
+ref_thesis.pdf       the source thesis (see reference/README.md)
 course/              the modules
   index.md           the module index, with reading paths
   00-glossary.md     the normative plain-word mapping

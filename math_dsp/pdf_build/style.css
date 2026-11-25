@@ -1,0 +1,171 @@
+/* Print stylesheet for the course book. */
+
+@page {
+  size: A4;
+  margin: 18mm 17mm 17mm 17mm;
+}
+
+html {
+  font-size: 10pt;
+}
+
+body {
+  font-family: Georgia, "Times New Roman", serif;
+  color: #16223a;
+  line-height: 1.5;
+  hyphens: auto;
+}
+
+h1, h2, h3, h4 {
+  font-family: "Segoe UI", Arial, sans-serif;
+  color: #0b1d3a;
+  line-height: 1.2;
+  break-after: avoid;
+}
+
+h1 {
+  font-size: 20pt;
+  margin: 0 0 8mm 0;
+  padding-bottom: 3mm;
+  border-bottom: 2px solid #35b6e8;
+  break-before: page;
+}
+
+h1:first-of-type {
+  break-before: auto;
+}
+
+h2 {
+  font-size: 14pt;
+  margin: 7mm 0 3mm 0;
+}
+
+h3 {
+  font-size: 11.5pt;
+  margin: 5mm 0 2mm 0;
+}
+
+p {
+  margin: 0 0 3mm 0;
+  orphans: 2;
+  widows: 2;
+}
+
+a {
+  color: #0b6392;
+  text-decoration: none;
+}
+
+strong {
+  color: #0b1d3a;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid #cbd5df;
+  margin: 6mm 0;
+}
+
+blockquote {
+  margin: 4mm 0;
+  padding: 2mm 5mm;
+  border-left: 3px solid #35b6e8;
+  background: #f2f7fb;
+  color: #24364f;
+}
+
+code {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 8.5pt;
+  background: #eef2f6;
+  padding: 0 1px;
+}
+
+pre {
+  background: #f3f6f9;
+  border: 1px solid #d4dce5;
+  border-radius: 2mm;
+  padding: 3mm 4mm;
+  font-size: 8pt;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  break-inside: avoid;
+}
+
+pre code {
+  background: transparent;
+  padding: 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 4mm 0;
+  font-size: 9pt;
+}
+
+th, td {
+  border: 1px solid #cbd5df;
+  padding: 1.5mm 2mm;
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background: #eaf3f9;
+  font-family: "Segoe UI", Arial, sans-serif;
+  color: #0b1d3a;
+}
+
+img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 120mm;
+  object-fit: contain;
+  margin: 4mm auto 2mm auto;
+}
+
+figure {
+  margin: 4mm 0;
+  break-inside: avoid;
+  text-align: center;
+}
+
+figcaption,
+p img + em {
+  font-size: 8.5pt;
+  color: #556579;
+}
+
+/* Table of contents */
+nav#TOC {
+  break-before: page;
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 9.5pt;
+}
+
+nav#TOC h2 {
+  font-size: 18pt;
+  border-bottom: 2px solid #35b6e8;
+  padding-bottom: 2mm;
+}
+
+nav#TOC ul {
+  list-style: none;
+  padding-left: 0;
+}
+
+nav#TOC ul ul {
+  padding-left: 6mm;
+  font-size: 9pt;
+  color: #40516a;
+}
+
+nav#TOC li {
+  margin: 1mm 0;
+}
+
+math {
+  font-family: "Cambria Math", "STIX Two Math", serif;
+}

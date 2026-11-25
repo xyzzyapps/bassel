@@ -178,6 +178,13 @@ Recorded because they are exactly what the verification rule is for.
 
 ## Open items
 
+### PDF export (front matter supplied by the user)
+
+- [x] Build `math_dsp_course.pdf`: full course in reading order, typeset math, figures, TOC and bookmarks
+- [x] Use `cover.png` as the full-bleed first page
+- [x] Add a front-matter title page with the user-supplied credits; the author name must appear nowhere else
+- [x] Verify page count, math rendering, figures, links, and single occurrence of the author name
+
 None required. Optional further work:
 
 - [ ] Fractional (non-integer) rimguide lengths, using module 9's phase-only gate, to close

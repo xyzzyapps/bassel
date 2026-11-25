@@ -652,3 +652,60 @@ Natural extensions, in order of value:
 - **Numerical verification.** All figures and tables in the course were produced or
   confirmed on the dates of authorship using the scripts in `labs/`, on Windows with
   PowerShell, Python 3.14.4, numpy 2.5.5, scipy 1.18.1.
+
+---
+
+## 9. PDF export
+
+The repository also ships a single-file rendering of the course,
+`math_dsp_course.pdf`. It is a build product, but it is tracked so a reader can
+open the book without running the toolchain.
+
+### 9.1 Scope
+
+Included, in reading order: the repository README, the course index, the glossary,
+M0 through M16, and capstones C1 through C4 in the positions assigned by the index.
+All thirteen generated figures are embedded. Excluded: lab source code, the
+187-page OCR text corpus, the WAV files, and the source thesis (it is already a
+PDF, and is licensed CC BY-NC-ND 4.0).
+
+### 9.2 Architecture
+
+```
+Markdown sources (README + course/**)
+        |
+        |  pdf_build/build_pdf.py: reading order, stable anchors,
+        |  .md link repair
+        v
+book.md  --pandoc (MathML, embedded CSS/images, TOC)-->  book.html
+        |                                                     |
+        |                                         headless Edge --print-to-pdf
+        v                                                     v
+cover.pdf  <-- cover.png                                  book.pdf
+title.pdf  <-- front-matter credits (isolated in build script)
+        |                                                     |
+        +-------------------- pypdf merge ---------------------+
+                                |
+                    page numbers + heading bookmarks
+                                v
+                     math_dsp_course.pdf
+```
+
+Front-matter credits are defined only inside `pdf_build/build_pdf.py` and appear
+on exactly one page. They are deliberately absent from every course markdown file
+and from the project documentation.
+
+### 9.3 Determinism and verification
+
+The build needs pandoc 3.10, Microsoft Edge, and a Python virtualenv containing
+`reportlab`, `pypdf` and `Pillow`. Images and CSS are embedded in the HTML, so the
+Edge rendering step has no external resource dependencies.
+
+`build_pdf.py` asserts, on every build:
+
+- the author and "made with" credits each occur exactly once, on the title page;
+- at least eleven images are embedded (thirteen course figures plus the cover);
+- the finished PDF contains a table of contents and bookmarks.
+
+Manual QA also checks representative pages for math (including `pmatrix`),
+figures, page numbers, and internal links.

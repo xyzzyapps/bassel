@@ -1,3 +1,14 @@
 .venv/
 __pycache__/
 *.pyc
+
+# Generated PDF-build artefacts (the finished PDF is tracked)
+pdf_build/book.md
+pdf_build/book.html
+pdf_build/book.pdf
+pdf_build/cover.pdf
+pdf_build/title.pdf
+pdf_build/_page_numbers.pdf
+pdf_build/_edge-profile/
+pdf_build/qa/
+pdf_build/_engine_probe.*
