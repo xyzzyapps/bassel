@@ -12,3 +12,6 @@ docs/shots/
 .vscode/
 # Manual / user test artefacts
 shot*.png
+.venv/
+__pycache__/
+*.pyc
