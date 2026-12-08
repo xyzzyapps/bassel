@@ -55,9 +55,48 @@ target_compile_definitions(bassel_core PUBLIC _USE_MATH_DEFINES)
 # includes raylib.h, and the two only meet through opaque void* handles in
 # platform.hpp. They cannot share a translation unit (Rectangle, CloseWindow,
 # ShowCursor and DrawText all collide).
+#
+# JetBrains Mono is compiled into the binary: tools/embed_font.cmake turns the
+# vendored TTFs into byte arrays at build time, so the plugin needs no font file
+# at runtime. See src/gui/font.cpp.
 # ---------------------------------------------------------------------------
+set(FONT_SRC_DIR ${THIRD_PARTY}/fonts)
+set(FONT_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+set(FONT_REGULAR ${FONT_GEN_DIR}/jetbrains_mono_regular.cpp)
+set(FONT_BOLD ${FONT_GEN_DIR}/jetbrains_mono_bold.cpp)
+
+if(NOT EXISTS ${FONT_SRC_DIR}/JetBrainsMono-Regular.ttf)
+  message(FATAL_ERROR "vendored JetBrains Mono missing: ${FONT_SRC_DIR}/JetBrainsMono-Regular.ttf")
+endif()
+
+add_custom_command(
+  OUTPUT ${FONT_REGULAR}
+  COMMAND ${CMAKE_COMMAND}
+          -DTTF=${FONT_SRC_DIR}/JetBrainsMono-Regular.ttf
+          -DOUT=${FONT_REGULAR}
+          -DSYMBOL=jetbrains_mono_regular
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_font.cmake
+  DEPENDS ${FONT_SRC_DIR}/JetBrainsMono-Regular.ttf
+          ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_font.cmake
+  COMMENT "Embedding JetBrains Mono Regular"
+  VERBATIM
+)
+add_custom_command(
+  OUTPUT ${FONT_BOLD}
+  COMMAND ${CMAKE_COMMAND}
+          -DTTF=${FONT_SRC_DIR}/JetBrainsMono-Bold.ttf
+          -DOUT=${FONT_BOLD}
+          -DSYMBOL=jetbrains_mono_bold
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_font.cmake
+  DEPENDS ${FONT_SRC_DIR}/JetBrainsMono-Bold.ttf
+          ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_font.cmake
+  COMMENT "Embedding JetBrains Mono Bold"
+  VERBATIM
+)
+
 add_library(bassel_gui STATIC
   src/gui/gui.cpp
+  src/gui/font.cpp
   src/gui/render.cpp
   src/gui/ui.cpp
   src/gui/display.cpp
@@ -67,6 +106,8 @@ add_library(bassel_gui STATIC
   src/gui/w32_host.cpp
   src/gui/capture.cpp
   src/platform/glfw_iat_shim.cpp
+  ${FONT_REGULAR}
+  ${FONT_BOLD}
 )
 target_include_directories(bassel_gui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(bassel_gui SYSTEM PRIVATE ${RAYLIB_INCLUDE} ${GLFW_INCLUDE})

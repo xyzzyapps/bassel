@@ -28,7 +28,8 @@ There is a second tab that plots the Bessel functions themselves:
 - To build: MinGW-w64 UCRT (MSYS2 `ucrt64`), CMake 3.21+, Ninja
 
 Nothing else is needed at build time: the CLAP SDK, raylib and GLFW are vendored
-in `third_party/`.
+in `third_party/`. The GUI uses **JetBrains Mono**, which is compiled into the
+binary; no font file is needed at runtime.
 
 ## Build
 
@@ -53,6 +54,44 @@ Run the tests:
 ```powershell
 ctest --test-dir build --output-on-failure
 ```
+
+## Editing the source (literate program)
+
+`bassel.md` is the source of truth: a
+[goweb](https://github.com/xyzzyapps/goweb) literate program that tangles to the
+committed `.cpp`, `.hpp`, `CMakeLists.txt` and tooling. The normal build above
+uses those committed files and does not need Go or goweb.
+
+goweb is intentionally not committed. Build it once into `tools/goweb.exe`:
+
+```powershell
+git clone --depth 1 https://github.com/xyzzyapps/goweb third_party/goweb
+Push-Location third_party/goweb
+go build -o ../../tools/goweb.exe ./cmd/goweb
+Pop-Location
+```
+
+Then edit `bassel.md` and tangle with the CLI:
+
+```console
+.\tools\goweb.exe tangle bassel.md   # rewrites the C++ source tree
+git diff                             # review the document + generated sources
+```
+
+Tangle is idempotent: running it again with no edits must leave `git diff`
+unchanged. That is the drift check between `bassel.md` and the committed tree.
+
+The rendered literate document is published at
+[docs/bassel.html](docs/bassel.html). Regenerate it with:
+
+```console
+.\tools\goweb.exe render bassel.md -o docs\bassel.html
+```
+
+Every tangled file is stored with LF line endings and exactly one trailing
+newline, which is what goweb emits. `src/core/synth.cpp` writes its xorshift
+shifts as multiply/divide because a literal double-angle token in a chunk is
+parsed as a chunk reference.
 
 ## Install
 
@@ -195,16 +234,19 @@ before relying on this live.
 ## Project layout
 
 ```
+bassel.md      literate source of truth; `tools/tangle.ps1` writes the tree
 src/core/      Bessel maths, loaded-membrane solver, presets, synth  (no OS, no GL)
-src/gui/       raylib renderer, live mode-shape plot, widgets, Win32 host (no CLAP)
+src/gui/       raylib renderer, live plot, widgets, Win32 host, embedded font
 src/plugin/    CLAP entry, ports, params, state, GUI wiring           (no raylib)
 src/platform/  generated GLFW IAT shim
-tools/         standalone, headless host, WAV renderer
+tools/         standalone, headless host, WAV renderer, font embedder
 tests/         unit tests
-third_party/   CLAP 1.2.10, raylib 5.5, GLFW
-docs/          probe notes, screenshots
+third_party/   CLAP 1.2.10, raylib 5.5, GLFW, JetBrains Mono (OFL)
+docs/          probe notes, screenshots, rendered bassel.html
 ```
 
 ## Licence notes
 
 Vendored code keeps its own licence: CLAP is MIT, raylib is zlib, GLFW is zlib.
+JetBrains Mono is under the SIL Open Font License 1.1; see
+`third_party/fonts/OFL.txt`.

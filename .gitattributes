@@ -1,0 +1,8 @@
+# The C++ tree is tangled from bassel.md by goweb. goweb normalises line endings
+# to LF and always writes exactly one trailing newline, so the working tree must
+# use the same convention or `tools/tangle.ps1 -Check` fails on every file.
+/src/** text eol=lf
+/tools/** text eol=lf
+/tests/** text eol=lf
+/CMakeLists.txt text eol=lf
+/bassel.md text eol=lf

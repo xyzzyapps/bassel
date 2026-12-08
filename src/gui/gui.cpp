@@ -2,6 +2,7 @@
 
 #include "core/log.hpp"
 #include "core/presets.hpp"
+#include "gui/font.hpp"
 
 #include <raylib.h>
 #include <raymath.h>
@@ -139,6 +140,10 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
         platform::set_child_rect(raylib_window_, 0, 0, width_, height_);
     }
 
+    // Load the embedded typeface while the new GL context is current. A failure
+    // is not fatal: draw_text()/measure_text() fall back to raylib's font.
+    font_load();
+
     created_ = true;
     g_gui_open = true;
     layout();
@@ -158,6 +163,8 @@ void Gui::destroy()
     // Skipping the first step is not just a leak: unloading a shader or mesh
     // after CloseWindow() touches a dead context and corrupts the heap.
     renderer_.release_gpu();
+    // The font atlas is a GPU texture too, so it must go before CloseWindow().
+    font_unload();
 
     if (raylib_window_) {
         platform::set_child_rect(raylib_window_, 0, 0, 1, 1);
@@ -367,7 +374,7 @@ void Gui::draw_ui()
     if (tab_ == Tab::Membrane) {
         char title[64];
         std::snprintf(title, sizeof(title), "J%d(j%d%d r)   %.1f Hz", 2, 2, 2, snap_.tuning_hz);
-        DrawText(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 10.0f),
+        draw_text(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 10.0f),
                  static_cast<int>(15.0f * s), kInkDim);
 
         // Camera reset button.
@@ -378,7 +385,7 @@ void Gui::draw_ui()
         draw_round_outline(Rectangle{ui_.reset_view.x, ui_.reset_view.y, ui_.reset_view.w,
                                      ui_.reset_view.h},
                            0.35f, 1.0f, rgba(210, 214, 224, 255));
-        DrawText("reset view", static_cast<int>(ui_.reset_view.x + 10.0f),
+        draw_text("reset view", static_cast<int>(ui_.reset_view.x + 10.0f),
                  static_cast<int>(ui_.reset_view.y + 7.0f), static_cast<int>(12.0f * s), kInkDim);
         if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) view_.reset();
     } else {
@@ -427,16 +434,16 @@ void Gui::draw_ui()
 
         // Label above, value below.
         const int label_size = static_cast<int>(12.0f * s);
-        const int label_w = MeasureText(info->name, label_size);
-        DrawText(info->name, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
+        const int label_w = measure_text(info->name, label_size);
+        draw_text(info->name, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
                  static_cast<int>(slot.y + 8.0f * s), label_size, kInkDim);
 
         char text[64];
         core::param_text(id, param_from_normalised(id, norm), text, sizeof(text));
         // Trim the note name and unit to just the value for the slider footer.
         const int value_size = static_cast<int>(13.0f * s);
-        const int value_w = MeasureText(text, value_size);
-        DrawText(text, static_cast<int>(slot.x + (slot.w - value_w) * 0.5f),
+        const int value_w = measure_text(text, value_size);
+        draw_text(text, static_cast<int>(slot.x + (slot.w - value_w) * 0.5f),
                  static_cast<int>(slot.y + slot.h - 20.0f * s), value_size, kInk);
     }
 
@@ -451,7 +458,7 @@ void Gui::draw_ui()
     if (tab_ == Tab::Membrane) {
         const char *hint =
             "drag: orbit   shift+drag: pan   wheel: zoom   keyboard: A W S E D F T G Y H U J K";
-        DrawText(hint, static_cast<int>(ui_.plot.x + 14.0f),
+        draw_text(hint, static_cast<int>(ui_.plot.x + 14.0f),
                  static_cast<int>(ui_.plot.y + ui_.plot.h - 22.0f), static_cast<int>(11.0f * s),
                  rgba(150, 154, 166, 255));
     }
@@ -492,13 +499,13 @@ void Gui::draw_presets()
 
     const int label_size = static_cast<int>(12.0f * s);
     const char *label = "Instrument";
-    DrawText(label, static_cast<int>(f.x + 8.0f), static_cast<int>(f.y + (f.h - label_size) * 0.5f),
+    draw_text(label, static_cast<int>(f.x + 8.0f), static_cast<int>(f.y + (f.h - label_size) * 0.5f),
              label_size, rgba(140, 144, 156, 255));
 
     // Current instrument name, and the chevron.
     const char *shown = (current >= 0 && current < n) ? names[current] : "Custom";
     const int name_size = static_cast<int>(12.5f * s);
-    DrawText(shown, static_cast<int>(f.x + 76.0f * s),
+    draw_text(shown, static_cast<int>(f.x + 76.0f * s),
              static_cast<int>(f.y + (f.h - name_size) * 0.5f), name_size, kInk);
 
     const float cx = f.x + f.w - 14.0f;
@@ -542,7 +549,7 @@ void Gui::draw_presets()
 
         // Text baseline, clamped so a short row does not push the label out.
         const int ty = static_cast<int>(r.y + (r.h - item_size) * 0.5f);
-        DrawText(names[i], static_cast<int>(r.x + 8.0f), ty, item_size,
+        draw_text(names[i], static_cast<int>(r.x + 8.0f), ty, item_size,
                  (i == current) ? kAccent : kInk);
     }
 
@@ -573,8 +580,8 @@ bool Gui::draw_disc_toggle()
 
     const int size = static_cast<int>(10.5f * s);
     const char *label = bessel_show_loudest_ ? "showing: strongest mode" : "showing: all modes";
-    const int w = MeasureText(label, size);
-    DrawText(label, static_cast<int>(r.x + (r.w - w) * 0.5f),
+    const int w = measure_text(label, size);
+    draw_text(label, static_cast<int>(r.x + (r.w - w) * 0.5f),
              static_cast<int>(r.y + (r.h - size) * 0.5f), size, kInkDim);
 
     if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -598,8 +605,8 @@ bool Gui::draw_scale_toggle()
 
     const int size = static_cast<int>(10.5f * s);
     const char *label = bessel_normalise_curves_ ? "curves: full shape" : "curves: real level";
-    const int w = MeasureText(label, size);
-    DrawText(label, static_cast<int>(r.x + (r.w - w) * 0.5f),
+    const int w = measure_text(label, size);
+    draw_text(label, static_cast<int>(r.x + (r.w - w) * 0.5f),
              static_cast<int>(r.y + (r.h - size) * 0.5f), size, kInkDim);
 
     if (hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -628,8 +635,8 @@ void Gui::draw_tabs()
                            selected ? rgba(64, 110, 220, 255) : rgba(214, 218, 228, 255));
 
         const int size = static_cast<int>(13.0f * s);
-        const int w = MeasureText(kTabTitles[i], size);
-        DrawText(kTabTitles[i], static_cast<int>(r.x + (r.w - w) * 0.5f),
+        const int w = measure_text(kTabTitles[i], size);
+        draw_text(kTabTitles[i], static_cast<int>(r.x + (r.w - w) * 0.5f),
                  static_cast<int>(r.y + (r.h - size) * 0.5f), size,
                  selected ? kAccent : kInkDim);
     }
@@ -676,8 +683,8 @@ void Gui::draw_keybed()
             char label[8];
             std::snprintf(label, sizeof(label), "C%d", note / 12 - 1);
             const int size = static_cast<int>(11.0f * s);
-            const int w = MeasureText(label, size);
-            DrawText(label, static_cast<int>(r.x + (r.w - w) * 0.5f),
+            const int w = measure_text(label, size);
+            draw_text(label, static_cast<int>(r.x + (r.w - w) * 0.5f),
                      static_cast<int>(r.y + r.h - 16.0f * s), size, rgba(130, 134, 148, 255));
         }
     }

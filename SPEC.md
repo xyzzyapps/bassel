@@ -232,6 +232,9 @@ the classic test. This was a real bug during development.
 - `src/core/` — pure computation. No OS, no GL, no CLAP, no allocation in
   realtime paths, no logging from realtime paths. Fully unit tested.
 - `src/gui/` — raylib and Win32. Never includes `clap.h`.
+- `src/gui/font.{hpp,cpp}` — the only text entry point. It loads the embedded
+  JetBrains Mono faces and exposes `draw_text` / `measure_text`; the rest of the
+  GUI never calls `DrawText` or `MeasureText` directly.
 - `src/plugin/` — CLAP only. Never includes `raylib.h`.
 - `tools/` — harnesses that link the same objects the plugin uses.
 
@@ -350,6 +353,27 @@ ratios ascend, and that every loaded preset differs from the unloaded set.
 ---
 
 ## 5. Rendering
+
+### 5.0 Typography
+
+raylib draws with a built-in pixel font and offers no `SetFontDefault()`, so
+`DrawText` / `MeasureText` cannot be aimed at a custom face. Every text call in
+the GUI therefore goes through `gui/font.hpp`:
+
+- `draw_text()` and `measure_text()` wrap `DrawTextEx` / `MeasureTextEx`, so
+  layout and drawing always use the same metrics.
+- The Regular and Bold faces of **JetBrains Mono** (SIL OFL 1.1) are compiled
+  into the binary. `tools/embed_font.cmake` turns the vendored TTFs into C++
+  byte arrays at build time, and `font_load()` hands them to
+  `LoadFontFromMemory()`. No font file is shipped beside the plugin, which keeps
+  the import table limited to Windows system DLLs.
+- The atlas is rasterised at 48 px with bilinear filtering and drawn between 9
+  and 18 px. A monospaced face removes the default font's proportional
+  surprises; the measured width is used everywhere a label is centred.
+- `font_load()` runs after `InitWindow()`; `font_unload()` runs before
+  `CloseWindow()`, while the GL context is current. This is the same rule the
+  membrane renderer and prop shader follow. If loading fails, the wrappers fall
+  back to raylib's default font rather than leaving the UI blank.
 
 ### 5.1 Surface
 
@@ -536,8 +560,8 @@ shadow the white keys beneath them.
 |---|---|
 | `clap.audio-ports` | 0 inputs, 1 stereo output |
 | `clap.note-ports` | 1 input, CLAP / MIDI / MIDI-MPE dialects |
-| `clap.params` | 7 params, value↔text, flush |
-| `clap.state` | versioned blob, magic + count + 7 doubles |
+| `clap.params` | 12 params, value↔text, flush |
+| `clap.state` | versioned blob, magic + count + 12 doubles |
 | `clap.latency` | 0 |
 | `clap.gui` | Win32, embedded and floating, resizable |
 | `clap.timer-support` | 16 ms timer drives one frame per callback |
@@ -553,7 +577,7 @@ internal linkage in C++ by default, which `dllexport` rejects.
 
 ## 7. Tests
 
-Six suites, all passing, run by `ctest`.
+Nine suites, all passing, run by `ctest`.
 
 | suite | covers |
 |---|---|
@@ -630,8 +654,8 @@ the default tilt is a visibly angled value.
 
 ## 10. Build
 
-See `README.md`. The build encodes two non-obvious workarounds, both explained
-in `docs/probes.md`:
+See `README.md`. The build encodes three non-obvious workarounds, the first two
+explained in `docs/probes.md`:
 
 1. **GLFW IAT shim** — the MSYS2 `libraylib.a` was compiled against GLFW's
    *import* library, so all 73 GLFW calls go through `__imp_glfw*` IAT slots.
@@ -643,6 +667,45 @@ in `docs/probes.md`:
    Without `$<LINK_GROUP:RESCAN,...>` the link fails, and MinGW's UCRT
    `collect2` reports only `ld returned 5 exit status`, losing the actual
    undefined-symbol list.
+3. **Embedded font data** — CMake runs `tools/embed_font.cmake` at build time to
+   turn `third_party/fonts/JetBrainsMono-{Regular,Bold}.ttf` into byte arrays in
+   `build/generated/`. `gui/font.cpp` loads them with `LoadFontFromMemory()`, so
+   the plugin needs no font file at runtime. The generated translation units are
+   build artefacts and are never committed.
+
+---
+
+## 11. Literate source (goweb)
+
+`bassel.md` is the source of truth. It is a
+[goweb](https://github.com/xyzzyapps/goweb) program: prose plus named chunks with
+`file:` attributes. `goweb tangle bassel.md` writes the C++ tree. The tangled
+files are committed, so a clean checkout builds with CMake alone; goweb is a
+local editing tool and is not vendored or committed.
+
+Workflow:
+
+- Build goweb into `tools/goweb.exe`; the README shows the commands.
+- Edit `bassel.md`.
+- Run `tools/goweb.exe tangle bassel.md` to rewrite the tree.
+- Run `git diff` to review the edit's effect on both the document and the
+  generated sources. Tangle is idempotent: running it again with no edits must
+  leave that diff unchanged, which is the drift check.
+- Run `tools/goweb.exe render bassel.md -o docs/bassel.html` to publish the
+  readable document.
+
+Three constraints follow from the chunk syntax and are not style choices:
+
+1. **LF, one trailing newline.** goweb normalises line endings and appends a
+   newline to every output, so the tree must use LF and exactly one final
+   newline. `.gitattributes` enforces this for the tangled paths.
+2. **No literal double-angle token in chunk bodies.** goweb's reference scanner
+   pairs any double-less-than with the next double-greater-than, even across
+   lines. `synth.cpp` therefore writes the xorshift's shifts as multiply/divide
+   by powers of two, which is bit-identical for `uint32_t`.
+3. **Chunk names are labels, not module names.** `reverse` names each chunk after
+   its basename and suffixes duplicates (`bessel`, `bessel-2`); the `file:`
+   attribute is what selects the output path.
 
 ---
 

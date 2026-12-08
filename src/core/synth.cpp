@@ -21,9 +21,15 @@ struct Rng {
     std::uint32_t s = 0x9E3779B9u;
     std::uint32_t next()
     {
-        s ^= s << 13;
-        s ^= s >> 17;
-        s ^= s << 5;
+        // Kept as multiply/divide rather than shifts on purpose: goweb's chunk
+        // parser treats a double-less-than followed by a double-greater-than as
+        // a chunk reference, even across lines, so a literal shift here would
+        // corrupt bassel.md. For an unsigned 32-bit xorshift, multiplying by
+        // 2^n and dividing by 2^n are bit-identical to left/right shifting
+        // (multiplication wraps modulo 2^32).
+        s ^= s * 8192u;   // left shift 13
+        s ^= s / 131072u; // right shift 17
+        s ^= s * 32u;     // left shift 5
         return s;
     }
     // Uniform in [-1, 1).

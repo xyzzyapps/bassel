@@ -1,5 +1,6 @@
 #include "gui/plot2d_draw.hpp"
 
+#include "gui/font.hpp"
 #include "gui/plot2d.hpp"
 
 #include <raylib.h>
@@ -51,8 +52,8 @@ void draw_radial_grid(const UiRect &plot, float s)
         char label[8];
         std::snprintf(label, sizeof(label), "%.1f", rho);
         const int size = static_cast<int>(10.5f * s);
-        const int w = MeasureText(label, size);
-        DrawText(label, static_cast<int>(px - w * 0.5f),
+        const int w = measure_text(label, size);
+        draw_text(label, static_cast<int>(px - w * 0.5f),
                  static_cast<int>(plot.y + plot.h + 4.0f), size, Color{120, 124, 136, 255});
     }
 
@@ -65,14 +66,14 @@ void draw_radial_grid(const UiRect &plot, float s)
         char label[8];
         std::snprintf(label, sizeof(label), "%+.1f", y);
         const int size = static_cast<int>(10.5f * s);
-        const int w = MeasureText(label, size);
-        DrawText(label, static_cast<int>(plot.x - w - 6.0f), static_cast<int>(py - size * 0.5f),
+        const int w = measure_text(label, size);
+        draw_text(label, static_cast<int>(plot.x - w - 6.0f), static_cast<int>(py - size * 0.5f),
                  size, Color{120, 124, 136, 255});
     }
 
     const int size = static_cast<int>(11.0f * s);
-    const int xw = MeasureText("r / R", size);
-    DrawText("r / R", static_cast<int>(plot.x + plot.w - static_cast<float>(xw)),
+    const int xw = measure_text("r / R", size);
+    draw_text("r / R", static_cast<int>(plot.x + plot.w - static_cast<float>(xw)),
              static_cast<int>(plot.y + plot.h + 4.0f), size, Color{100, 104, 116, 255});
 }
 
@@ -308,9 +309,9 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
         }
         DrawRectangleLinesEx(Rectangle{key_x, key_y, key_w, key_h}, 1.0f, Color{160, 166, 180, 255});
         const int ks = static_cast<int>(9.0f * s);
-        DrawText("+", static_cast<int>(key_x + key_w + 3.0f), static_cast<int>(key_y - 2.0f), ks,
+        draw_text("+", static_cast<int>(key_x + key_w + 3.0f), static_cast<int>(key_y - 2.0f), ks,
                  Color{110, 114, 126, 255});
-        DrawText("-", static_cast<int>(key_x + key_w + 3.0f),
+        draw_text("-", static_cast<int>(key_x + key_w + 3.0f),
                  static_cast<int>(key_y + key_h - static_cast<float>(ks)), ks,
                  Color{110, 114, 126, 255});
     }
@@ -330,7 +331,7 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
     } else {
         std::snprintf(caption, sizeof(caption), "sum of all modes");
     }
-    DrawText(caption, static_cast<int>(plot.x + 4.0f), static_cast<int>(plot.y + plot.h - size - 2.0f),
+    draw_text(caption, static_cast<int>(plot.x + 4.0f), static_cast<int>(plot.y + plot.h - size - 2.0f),
              size, Color{110, 114, 126, 255});
 }
 
@@ -357,9 +358,9 @@ void draw_wrapped_caption(float x, float y, float max_width, float s, const char
         std::snprintf(candidate, sizeof(candidate), "%.*s%s%.*s", line_len, line,
                       line_len ? " " : "", word_len, p);
 
-        if (line_len > 0 && MeasureText(candidate, size) > max_width) {
+        if (line_len > 0 && measure_text(candidate, size) > max_width) {
             if (lines >= max_lines) return;
-            DrawText(line, static_cast<int>(x), static_cast<int>(y), size, colour);
+            draw_text(line, static_cast<int>(x), static_cast<int>(y), size, colour);
             y += line_h;
             ++lines;
             std::snprintf(line, sizeof(line), "%.*s", word_len, p);
@@ -373,7 +374,7 @@ void draw_wrapped_caption(float x, float y, float max_width, float s, const char
     }
 
     if (line_len > 0 && lines < max_lines)
-        DrawText(line, static_cast<int>(x), static_cast<int>(y), size, colour);
+        draw_text(line, static_cast<int>(x), static_cast<int>(y), size, colour);
 }
 
 // Legend: one row per angular family, matching the colours of both panels.
@@ -388,7 +389,7 @@ void draw_legend(const UiRect &plot, float s)
     for (int n = 0; n <= core::kMaxN; ++n) {
         char label[24];
         std::snprintf(label, sizeof(label), "n = %d", n);
-        widest = std::max(widest, static_cast<float>(MeasureText(label, size)));
+        widest = std::max(widest, static_cast<float>(measure_text(label, size)));
     }
 
     const float box_w = widest + 30.0f * s;
@@ -404,7 +405,7 @@ void draw_legend(const UiRect &plot, float s)
         DrawLineEx(Vector2{box.x + pad, y}, Vector2{box.x + pad + 13.0f * s, y}, 2.2f, col);
         char label[24];
         std::snprintf(label, sizeof(label), "n = %d", n);
-        DrawText(label, static_cast<int>(box.x + pad + 18.0f * s),
+        draw_text(label, static_cast<int>(box.x + pad + 18.0f * s),
                  static_cast<int>(y - size * 0.5f), size, Color{64, 68, 78, 255});
     }
 }
@@ -501,7 +502,7 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     // with the toggles that float in the top-right corner.
     {
         const int size = static_cast<int>(11.0f * s);
-        DrawText("radial profile  J_n(k r)", static_cast<int>(plot.x),
+        draw_text("radial profile  J_n(k r)", static_cast<int>(plot.x),
                  static_cast<int>(area.y + margin_top - 14.0f * s), size,
                  Color{96, 100, 112, 255});
     }
@@ -515,7 +516,7 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
                       loudest_only ? DiscMode::Loudest : DiscMode::Sum);
     {
         const int size = static_cast<int>(11.0f * s);
-        DrawText("top-down surface  J_n(k r) cos(n phi)", static_cast<int>(disc_area.x),
+        draw_text("top-down surface  J_n(k r) cos(n phi)", static_cast<int>(disc_area.x),
                  static_cast<int>(area.y + margin_top - 14.0f * s), size,
                  Color{96, 100, 112, 255});
     }
