@@ -189,9 +189,8 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
     // The strike pulse is driven by the snapshot's strike counter, which the
     // renderer sees change when a note lands. It decays over ~120 ms so the
     // stick visibly jabs the head on impact instead of teleporting there.
-    static std::uint32_t last_strike_count = 0;
-    if (snap.strike_count != last_strike_count) {
-        last_strike_count = snap.strike_count;
+    if (snap.strike_count != last_strike_count_) {
+        last_strike_count_ = snap.strike_count;
         strike_pulse_ = 1.0f;
     }
     strike_pulse_ = std::max(0.0f, strike_pulse_ - dt_seconds / 0.12f);
@@ -203,6 +202,16 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
 
     float peak = 0.0f;
 
+    // Radial basis for this frame: one row per ring, one column per mode. Without
+    // it every vertex re-evaluates J_n, which is thousands of redundant calls.
+    float radial[kMaxV + 1][core::kModeCount];
+    for (int v = 0; v <= grid_v_; ++v) {
+        const float rho = static_cast<float>(v) / static_cast<float>(grid_v_);
+        for (int i = 0; i < core::kModeCount; ++i)
+            radial[v][i] =
+                static_cast<float>(core::radial_shape(table.modes[i].n, table.modes[i].m, rho));
+    }
+
     for (int v = 0; v <= grid_v_; ++v) {
         const float rho = static_cast<float>(v) / static_cast<float>(grid_v_);
         for (int u = 0; u <= grid_u_; ++u) {
@@ -213,11 +222,10 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
                 const core::Mode &md = table.modes[i];
                 const float a = snap.amplitude[i];
                 if (a == 0.0f) continue;
-                const float radial = static_cast<float>(core::radial_shape(md.n, md.m, rho));
                 const float angular =
                     (md.n == 0) ? 1.0f
                                 : std::cos(static_cast<float>(md.n) * (phi - snap.strike_phi));
-                h += a * radial * angular;
+                h += a * radial[v][i] * angular;
             }
 
             // The head is flat at rest: the live displacement is scaled by the
@@ -270,7 +278,7 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
             const float r = std::max(rho * kRadius, 0.02f);
 
             // d/du and d/dv tangents, including the height components.
-            const Vector3 tu{-r * std::sin(phi) * dphi, (dh_du - (u == grid_u_ || u == 0 ? 0.0f : 0.0f)) * kHeightGain,
+            const Vector3 tu{-r * std::sin(phi) * dphi, dh_du * kHeightGain,
                              r * std::cos(phi) * dphi};
             const Vector3 tv{drho * kRadius * std::cos(phi), dh_dv * kHeightGain,
                              drho * kRadius * std::sin(phi)};

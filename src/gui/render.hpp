@@ -117,6 +117,7 @@ private:
     // pattern any more.
     DisplayBlend blend_{};
     float strike_pulse_ = 0.0f; // 0..1, drives the stick's downward jab
+    std::uint32_t last_strike_count_ = 0; // detects a new strike in the snapshot
 
     // Lit shader for the beater. raylib's default material is unlit, so without
     // this the mallet renders as a flat silhouette.

@@ -1,8 +1,10 @@
 // Synth behaviour tests: stability, tuning accuracy, decay, and strike response.
 #include "core/membrane.hpp"
 #include "core/params.hpp"
+#include "core/presets.hpp"
 #include "core/synth.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -84,6 +86,30 @@ double rms_range(const std::vector<float> &x, std::size_t from, std::size_t to)
     for (std::size_t i = from; i < to && i < x.size(); ++i) sum += static_cast<double>(x[i]) * x[i];
     return std::sqrt(sum / static_cast<double>(std::max<std::size_t>(1, to - from)));
 }
+
+// Spectral baseline for one preset: 24 log-spaced Goertzel bands from 40 Hz to
+// 8 kHz, each in dB relative to that row's strongest band. Stored rather than
+// recomputed so a timbre regression fails the suite. Bands are intentionally
+// coarse: the point is to survive honest retuning and catch a wrong partial set,
+// not to pin samples.
+//
+// Regenerate after a deliberate timbre change by running the suite and pasting
+// the printed rows.
+constexpr int kBandCount = 24;
+constexpr double kFingerprint[12][kBandCount] = {
+    {-37.092, -34.238, -31.279, -27.723, -23.321, -17.195, 0.000, -18.608, -29.215, -13.027, -28.660, -16.636, -33.697, -33.195, -38.299, -32.194, -47.211, -40.514, -38.773, -41.318, -39.658, -50.994, -45.651, -35.849}, // Tabla Dayan
+    {-32.670, -31.573, -28.412, 0.000, -12.463, -24.588, -12.652, -14.474, -22.307, -20.573, -17.727, -26.359, -24.769, -33.813, -36.766, -38.314, -42.981, -52.148, -46.490, -48.529, -46.984, -58.447, -52.486, -43.853}, // Tabla Bayan
+    {-40.384, -40.543, -37.818, -31.991, -29.627, -21.906, -17.101, -30.970, 0.000, -29.715, -21.259, -32.819, -25.153, -36.239, -27.333, -35.935, -30.514, -48.586, -44.914, -47.315, -45.594, -57.464, -51.271, -42.097}, // Mridangam
+    {-49.011, -47.132, -44.746, -41.241, -37.373, -33.740, -28.028, 0.000, -27.592, -38.510, -44.928, -29.647, -31.028, -41.300, -27.981, -40.825, -44.990, -54.865, -46.846, -49.930, -46.965, -56.141, -53.359, -41.737}, // Ghatam
+    {-31.328, -28.143, -24.702, -20.390, -13.818, 0.000, -14.568, -23.030, -39.584, -19.693, -22.504, -23.504, -28.006, -32.850, -30.691, -28.668, -35.603, -46.429, -37.876, -40.713, -37.992, -47.713, -44.278, -33.035}, // Dholak
+    {-21.157, -16.506, -6.583, 0.000, -12.985, -3.558, -7.327, -18.206, -13.331, -20.021, -21.893, -22.864, -23.376, -29.885, -32.621, -29.152, -36.834, -42.193, -36.530, -40.164, -36.494, -44.147, -43.127, -30.600}, // Dhol
+    {-31.705, -30.265, -28.454, -24.835, -20.422, -18.071, -14.362, -9.484, 0.000, -7.233, -18.630, -10.353, -10.679, -13.108, -20.359, -18.824, -28.300, -29.775, -24.367, -27.800, -24.535, -32.758, -31.164, -18.897}, // Kanjira
+    {-39.324, -35.921, -32.005, -26.588, 0.000, -20.221, -29.812, -46.537, -27.269, -40.200, -33.072, -29.846, -36.000, -37.769, -45.427, -40.310, -47.302, -56.528, -48.679, -51.809, -48.699, -57.593, -55.123, -43.346}, // Thavil
+    {-21.897, -18.969, -13.209, 0.000, -18.634, -7.906, -6.765, -19.111, -19.128, -19.646, -9.178, -9.122, -22.831, -27.570, -30.356, -31.639, -34.855, -39.462, -38.790, -40.545, -40.804, -47.750, -45.632, -40.985}, // Timpani
+    {-15.635, 0.000, -13.405, -6.786, -13.113, -14.167, -17.894, -18.424, -27.247, -22.371, -21.349, -23.606, -26.107, -31.132, -33.510, -32.265, -37.495, -47.847, -39.767, -42.013, -40.083, -51.157, -45.967, -36.156}, // Bass Drum
+    {-40.650, -38.366, -36.017, -32.713, -28.388, -24.704, -18.845, 0.000, -24.832, -11.769, -26.685, -25.340, -25.244, -33.770, -32.538, -30.203, -38.852, -42.267, -38.181, -42.336, -38.186, -44.799, -45.033, -31.849}, // Snare Drum
+    {-38.330, -35.002, -31.202, -26.018, 0.000, -21.853, -12.561, -30.101, -25.918, -25.057, -32.543, -30.220, -39.040, -35.459, -40.246, -39.616, -45.201, -56.107, -47.497, -49.928, -47.718, -58.515, -53.727, -43.426}, // Frame Drum
+};
 
 } // namespace
 
@@ -314,6 +340,93 @@ int main()
             prev = snap.energy;
         }
         check(monotone, "snapshot energy decays monotonically");
+    }
+
+    std::printf("preset baseline\n");
+    {
+        double band_hz[kBandCount];
+        for (int b = 0; b < kBandCount; ++b)
+            band_hz[b] = 40.0 * std::pow(200.0, static_cast<double>(b) / (kBandCount - 1));
+
+        const ParamId ids[] = {ParamId::Tune,        ParamId::Decay,       ParamId::Damping,
+                               ParamId::Beater,      ParamId::PitchDrop,   ParamId::StrikeRadius,
+                               ParamId::LoadRadius,  ParamId::LoadDensity, ParamId::Gain};
+        const int n_presets = std::min(preset_count(), 12);
+        for (int p = 0; p < n_presets; ++p) {
+            const Preset &pr = presets()[p];
+            const double values[] = {pr.tune_hz,       pr.decay_s,       pr.damping,
+                                     pr.beater,       pr.pitch_drop_st, pr.strike_radius,
+                                     pr.load_radius,  pr.load_density,  pr.gain_db};
+            Synth s;
+            s.set_sample_rate(sr);
+            for (int i = 0; i < 9; ++i) s.set_param(ids[i], values[i]);
+            // This test is the non-audio thread, so resolve the loading here.
+            s.solve_loading();
+            s.strike(0.8);
+            const auto x = render(s, 1.0, sr);
+
+            double row[kBandCount];
+            double loudest = -1e9;
+            for (int b = 0; b < kBandCount; ++b) {
+                row[b] = 20.0 * std::log10(goertzel(x, band_hz[b], sr) + 1e-9);
+                if (row[b] > loudest) loudest = row[b];
+            }
+            double dist = 0.0;
+            for (int b = 0; b < kBandCount; ++b)
+                dist += std::fabs((row[b] - loudest) - kFingerprint[p][b]);
+
+            // Printed so a deliberate change can be regenerated.
+            std::printf("    {");
+            for (int b = 0; b < kBandCount; ++b)
+                std::printf("%.3f%s", row[b] - loudest, b + 1 < kBandCount ? ", " : "");
+            std::printf("}, // %s\n", pr.name);
+
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "%s matches its baseline", pr.name);
+            check(dist < 2.0, buf, dist);
+        }
+    }
+
+    std::printf("real-time deadline\n");
+    {
+        using clock = std::chrono::steady_clock;
+        Synth s;
+        s.set_sample_rate(sr);
+        s.set_param(ParamId::Decay, 4.0);
+        s.strike(1.0);
+        float block[128];
+        s.process(block, 128); // warm the mode table and the caches
+
+        const int blocks = 200;
+        const auto t0 = clock::now();
+        for (int i = 0; i < blocks; ++i) s.process(block, 128);
+        const double ms =
+            std::chrono::duration<double, std::milli>(clock::now() - t0).count() / blocks;
+        const double budget = 128.0 / sr * 1000.0;
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "steady 128-frame block within budget (%.3f of %.3f ms)",
+                      ms, budget);
+        check(ms < budget, buf, ms);
+
+        // A loading change must not solve in the callback: the audio thread
+        // only adopts a published table. The solve is timed separately, as the
+        // non-real-time operation it is.
+        s.set_param(ParamId::LoadRadius, 0.37);
+        s.set_param(ParamId::LoadDensity, 60.0);
+        const auto t1 = clock::now();
+        s.process(block, 128);
+        const double adopt_ms = std::chrono::duration<double, std::milli>(clock::now() - t1).count();
+        std::snprintf(buf, sizeof(buf),
+                      "loading change stays within the block budget (%.3f of %.3f ms)", adopt_ms,
+                      budget);
+        check(adopt_ms < budget, buf, adopt_ms);
+
+        const auto t2 = clock::now();
+        s.solve_loading();
+        const double solve_ms = std::chrono::duration<double, std::milli>(clock::now() - t2).count();
+        std::snprintf(buf, sizeof(buf), "off-thread solve completes (%.1f ms)", solve_ms);
+        check(solve_ms < 500.0, buf, solve_ms);
+        s.process(block, 128); // adopt the new table
     }
 
     std::printf("sample rates\n");

@@ -30,6 +30,9 @@ struct HostCallbacks {
     // A note was struck from the on-screen or computer keyboard.
     void (*note_on)(void *user, int midi_note, float velocity) = nullptr;
     void (*note_off)(void *user, int midi_note) = nullptr;
+    // Explicit hand mute (space bar). note_off only ends the gesture: a struck
+    // head rings on.
+    void (*choke)(void *user) = nullptr;
     // Selects a tab programmatically (0 = Membrane, 1 = Bessel).
     void (*select_tab)(void *user, int tab) = nullptr;
     // Bessel tab: false shows the summed surface, true isolates one mode.

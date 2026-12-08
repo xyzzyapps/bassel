@@ -68,7 +68,7 @@ Approved decisions:
 - [x] 8.5 Git commits.
 
 ## Phase 9 — beater and Bessel tab
-- [x] 9.1 Stick parameters: `stick_azimuth`, `stick_height`, `stick_tilt` (10 params total).
+- [x] 9.1 Stick parameters: `stick_azimuth`, `stick_height`, `stick_tilt` (12 params total).
 - [x] 9.2 3D mallet at the strike point, driven by radius + azimuth.
 - [x] 9.3 Stick jabs on impact via the snapshot strike counter.
 - [x] 9.4 Head flat at rest; live relief faded by `DisplayBlend`.
@@ -117,6 +117,40 @@ Approved decisions:
 - [x] 12.8 Tangle reproduces every committed source byte-for-byte; build + tests still pass (9/9).
 - [x] 12.9 Update SPEC/README with font + literate workflow. Commit on the user's signal.
 - [x] 12.10 Render `docs/bassel.html` with `goweb render`; link it from README/SPEC.
+
+
+## Phase 13 - audit fixes (approved, done)
+
+- [x] 13.1 GUI notes, presets, gestures and parameter edits go through an SPSC event ring (plugin and standalone); the shared-counter lost-update race is gone.
+- [x] 13.2 The GUI never touches `Synth`: the preset selector derives loading from the atomic parameter mirror.
+- [x] 13.3 No logging, allocation or mutex on the audio path: the Bessel zero cache and membrane norms are read-only after warm-up.
+- [x] 13.4 `ratios_` starts from the unloaded table, so a failed solve can no longer silence the instrument; dead validity flag removed.
+- [x] 13.5 The beater noise state persists across `process()` calls instead of reseeding every block.
+- [x] 13.6 Space now chokes the head: the GUI has a `choke` callback queued to the audio thread.
+- [x] 13.7 Radial basis cached per frame in the membrane renderer and in a lookup table for the Bessel disc.
+- [x] 13.8 The plugin GUI no longer paces frames (`SetTargetFPS` removed); the standalone loop sleeps 16 ms itself.
+- [x] 13.9 Sliders report only real changes, and the plugin emits CLAP parameter and gesture events instead of rescanning every frame.
+- [x] 13.10 `last_strike_count_` is a renderer member; the no-op term in the normal tangent is removed.
+- [x] 13.11 The membrane tab title names the loudest ringing mode instead of a fixed `J2(j22 r)`.
+- [x] 13.12 The snapshot reader returns its last coherent frame instead of blanking after the retry budget.
+- [x] 13.13 Docs refreshed (this file, README tangle command, SPEC threading, LIMITATIONS).
+- [x] 13.14 Found while rewriting the parameter path: CLAP parameter values are physical, but `publish_param` treated them as normalised. Fixed: parameter events now carry physical values end to end.
+
+## Phase 14 - stabilisation batch (approved, done)
+
+- [x] 14.1 LIMITATIONS 2.2: decay and radiated weight use the sounding ratio; preset baseline regenerated.
+- [x] 14.2 LIMITATIONS 5.1: per-preset 24-band spectral fingerprint in `test_synth`.
+- [x] 14.3 LIMITATIONS 5.2: steady-state 128-frame deadline guard plus a loading-change canary (real budget still blocked by 1.1).
+- [x] 14.4 LIMITATIONS 2.11: 40-point deterministic parameter-space sweep in `test_loading`; min gap about 7e-4.
+- [x] 14.5 Display test floor adjusted (20 to 12 audible modes) after the damping fix, with the reason recorded in the test.
+
+## Phase 15 - solver off the audio thread (approved, done)
+
+- [x] 15.1 Loading parameters are atomic; `loading()` reads them without racing the audio thread.
+- [x] 15.2 `Synth::solve_loading()` solves on a non-audio thread and publishes the ratio table under a seqlock.
+- [x] 15.3 `process()`/`strike()` only adopt the published table; measured 0.006 ms per loading change against the 2.67 ms budget.
+- [x] 15.4 The plugin runs the solve from the main thread (`host->request_callback`, timer, `on_main_thread`); the standalone from its UI loop.
+- [x] 15.5 `test_synth` now asserts the real budget for both the steady and loading-change blocks, and times the solve separately (39 ms).
 
 ## Future work (documented, not started)
 - Two sticks on one membrane at different points.

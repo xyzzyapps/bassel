@@ -201,6 +201,17 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
     // "just colourful" -- bands without boundaries read as a smear, not a shape.
     static int band_index[kDiscResolution * kDiscResolution];
 
+    // Radial lookup table. The disc is only 44 cells across, so a 256-entry
+    // table is far finer than one cell; it turns tens of thousands of Bessel
+    // evaluations per frame into a few thousand.
+    constexpr int kRadialLut = 256;
+    float radial_lut[core::kModeCount][kRadialLut];
+    for (int k = 0; k < core::kModeCount; ++k)
+        for (int q = 0; q < kRadialLut; ++q)
+            radial_lut[k][q] = static_cast<float>(core::radial_shape(
+                table.modes[k].n, table.modes[k].m,
+                static_cast<double>(q) / static_cast<double>(kRadialLut - 1)));
+
     constexpr int kNoCell = -32768;
 
     for (int j = 0; j < kDiscResolution; ++j) {
@@ -224,7 +235,10 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
                 const core::Mode &md = table.modes[k];
                 const float a = gain[k];
                 if (std::fabs(a) < 0.004f) continue;
-                const float radial = static_cast<float>(core::radial_shape(md.n, md.m, rho));
+                const int q = std::clamp(
+                    static_cast<int>(rho * static_cast<float>(kRadialLut - 1) + 0.5f), 0,
+                    kRadialLut - 1);
+                const float radial = radial_lut[k][q];
                 const float angular =
                     (md.n == 0) ? 1.0f
                                 : std::cos(static_cast<float>(md.n) * (phi - snap.strike_phi));

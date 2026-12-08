@@ -27,6 +27,39 @@ The physics and architecture are described in `SPEC.md`; build and play
 instructions are in `README.md`, and this document is rendered to
 `docs/bassel.html`.
 
+## Reading guide: the mathematics behind the code
+
+Most of bassel is applied mathematics. The companion course in `math_dsp/`
+teaches that mathematics from scratch; this table points at the module that
+covers each idea a file uses (M00-M16 are modules, C1-C4 capstones; see
+`math_dsp/course/index.md`).
+
+| idea in bassel | where it is used | math_dsp module |
+|---|---|---|
+| sampled audio, sample rate, detail limit | the whole synth | M01 |
+| complex numbers, phasors, rotation | `synth.cpp` mode bank | M02 |
+| geometric decay, T60, series truncation | `synth.cpp` decay, `bessel.cpp` series | M03 |
+| slots, the Laplacian, small-angle limits | `membrane.cpp`, `loading.cpp` | M04 |
+| the wave equation, tension, wave speed | `loading.cpp`, mode shapes | M05 |
+| drum-rim waviness (Bessel), patterns, still rings, pitches | `bessel.cpp`, `membrane.cpp` | M06, C1 |
+| filters, runaway points, phase delay | `synth.cpp` decay and DC blocker | M07 |
+| ingredient lists (spectra) | analysis only, not synthesis | M08 |
+| filling in between (fractional delay) | not used: there are no delay lines | M09 |
+| junction networks, boundary conditions | the clamped rim | M10 |
+| grids, dispersion, numerical error | `loading.cpp` integration | M11, C3 |
+| matrices, rotational symmetry | mode indexing, angular families | M12 |
+| impacts, contact force | `synth.cpp` strike excitation | M13 |
+| stiffness and loss laws | `synth.cpp` damping | M14 |
+| rooms | not used | M15 |
+| modal synthesis versus a mesh | the whole engine is modal | M16 |
+
+Two honest notes. The loaded-membrane solver is a boundary-value eigenvalue
+problem: M06 supplies the Bessel machinery and M11 the numerics, but the
+composite (stepped-density) case is beyond the course and is checked against
+Laird's table in C1 instead. The plugin's threading (a single-producer ring and
+a seqlock) is concurrency, not mathematics; no module covers it, and `SPEC.md`
+section 3.3 documents it.
+
 ## Build system
 
 <<CMakeLists>>= file: CMakeLists.txt
@@ -234,9 +267,18 @@ message(STATUS "  build:  ${CMAKE_BUILD_TYPE}")
 
 ## Core DSP and physics
 
+The head's modes are Bessel functions, so everything downstream depends on
+`J_n` and its zeros being right. Three evaluation regimes are used: the power
+series when `x` is small, the Hankel asymptotic expansion when `x` is large, and
+upward recurrence from accurate `J_0`/`J_1` in between. A zero is bracketed by a
+sign-change scan seeded from McMahon's estimate, refined by bisection, and
+cached. The mathematics is M06's drum-rim waviness; the truncated-series and
+asymptotic reasoning is M03; the root finding and its error budget are M11.
+
 <<bessel>>= file: src/core/bessel.cpp
 #include "core/bessel.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <mutex>
 
@@ -401,7 +443,9 @@ void collect_zeros(int n, int count, double *out)
 
 struct ZeroCache {
     double table[kBesselMaxOrder + 1][kBesselMaxZero + 1];
-    bool ready = false;
+    // Atomic so a reader on the audio thread can take the ready fast path
+    // without locking. The mutex is only used for the one-time build.
+    std::atomic<bool> ready{false};
     std::mutex mutex;
 };
 
@@ -415,7 +459,7 @@ void build_cache(ZeroCache &c)
 {
     for (int n = 0; n <= kBesselMaxOrder; ++n)
         collect_zeros(n, kBesselMaxZero, &c.table[n][1]);
-    c.ready = true;
+    c.ready.store(true, std::memory_order_release);
 }
 
 } // namespace
@@ -447,8 +491,12 @@ double bessel_zero(int n, int m)
     if (n < 0) n = -n;
 
     ZeroCache &c = cache();
-    std::lock_guard<std::mutex> lock(c.mutex);
-    if (!c.ready) build_cache(c);
+    // Fast path: once built, the table is immutable and can be read with no
+    // lock at all. That keeps the audio thread out of the mutex.
+    if (!c.ready.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(c.mutex);
+        if (!c.ready.load(std::memory_order_relaxed)) build_cache(c);
+    }
 
     if (n <= kBesselMaxOrder && m <= kBesselMaxZero) return c.table[n][m];
 
@@ -495,6 +543,14 @@ inline constexpr int kBesselMaxZero = 12;
 
 } // namespace bassel::core
 >>
+
+A syahi makes the head heavier inside a radius, so the wave equation has two
+regions. Inside, the solution is a plain `J_n`; outside, it is integrated from
+the patch edge as the first-order system `(u, u')` with RK4. Continuity of
+displacement and slope at the edge, plus the clamped rim, give an eigenvalue
+condition whose roots are found by scanning and bisection. This is M06's
+eigenvalue problem, M04's derivatives, and M11's numerical integration and
+error; C1 checks the resulting pitches against Laird's table.
 
 <<loading>>= file: src/core/loading.cpp
 #include "core/loading.hpp"
@@ -1027,6 +1083,13 @@ const char *path();
 } // namespace bassel::core::log
 >>
 
+This file turns the abstract `(n, m)` pair into the shape `J_n(j_nm rho)`,
+normalised over the head, and into the excitation a strike at radius `rho_s`
+gives each mode. A centre strike excites only `n = 0` because `J_n(0) = 0` for
+`n > 0`, which is why it sounds like a boom while a rim strike sounds bright.
+Separation of variables and the pattern labels are M05 and M06; the strike
+amplitude is M13's impact picture; C1 computes the same pitches independently.
+
 <<membrane>>= file: src/core/membrane.cpp
 #include "core/membrane.hpp"
 
@@ -1034,7 +1097,6 @@ const char *path();
 
 #include <algorithm>
 #include <cmath>
-#include <mutex>
 
 namespace bassel::core {
 namespace {
@@ -1057,25 +1119,6 @@ double radial_norm(int n, int m)
     return best > 0.0 ? best : 1.0;
 }
 
-struct NormCache {
-    double value[kMaxN + 1][kMaxM + 1];
-    bool ready = false;
-    std::mutex mutex;
-};
-
-NormCache &norm_cache()
-{
-    static NormCache c;
-    return c;
-}
-
-void build_norms(NormCache &c)
-{
-    for (int n = 0; n <= kMaxN; ++n)
-        for (int m = 1; m <= kMaxM; ++m) c.value[n][m] = radial_norm(n, m);
-    c.ready = true;
-}
-
 void build_table(ModeTable &t)
 {
     int idx = 0;
@@ -1094,15 +1137,24 @@ void build_table(ModeTable &t)
               [](const Mode &a, const Mode &b) { return a.ratio < b.ratio; });
     t.ratio_min = t.modes[0].ratio;
     t.ratio_max = t.modes[kModeCount - 1].ratio;
+
+    // Normalising factors are part of the table, so drawing a mode never takes
+    // a lock or triggers a lazy build on the GUI thread.
+    for (int n = 0; n <= kMaxN; ++n)
+        for (int m = 1; m <= kMaxM; ++m) t.norm[n][m] = radial_norm(n, m);
 }
 
 } // namespace
 
 const ModeTable &mode_table()
 {
-    static ModeTable table;
-    static std::once_flag once;
-    std::call_once(once, [] { build_table(table); });
+    // Function-local static: initialised exactly once, thread-safe, and with no
+    // mutex header needed (the table is immutable afterwards).
+    static const ModeTable table = [] {
+        ModeTable t;
+        build_table(t);
+        return t;
+    }();
     return table;
 }
 
@@ -1114,15 +1166,13 @@ double mode_ratio(int n, int m)
 
 double radial_shape(int n, int m, double rho)
 {
-    NormCache &c = norm_cache();
-    {
-        std::lock_guard<std::mutex> lock(c.mutex);
-        if (!c.ready) build_norms(c);
-    }
     if (rho < 0.0) rho = 0.0;
     if (rho > 1.0) rho = 1.0;
     const double j = bessel_zero(n, m);
-    const double norm = c.value[n][m];
+    const ModeTable &t = mode_table();
+    const int cn = (n >= 0 && n <= kMaxN) ? n : 0;
+    const int cm = (m >= 1 && m <= kMaxM) ? m : 1;
+    const double norm = t.norm[cn][cm] > 0.0 ? t.norm[cn][cm] : 1.0;
     return bessel_j(n, j * rho) / norm;
 }
 
@@ -1179,6 +1229,9 @@ struct ModeTable {
     Mode modes[kModeCount];
     double ratio_min = 1.0;
     double ratio_max = 1.0;
+    // Peak |J_n(j_nm rho)| over the head, per (n, m). Held here so radial
+    // shapes are read without a lock or a lazy cache.
+    double norm[kMaxN + 1][kMaxM + 1] = {};
 };
 
 const ModeTable &mode_table();
@@ -1431,6 +1484,11 @@ double hz_to_cents_off(double hz);
 } // namespace bassel::core
 >>
 
+A preset is nothing but a parameter bundle: loading radius and density decide
+which instrument the same solver sounds like, and the rest shapes the stroke.
+The acoustic idea is M06's loaded-head eigenvalue problem, and the instrument
+table it is checked against is C1's.
+
 <<presets>>= file: src/core/presets.cpp
 #include "core/presets.hpp"
 
@@ -1638,11 +1696,19 @@ Loading loading_from_params(const double *params);
 } // namespace bassel::core
 >>
 
+Each of the 24 modes is a complex phasor. Every sample it is multiplied by
+`decay * (cos w + i sin w)`: one complex multiply that both rotates the mode at
+its frequency and shrinks it by its decay factor. The audible signal is the sum
+of the real parts. The decay factor comes from a T60 (M03), the rotation is M02,
+the damping tilt across partials is the one-pole loss picture of M07 and M14,
+the initial amplitudes are M13's impact excitation, and the whole bank is the
+modal method that M16 compares with a waveguide mesh. The seqlock is
+concurrency, not mathematics.
+
 <<synth>>= file: src/core/synth.cpp
 #include "core/synth.hpp"
 
 #include "core/bessel.hpp"
-#include "core/log.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1695,6 +1761,19 @@ Synth::Synth()
         params_[i] = info ? info->def : 0.0;
     }
     tuning_hz_ = params_[static_cast<int>(ParamId::Tune)];
+
+    // Start from the unloaded Bessel table. recalc_modes() replaces it with the
+    // loaded solution, but if that solve ever fails the instrument keeps a valid
+    // ascending mode list instead of zeroed frequencies (which would be silence).
+    const ModeTable &table = mode_table();
+    for (int i = 0; i < kModeN; ++i) ratios_[i] = table.modes[i].ratio;
+
+    load_radius_.store(params_[static_cast<int>(ParamId::LoadRadius)], std::memory_order_relaxed);
+    load_density_.store(params_[static_cast<int>(ParamId::LoadDensity)], std::memory_order_relaxed);
+    // Construction runs on a non-audio thread, so the default loading is solved now.
+    solve_loading();
+    adopt_ratios();
+
     recalc_modes();
     reset();
 }
@@ -1728,6 +1807,13 @@ void Synth::set_param(ParamId id, double value)
     value = param_clamp(id, value);
     params_[i] = value;
     if (id == ParamId::Tune) tuning_hz_ = value;
+    if (id == ParamId::LoadRadius) {
+        load_radius_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::LoadDensity) {
+        load_density_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    }
     modes_dirty_ = true;
 }
 
@@ -1738,39 +1824,10 @@ void Synth::recalc_modes()
     const double decay = params_[static_cast<int>(ParamId::Decay)];
     const double damping = params_[static_cast<int>(ParamId::Damping)];
 
-    // --- solve the loaded membrane, if the loading changed -------------------
-    //
-    // This is the expensive step (a transcendental root search per mode), so it is
-    // guarded by the cached parameters. Solving it in the audio callback would be
-    // a real-time violation, so the plugin resolves presets and parameter changes
-    // before handing control to process().
-    const Loading load = loading();
-    const bool loading_changed = load.load_radius != load_radius_cached_ ||
-                                 load.density_ratio != load_density_cached_;
-
-    if (loading_changed) {
-        load_radius_cached_ = load.load_radius;
-        load_density_cached_ = load.density_ratio;
-
-        double ratios[kModeCount];
-        int count = 0;
-        loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count);
-
-        // Every mode must come from the solver. Silently substituting unloaded
-        // Bessel ratios here was a real bug: those ratios are smaller than the
-        // solver's, so the mode list came out of frequency order. If the solver
-        // ever returns too few modes, keep the previous table and log, rather than
-        // shipping a scrambled instrument.
-        if (count >= kModeN) {
-            for (int i = 0; i < kModeN; ++i) ratios_[i] = ratios[i];
-            ratios_valid_ = true;
-        } else {
-            core::log::warn("synth: solver returned %d of %d modes; keeping the previous "
-                            "table (loading radius %.3f density %.1f)",
-                            count, kModeN, load.load_radius, load.density_ratio);
-            ratios_valid_ = false;
-        }
-    }
+    // The loaded-membrane solve does NOT happen here. It runs on a non-audio
+    // thread in solve_loading() and publishes ratios_; the audio thread only
+    // copies that table in adopt_ratios(). Recalc is therefore cheap and safe
+    // to call from process().
 
     // The synth's modes keep their (n, m) identities for the renderer and the
     // Bessel tab, but their frequencies come from the loaded solver. That is what
@@ -1784,21 +1841,86 @@ void Synth::recalc_modes()
         // Higher modes decay faster. damping = 0 makes every mode ring for the
         // full decay time; damping = 1 makes the third partial roughly eight
         // times shorter, which is about right for a real head.
+        //
+        // The tilt uses ratios_[i], the ratio the mode actually sounds at, not
+        // md.ratio, the unloaded Bessel ratio. On a loaded head those differ
+        // substantially and using the wrong one gives every Indian preset the
+        // wrong spectral decay.
+        const double ratio = ratios_[i] > 0.0 ? ratios_[i] : md.ratio;
         const double exponent = damping * 2.0;
-        const double t60 = std::max(decay * std::pow(md.ratio, -exponent), 0.005);
+        const double t60 = std::max(decay * std::pow(ratio, -exponent), 0.005);
         decay_[i] = t60_coeff(t60, sample_rate_);
 
         // Radiated weight: higher partials carry markedly less energy.
-        weight_[i] = std::pow(md.ratio, -(0.35 + 0.9 * damping));
+        weight_[i] = std::pow(ratio, -(0.35 + 0.9 * damping));
     }
     modes_dirty_ = false;
+}
+
+bool Synth::solve_loading()
+{
+    const double radius = load_radius_.load(std::memory_order_acquire);
+    const double density = load_density_.load(std::memory_order_acquire);
+
+    // Only clear the request if no newer change arrived while solving.
+    const auto clear_request = [&] {
+        if (load_radius_.load(std::memory_order_acquire) == radius &&
+            load_density_.load(std::memory_order_acquire) == density)
+            solve_needed_.store(false, std::memory_order_release);
+    };
+
+    if (radius == solved_radius_ && density == solved_density_) {
+        clear_request();
+        return false;
+    }
+
+    Loading load;
+    load.load_radius = radius > 0.0 ? radius : 0.0;
+    load.density_ratio = density > 1.0 ? density : 1.0;
+
+    double ratios[kModeCount];
+    int count = 0;
+    loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count);
+    if (count < kModeN) {
+        // Keep the previous table rather than shipping a scrambled instrument.
+        clear_request();
+        return false;
+    }
+
+    // Seqlock publish: odd while writing.
+    ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    for (int i = 0; i < kModeN; ++i) published_ratios_[i] = ratios[i];
+    std::atomic_thread_fence(std::memory_order_release);
+    ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+
+    solved_radius_ = radius;
+    solved_density_ = density;
+    clear_request();
+    return true;
+}
+
+void Synth::adopt_ratios()
+{
+    const std::uint32_t s0 = ratio_seq_.load(std::memory_order_relaxed);
+    if (s0 == adopted_seq_ || (s0 & 1u)) return;
+
+    std::atomic_thread_fence(std::memory_order_acquire);
+    double ratios[kModeN];
+    for (int i = 0; i < kModeN; ++i) ratios[i] = published_ratios_[i];
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (ratio_seq_.load(std::memory_order_relaxed) != s0) return; // writer moved: retry next block
+
+    for (int i = 0; i < kModeN; ++i) ratios_[i] = ratios[i];
+    adopted_seq_ = s0;
+    modes_dirty_ = true;
 }
 
 Loading Synth::loading() const
 {
     Loading l;
-    l.load_radius = params_[static_cast<int>(ParamId::LoadRadius)];
-    l.density_ratio = params_[static_cast<int>(ParamId::LoadDensity)];
+    l.load_radius = load_radius_.load(std::memory_order_acquire);
+    l.density_ratio = load_density_.load(std::memory_order_acquire);
     if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
     if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
     return l;
@@ -1819,8 +1941,11 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::LoadDensity, p->load_density);
     set_param(ParamId::Gain, p->gain_db);
 
-    // Presets change tuning and loading at once, so resolve immediately rather
-    // than waiting for the next sub-block.
+    // Presets change tuning and loading at once. This is a non-real-time entry
+    // point (tests, offline tools, and the standalone's own setup), so solve
+    // here and adopt immediately rather than waiting for a UI frame.
+    solve_loading();
+    adopt_ratios();
     recalc_modes();
     return true;
 }
@@ -1829,6 +1954,7 @@ void Synth::strike(double velocity)
 {
     velocity = std::clamp(velocity, 0.0, 1.0);
     if (velocity <= 0.0) return;
+    adopt_ratios();
     if (modes_dirty_) recalc_modes();
 
     const ModeTable &table = mode_table();
@@ -1879,6 +2005,8 @@ void Synth::strike(double velocity)
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
     ++strike_count_;
+    // Fresh noise per stroke, carried into process() rather than reseeded there.
+    noise_state_ = 0x9E3779B9u ^ (strike_count_ * 2654435761u);
     active_ = true;
 }
 
@@ -1906,11 +2034,14 @@ void Synth::reset()
 
 void Synth::process(float *out, std::uint32_t frames)
 {
+    adopt_ratios();
     if (modes_dirty_) recalc_modes();
 
     const double gain = db_to_lin(params_[static_cast<int>(ParamId::Gain)]);
+    // Continue the noise sequence instead of restarting it every callback: a
+    // beater burst can span blocks, and reseeding made it repeat audibly.
     Rng rng;
-    rng.s = 0x1234567u ^ (strike_count_ * 2654435761u);
+    rng.s = noise_state_;
 
     std::uint32_t done = 0;
     while (done < frames) {
@@ -1971,6 +2102,7 @@ void Synth::process(float *out, std::uint32_t frames)
 
         done += chunk;
     }
+    noise_state_ = rng.s;
 
     // Publish display state at block rate.
     Snapshot staging;
@@ -2017,12 +2149,14 @@ void Synth::read_snapshot(Snapshot &out) const
         Snapshot copy = snap_;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (seq_.load(std::memory_order_relaxed) == s0) {
+            last_good_ = copy;
             out = copy;
             return;
         }
     }
-    // Give up and report silence rather than a possibly torn frame.
-    out = Snapshot{};
+    // Give up on this attempt, but keep showing the last coherent frame rather
+    // than blanking the display for one frame.
+    out = last_good_;
 }
 
 } // namespace bassel::core
@@ -2086,6 +2220,14 @@ public:
     // The current loading, derived from the two loading parameters.
     Loading loading() const;
 
+    // Solves the loaded membrane for the current loading and publishes the
+    // ratio table. Call from a NON-audio thread: process() only adopts the
+    // published table, so the solver never runs in the audio callback.
+    // Returns true when a new table was published.
+    bool solve_loading();
+    // True when the loading changed and solve_loading() has work to do.
+    bool solve_needed() const { return solve_needed_.load(std::memory_order_acquire); }
+
     // Sets a parameter by id from its physical value.
     void set_param(ParamId id, double value);
     double param(ParamId id) const { return params_[static_cast<int>(id)]; }
@@ -2109,6 +2251,9 @@ public:
 
 private:
     void recalc_modes();
+    // Audio-thread side of solve_loading(): copies a published table if one is
+    // newer, and marks the cheap mode recompute dirty. Never solves.
+    void adopt_ratios();
     void publish();
 
     static constexpr int kModeN = kModeCount;
@@ -2129,14 +2274,25 @@ private:
     // loaded membrane actually produces, replacing the plain Bessel-zero ratios;
     // `shapes_` is the matching (n, m) pair for the renderer and the Bessel tab.
     //
-    // Recomputed only when the loading parameters change, because solving the
-    // composite membrane takes milliseconds and must never happen in the audio
-    // callback.
+    // Recomputed only when the loading parameters change. The solve runs on a
+    // non-audio thread and publishes here; the audio thread copies the table and
+    // never waits for the solver.
     double ratios_[kModeN] = {};
     Mode shapes_[kModeN] = {};
-    bool ratios_valid_ = false; // false until the solver has filled ratios_
-    double load_radius_cached_ = -1.0;
-    double load_density_cached_ = -1.0;
+
+    // Loading parameters as atomics, so the solver thread can read a coherent
+    // pair while the audio thread applies a change.
+    std::atomic<double> load_radius_{0.0};
+    std::atomic<double> load_density_{1.0};
+    std::atomic<bool> solve_needed_{false};
+
+    // Published ratio table, guarded by a seqlock. The solver thread is the
+    // only writer; the audio thread copies once per generation.
+    std::atomic<std::uint32_t> ratio_seq_{0};
+    double published_ratios_[kModeN] = {};
+    std::uint32_t adopted_seq_ = 0;
+    double solved_radius_ = -1.0;
+    double solved_density_ = -1.0;
 
     double params_[kParamCount] = {};
 
@@ -2152,6 +2308,9 @@ private:
     double beater_env_ = 0.0;
     double beater_decay_ = 0.0;
     double beater_lp_ = 0.0;
+    // Persistent xorshift state: the beater noise must continue across process()
+    // calls, not restart from a fixed seed every block.
+    std::uint32_t noise_state_ = 0x9E3779B9u;
 
     double dc_x1_ = 0.0;
     double dc_y1_ = 0.0;
@@ -2160,6 +2319,8 @@ private:
     // member touched by the writer and the first read by the reader.
     mutable std::atomic<std::uint32_t> seq_{0};
     Snapshot snap_{};
+    // Last frame the reader saw complete; returned if the retry budget runs out.
+    mutable Snapshot last_good_{};
 
     std::uint32_t strike_count_ = 0;
     bool active_ = false;
@@ -2495,7 +2656,9 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
 
     raylib_window_ = GetWindowHandle();
     SetExitKey(KEY_NULL); // Escape must not close the plugin window
-    SetTargetFPS(60);
+    // No SetTargetFPS: in the plugin the host timer paces frames, and sleeping
+    // inside EndDrawing would stall the host's UI thread. The standalone paces
+    // its own loop.
 
     if (parent_hwnd) {
         host_ = platform::adopt_parent(parent_hwnd);
@@ -2763,8 +2926,15 @@ void Gui::draw_ui()
                        rgba(210, 214, 224, 255));
 
     if (tab_ == Tab::Membrane) {
+        // Name the loudest mode actually ringing, not a fixed one.
+        const core::ModeTable &table = core::mode_table();
+        int strongest = 0;
+        for (int i = 1; i < core::kModeCount; ++i)
+            if (snap_.envelope[i] > snap_.envelope[strongest]) strongest = i;
+        const core::Mode &md = table.modes[strongest];
         char title[64];
-        std::snprintf(title, sizeof(title), "J%d(j%d%d r)   %.1f Hz", 2, 2, 2, snap_.tuning_hz);
+        std::snprintf(title, sizeof(title), "J%d(j%d,%d r)   %.1f Hz", md.n, md.n, md.m,
+                      snap_.tuning_hz);
         draw_text(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 10.0f),
                  static_cast<int>(15.0f * s), kInkDim);
 
@@ -2818,7 +2988,10 @@ void Gui::draw_ui()
         if (is_active) {
             const double next = ui_drag_to_normalised(ui_state_.drag_start_norm, ui_state_.drag_start_y,
                                                       mouse.y, slot.h);
-            if (cb_.param_changed) cb_.param_changed(cb_.user, id, next);
+            // Only report real changes: firing every frame spams the host's
+            // parameter events with identical values.
+            if (cb_.param_changed && std::fabs(next - norm) > 1e-9)
+                cb_.param_changed(cb_.user, id, next);
         }
 
         draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s);
@@ -3139,14 +3312,16 @@ void Gui::handle_keyboard()
     if (IsKeyPressed(KEY_Z)) computer_base_note_ = std::max(kLowestNote, computer_base_note_ - 12);
     if (IsKeyPressed(KEY_X)) computer_base_note_ = std::min(108, computer_base_note_ + 12);
 
-    // Space chokes the head, like a hand on the drum.
-    if (IsKeyPressed(KEY_SPACE) && cb_.note_off) {
+    // Space chokes the head, like a hand on the drum. note_off only releases
+    // the keys; the choke is separate because a struck drum rings on.
+    if (IsKeyPressed(KEY_SPACE)) {
         for (int n = 0; n < 128; ++n)
             if (held_key_[n]) {
                 held_key_[n] = false;
-                cb_.note_off(cb_.user, n);
+                if (cb_.note_off) cb_.note_off(cb_.user, n);
             }
         held_computer_note_ = -1;
+        if (cb_.choke) cb_.choke(cb_.user);
     }
 }
 
@@ -3197,6 +3372,9 @@ struct HostCallbacks {
     // A note was struck from the on-screen or computer keyboard.
     void (*note_on)(void *user, int midi_note, float velocity) = nullptr;
     void (*note_off)(void *user, int midi_note) = nullptr;
+    // Explicit hand mute (space bar). note_off only ends the gesture: a struck
+    // head rings on.
+    void (*choke)(void *user) = nullptr;
     // Selects a tab programmatically (0 = Membrane, 1 = Bessel).
     void (*select_tab)(void *user, int tab) = nullptr;
     // Bessel tab: false shows the summed surface, true isolates one mode.
@@ -3371,6 +3549,10 @@ void set_visible(void *raylib_window, bool visible);
 
 } // namespace bassel::gui::platform
 >>
+
+The Bessel tab samples the radial basis across the head. Each curve's zeros are
+its still rings (nodal circles), and its colour family is the angular order `n`.
+That is the picture M06 describes, and C1 shows how those zeros become pitches.
 
 <<plot2d>>= file: src/gui/plot2d.cpp
 #include "gui/plot2d.hpp"
@@ -3712,6 +3894,17 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
     // "just colourful" -- bands without boundaries read as a smear, not a shape.
     static int band_index[kDiscResolution * kDiscResolution];
 
+    // Radial lookup table. The disc is only 44 cells across, so a 256-entry
+    // table is far finer than one cell; it turns tens of thousands of Bessel
+    // evaluations per frame into a few thousand.
+    constexpr int kRadialLut = 256;
+    float radial_lut[core::kModeCount][kRadialLut];
+    for (int k = 0; k < core::kModeCount; ++k)
+        for (int q = 0; q < kRadialLut; ++q)
+            radial_lut[k][q] = static_cast<float>(core::radial_shape(
+                table.modes[k].n, table.modes[k].m,
+                static_cast<double>(q) / static_cast<double>(kRadialLut - 1)));
+
     constexpr int kNoCell = -32768;
 
     for (int j = 0; j < kDiscResolution; ++j) {
@@ -3735,7 +3928,10 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
                 const core::Mode &md = table.modes[k];
                 const float a = gain[k];
                 if (std::fabs(a) < 0.004f) continue;
-                const float radial = static_cast<float>(core::radial_shape(md.n, md.m, rho));
+                const int q = std::clamp(
+                    static_cast<int>(rho * static_cast<float>(kRadialLut - 1) + 0.5f), 0,
+                    kRadialLut - 1);
+                const float radial = radial_lut[k][q];
                 const float angular =
                     (md.n == 0) ? 1.0f
                                 : std::cos(static_cast<float>(md.n) * (phi - snap.strike_phi));
@@ -4324,6 +4520,12 @@ private:
 } // namespace bassel::gui
 >>
 
+The renderer evaluates the same modal sum as the synth, but on a 65x33 polar
+grid, then colours the result and rebuilds normals from the height field. There
+is no new physics here: the shapes are M06's Bessel patterns and the angular
+factor is `cos(n(phi - phi_strike))`. The camera and the colormap are display
+choices, not mathematics.
+
 <<render>>= file: src/gui/render.cpp
 #include "gui/render.hpp"
 
@@ -4516,9 +4718,8 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
     // The strike pulse is driven by the snapshot's strike counter, which the
     // renderer sees change when a note lands. It decays over ~120 ms so the
     // stick visibly jabs the head on impact instead of teleporting there.
-    static std::uint32_t last_strike_count = 0;
-    if (snap.strike_count != last_strike_count) {
-        last_strike_count = snap.strike_count;
+    if (snap.strike_count != last_strike_count_) {
+        last_strike_count_ = snap.strike_count;
         strike_pulse_ = 1.0f;
     }
     strike_pulse_ = std::max(0.0f, strike_pulse_ - dt_seconds / 0.12f);
@@ -4530,6 +4731,16 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
 
     float peak = 0.0f;
 
+    // Radial basis for this frame: one row per ring, one column per mode. Without
+    // it every vertex re-evaluates J_n, which is thousands of redundant calls.
+    float radial[kMaxV + 1][core::kModeCount];
+    for (int v = 0; v <= grid_v_; ++v) {
+        const float rho = static_cast<float>(v) / static_cast<float>(grid_v_);
+        for (int i = 0; i < core::kModeCount; ++i)
+            radial[v][i] =
+                static_cast<float>(core::radial_shape(table.modes[i].n, table.modes[i].m, rho));
+    }
+
     for (int v = 0; v <= grid_v_; ++v) {
         const float rho = static_cast<float>(v) / static_cast<float>(grid_v_);
         for (int u = 0; u <= grid_u_; ++u) {
@@ -4540,11 +4751,10 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
                 const core::Mode &md = table.modes[i];
                 const float a = snap.amplitude[i];
                 if (a == 0.0f) continue;
-                const float radial = static_cast<float>(core::radial_shape(md.n, md.m, rho));
                 const float angular =
                     (md.n == 0) ? 1.0f
                                 : std::cos(static_cast<float>(md.n) * (phi - snap.strike_phi));
-                h += a * radial * angular;
+                h += a * radial[v][i] * angular;
             }
 
             // The head is flat at rest: the live displacement is scaled by the
@@ -4597,7 +4807,7 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
             const float r = std::max(rho * kRadius, 0.02f);
 
             // d/du and d/dv tangents, including the height components.
-            const Vector3 tu{-r * std::sin(phi) * dphi, (dh_du - (u == grid_u_ || u == 0 ? 0.0f : 0.0f)) * kHeightGain,
+            const Vector3 tu{-r * std::sin(phi) * dphi, dh_du * kHeightGain,
                              r * std::cos(phi) * dphi};
             const Vector3 tv{drho * kRadius * std::cos(phi), dh_dv * kHeightGain,
                              drho * kRadius * std::sin(phi)};
@@ -5010,6 +5220,7 @@ private:
     // pattern any more.
     DisplayBlend blend_{};
     float strike_pulse_ = 0.0f; // 0..1, drives the stick's downward jab
+    std::uint32_t last_strike_count_ = 0; // detects a new strike in the snapshot
 
     // Lit shader for the beater. raylib's default material is unlit, so without
     // this the mallet renders as a flat silhouette.
@@ -5604,6 +5815,13 @@ void *__imp_glfwWindowShouldClose = reinterpret_cast<void *>(&glfwWindowShouldCl
 
 ## CLAP plugin
 
+This is the systems boundary, not the mathematics: the CLAP lifecycle,
+parameter events, and the handoff between the host main thread and the audio
+thread. The GUI never touches the synth; it pushes events into a
+single-producer ring and reads display state through a seqlock. No `math_dsp`
+module covers concurrency; `SPEC.md` section 3.3 is the architecture, and M01 is
+the only course touchpoint (audio is a stream of samples).
+
 <<plugin>>= file: src/plugin/plugin.cpp
 // bassel - a CLAP instrument.
 //
@@ -5666,14 +5884,43 @@ struct Plugin {
     bassel::gui::Gui *gui = nullptr;
     bool gui_requested = false;
 
-    // Pending parameter changes coming from the GUI. The audio thread drains
-    // this at the start of each process() call rather than being written to
-    // directly, so no lock is needed.
-    struct PendingParam {
-        std::atomic<int> count{0};
-        std::atomic<int> id[64]{};
-        std::atomic<float> value[64]{};
+    // Events from the GUI (main thread) to the audio thread. This is a proper
+    // single-producer/single-consumer ring: the producer advances `head`, the
+    // consumer advances `tail`, so neither can erase the other's work. The old
+    // shared counter could lose a parameter change that arrived while the audio
+    // thread was draining.
+    struct PendingEvent {
+        enum class Kind : int { Param, NoteOn, NoteOff, Choke, GestureBegin, GestureEnd };
+        Kind kind = Kind::Param;
+        int id = 0;       // parameter id, or MIDI note for note events
+        float value = 0;  // physical parameter value, or velocity
+    };
+    struct EventQueue {
+        static constexpr int kCapacity = 256; // power of two
+        std::atomic<int> head{0};             // written only by the producer
+        std::atomic<int> tail{0};             // written only by the consumer
+        PendingEvent event[kCapacity];
     } pending;
+
+    bool push_event(const PendingEvent &e)
+    {
+        const int head = pending.head.load(std::memory_order_relaxed);
+        const int tail = pending.tail.load(std::memory_order_acquire);
+        if (head - tail >= EventQueue::kCapacity) return false; // full: drop newest
+        pending.event[head & (EventQueue::kCapacity - 1)] = e;
+        pending.head.store(head + 1, std::memory_order_release);
+        return true;
+    }
+
+    bool pop_event(PendingEvent &e)
+    {
+        const int tail = pending.tail.load(std::memory_order_relaxed);
+        const int head = pending.head.load(std::memory_order_acquire);
+        if (tail == head) return false;
+        e = pending.event[tail & (EventQueue::kCapacity - 1)];
+        pending.tail.store(tail + 1, std::memory_order_release);
+        return true;
+    }
 
     // Latency reported to the host.
     std::uint32_t latency = 0;
@@ -5704,14 +5951,41 @@ struct Plugin {
 
 Plugin *self(const clap_plugin_t *p) { return static_cast<Plugin *>(p->plugin_data); }
 
-void publish_param(Plugin *pl, ParamId id, double normalised)
+// Applies a parameter on the audio thread (or before audio starts). This is the
+// only place that writes the Synth's parameter array.
+void apply_param(Plugin *pl, ParamId id, double value)
 {
     const int i = static_cast<int>(id);
     if (i < 0 || i >= kParamCount) return;
-    const double value = bassel::core::param_from_normalised(id, normalised);
+    value = bassel::core::param_clamp(id, value);
     pl->synth.set_param(id, value);
-    pl->norm_values[i].store(static_cast<float>(bassel::core::param_to_normalised(id, value)),
-                             std::memory_order_relaxed);
+    pl->norm_values[i].store(
+        static_cast<float>(bassel::core::param_to_normalised(id, value)),
+        std::memory_order_relaxed);
+
+    // A loading change needs the (non-real-time) solver, so ask the host for a
+    // main-thread callback. The audio thread must never run the solve itself.
+    if ((id == ParamId::LoadRadius || id == ParamId::LoadDensity) && pl->host)
+        pl->host->request_callback(pl->host);
+}
+
+// Records a parameter change made on the main thread. The mirror is updated
+// immediately, because the widget must follow the pointer, but the audio thread
+// owns the actual Synth write.
+void queue_param(Plugin *pl, ParamId id, double value)
+{
+    const int i = static_cast<int>(id);
+    if (i < 0 || i >= kParamCount) return;
+    value = bassel::core::param_clamp(id, value);
+    pl->norm_values[i].store(
+        static_cast<float>(bassel::core::param_to_normalised(id, value)),
+        std::memory_order_relaxed);
+
+    Plugin::PendingEvent e;
+    e.kind = Plugin::PendingEvent::Kind::Param;
+    e.id = i;
+    e.value = static_cast<float>(value);
+    pl->push_event(e);
 }
 
 // ---------------------------------------------------------------------------
@@ -5819,7 +6093,8 @@ void params_flush(const clap_plugin_t *plugin, const clap_input_events_t *in,
         if (!hdr || hdr->space_id != CLAP_CORE_EVENT_SPACE_ID) continue;
         if (hdr->type == CLAP_EVENT_PARAM_VALUE) {
             const auto *ev = reinterpret_cast<const clap_event_param_value_t *>(hdr);
-            publish_param(pl, static_cast<ParamId>(ev->param_id), ev->value);
+            // flush runs on the main thread, so the Synth write must be queued.
+            queue_param(pl, static_cast<ParamId>(ev->param_id), ev->value);
         }
     }
     (void)out;
@@ -5873,8 +6148,7 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
     if (stream->read(stream, values, static_cast<std::uint64_t>(bytes)) != bytes) return false;
 
     for (int i = 0; i < kParamCount; ++i)
-        publish_param(pl, static_cast<ParamId>(i),
-                      bassel::core::param_to_normalised(static_cast<ParamId>(i), values[i]));
+        queue_param(pl, static_cast<ParamId>(i), values[i]);
 
     if (pl->host_params) pl->host_params->rescan(pl->host, CLAP_PARAM_RESCAN_VALUES);
     return true;
@@ -5906,37 +6180,18 @@ void gui_param_changed(void *user, ParamId id, double normalised)
 {
     auto *pl = static_cast<Plugin *>(user);
     const int i = static_cast<int>(id);
+    if (i < 0 || i >= kParamCount) return;
 
-    // Update the cached value immediately so the widget follows the pointer,
-    // and queue the change for the audio thread.
+    // The mirror updates immediately so the widget follows the pointer; the
+    // audio thread applies the value and reports it back to the host.
     const double value = bassel::core::param_from_normalised(id, normalised);
     pl->norm_values[i].store(static_cast<float>(normalised), std::memory_order_relaxed);
 
-    const int slot = pl->pending.count.load(std::memory_order_acquire);
-    if (slot < 64) {
-        pl->pending.id[slot].store(i, std::memory_order_relaxed);
-        pl->pending.value[slot].store(static_cast<float>(value), std::memory_order_relaxed);
-        pl->pending.count.store(slot + 1, std::memory_order_release);
-    }
-
-    // Tell the host so automation and the generic UI stay in sync.
-    if (pl->host_params) {
-        clap_event_param_value_t ev{};
-        ev.header.size = sizeof(ev);
-        ev.header.time = 0;
-        ev.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
-        ev.header.type = CLAP_EVENT_PARAM_VALUE;
-        ev.header.flags = 0;
-        ev.param_id = static_cast<clap_id>(id);
-        ev.cookie = nullptr;
-        ev.note_id = -1;
-        ev.port_index = -1;
-        ev.channel = -1;
-        ev.key = -1;
-        ev.value = value;
-        pl->host_params->rescan(pl->host, CLAP_PARAM_RESCAN_VALUES);
-        (void)ev;
-    }
+    Plugin::PendingEvent e;
+    e.kind = Plugin::PendingEvent::Kind::Param;
+    e.id = i;
+    e.value = static_cast<float>(value);
+    pl->push_event(e);
 }
 
 void gui_snapshot_get(void *user, Snapshot &out)
@@ -5948,14 +6203,19 @@ void gui_snapshot_get(void *user, Snapshot &out)
 void gui_gesture_begin(void *user, ParamId id)
 {
     auto *pl = static_cast<Plugin *>(user);
-    if (pl->host_params) pl->host_params->rescan(pl->host, CLAP_PARAM_RESCAN_VALUES);
-    (void)id;
+    Plugin::PendingEvent e;
+    e.kind = Plugin::PendingEvent::Kind::GestureBegin;
+    e.id = static_cast<int>(id);
+    pl->push_event(e);
 }
 
 void gui_gesture_end(void *user, ParamId id)
 {
-    (void)user;
-    (void)id;
+    auto *pl = static_cast<Plugin *>(user);
+    Plugin::PendingEvent e;
+    e.kind = Plugin::PendingEvent::Kind::GestureEnd;
+    e.id = static_cast<int>(id);
+    pl->push_event(e);
 }
 
 void gui_closed(void *user)
@@ -5963,59 +6223,84 @@ void gui_closed(void *user)
     (void)user;
 }
 
-// A note struck from the GUI's piano. Routed through the same path as a host
-// note so playing on screen and playing from MIDI behave identically.
+// A note struck from the GUI's piano. Queued exactly like a host note, because
+// strike() rewrites every modal state: calling it from the main thread while the
+// audio thread is inside process() is a data race, not a rare torn read.
 void gui_note_on(void *user, int midi_note, float velocity)
 {
     auto *pl = static_cast<Plugin *>(user);
     const double hz = bassel::core::midi_note_to_hz(midi_note);
-    pl->synth.set_tuning_hz(hz);
     pl->norm_values[static_cast<int>(ParamId::Tune)].store(
         static_cast<float>(bassel::core::param_to_normalised(ParamId::Tune, hz)),
         std::memory_order_relaxed);
-    pl->synth.strike(velocity);
-    // The host's meters and generic UI should know the note is sounding.
-    if (pl->host_params) pl->host_params->rescan(pl->host, CLAP_PARAM_RESCAN_VALUES);
+
+    Plugin::PendingEvent e;
+    e.kind = Plugin::PendingEvent::Kind::NoteOn;
+    e.id = midi_note;
+    e.value = velocity;
+    pl->push_event(e);
 }
 
 void gui_note_off(void *user, int)
 {
     // A struck head rings on; the release only matters for the on-screen key
-    // colour. Choking is the explicit gesture (space bar in the standalone).
+    // colour. Choking is the explicit gesture, queued like any other event.
     (void)user;
 }
 
-// Applies a preset from the GUI's instrument selector. Presets are just parameter
-// bundles, so this updates the synth and the mirrored normalised values, then
-// tells the host the values changed.
+void gui_choke(void *user)
+{
+    auto *pl = static_cast<Plugin *>(user);
+    Plugin::PendingEvent e;
+    e.kind = Plugin::PendingEvent::Kind::Choke;
+    pl->push_event(e);
+}
+
+// Loading shown by the selector, derived from the parameter mirror rather than
+// from the Synth, which the main thread must not touch while audio runs.
+bassel::core::Loading gui_loading(Plugin *pl)
+{
+    bassel::core::Loading l;
+    l.load_radius = bassel::core::param_from_normalised(
+        ParamId::LoadRadius, pl->norm_values[static_cast<int>(ParamId::LoadRadius)].load(
+                                 std::memory_order_relaxed));
+    l.density_ratio = bassel::core::param_from_normalised(
+        ParamId::LoadDensity, pl->norm_values[static_cast<int>(ParamId::LoadDensity)].load(
+                                  std::memory_order_relaxed));
+    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
+    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
+    return l;
+}
+
+// Applies a preset from the GUI's instrument selector. Presets are parameter
+// bundles, so every value goes through the same queue as a slider move; the
+// audio thread owns the Synth.
 void gui_apply_preset(void *user, int index)
 {
     auto *pl = static_cast<Plugin *>(user);
     if (index < 0 || index >= bassel::core::preset_count()) return;
 
     const bassel::core::Preset &p = bassel::core::presets()[index];
-    if (!pl->synth.apply_preset(p.name)) return;
-
-    for (int i = 0; i < kParamCount; ++i) {
-        const auto id = static_cast<ParamId>(i);
-        pl->norm_values[i].store(static_cast<float>(bassel::core::param_to_normalised(
-                                     id, pl->synth.param(id))),
-                                 std::memory_order_relaxed);
-    }
-    if (pl->host_params) pl->host_params->rescan(pl->host, CLAP_PARAM_RESCAN_VALUES);
+    const ParamId ids[] = {ParamId::Tune,        ParamId::Decay,       ParamId::Damping,
+                           ParamId::Beater,      ParamId::PitchDrop,   ParamId::StrikeRadius,
+                           ParamId::LoadRadius,  ParamId::LoadDensity, ParamId::Gain};
+    const double values[] = {p.tune_hz,      p.decay_s,       p.damping,      p.beater,
+                             p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
+                             p.gain_db};
+    for (int i = 0; i < 9; ++i) queue_param(pl, ids[i], values[i]);
     bassel::core::log::info("preset: %s", p.name);
 }
 
 int gui_preset_index(void *user)
 {
     auto *pl = static_cast<Plugin *>(user);
-    return bassel::core::preset_index_for_loading(pl->synth.loading());
+    return bassel::core::preset_index_for_loading(gui_loading(pl));
 }
 
 const char *gui_instrument_name(void *user)
 {
     auto *pl = static_cast<Plugin *>(user);
-    const int idx = bassel::core::preset_index_for_loading(pl->synth.loading());
+    const int idx = bassel::core::preset_index_for_loading(gui_loading(pl));
     if (idx < 0) return "Custom";
     return bassel::core::presets()[idx].name;
 }
@@ -6052,6 +6337,7 @@ bool gui_create(const clap_plugin_t *plugin, const char *, bool is_floating)
     cb.closed = gui_closed;
     cb.note_on = gui_note_on;
     cb.note_off = gui_note_off;
+    cb.choke = gui_choke;
     cb.apply_preset = gui_apply_preset;
     cb.preset_index = gui_preset_index;
     cb.instrument_name = gui_instrument_name;
@@ -6208,6 +6494,9 @@ void timer_off(const clap_plugin_t *plugin)
 void timer_callback(const clap_plugin_t *plugin, clap_id)
 {
     Plugin *pl = self(plugin);
+    // Loading changes are solved here, on the main thread. The audio thread
+    // only adopts the published table.
+    if (pl->synth.solve_needed()) pl->synth.solve_loading();
     if (!pl->gui || !pl->gui_requested) return;
     pl->gui->render_frame();
 }
@@ -6298,7 +6587,8 @@ void handle_event(Plugin *pl, const clap_event_header_t *hdr)
         break;
     case CLAP_EVENT_PARAM_VALUE: {
         const auto *ev = reinterpret_cast<const clap_event_param_value_t *>(hdr);
-        publish_param(pl, static_cast<ParamId>(ev->param_id), ev->value);
+        // This already runs on the audio thread, so no queue is needed.
+        apply_param(pl, static_cast<ParamId>(ev->param_id), ev->value);
         break;
     }
     case CLAP_EVENT_PARAM_MOD:
@@ -6311,18 +6601,70 @@ void handle_event(Plugin *pl, const clap_event_header_t *hdr)
     }
 }
 
+// Reports a parameter change made by the GUI back to the host. The event is
+// queued on the audio thread's output list, which is the CLAP way to keep
+// automation and the generic UI in sync without rescanning every frame.
+void emit_param_event(const clap_output_events_t *out, int id, double value)
+{
+    if (!out) return;
+    clap_event_param_value_t ev{};
+    ev.header.size = sizeof(ev);
+    ev.header.time = 0;
+    ev.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    ev.header.type = CLAP_EVENT_PARAM_VALUE;
+    ev.param_id = static_cast<clap_id>(id);
+    ev.cookie = nullptr;
+    ev.note_id = -1;
+    ev.port_index = -1;
+    ev.channel = -1;
+    ev.key = -1;
+    ev.value = value;
+    out->try_push(out, &ev.header);
+}
+
+void emit_gesture_event(const clap_output_events_t *out, int id, bool begin)
+{
+    if (!out) return;
+    clap_event_param_gesture_t ev{};
+    ev.header.size = sizeof(ev);
+    ev.header.time = 0;
+    ev.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    ev.header.type = begin ? CLAP_EVENT_PARAM_GESTURE_BEGIN : CLAP_EVENT_PARAM_GESTURE_END;
+    ev.param_id = static_cast<clap_id>(id);
+    out->try_push(out, &ev.header);
+}
+
 clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_process_t *process)
 {
     Plugin *pl = self(plugin);
 
-    // Drain GUI edits queued since the last block.
-    int n = pl->pending.count.load(std::memory_order_acquire);
-    for (int i = 0; i < n && i < 64; ++i) {
-        const int id = pl->pending.id[i].load(std::memory_order_relaxed);
-        const float value = pl->pending.value[i].load(std::memory_order_relaxed);
-        pl->synth.set_param(static_cast<ParamId>(id), value);
+    // Drain GUI events queued since the last block. The queue is SPSC, so
+    // nothing the GUI pushes during this drain can be lost.
+    const clap_output_events_t *out_events = process->out_events;
+    Plugin::PendingEvent ev;
+    while (pl->pop_event(ev)) {
+        switch (ev.kind) {
+        case Plugin::PendingEvent::Kind::Param:
+            apply_param(pl, static_cast<ParamId>(ev.id), ev.value);
+            emit_param_event(out_events, ev.id, ev.value);
+            break;
+        case Plugin::PendingEvent::Kind::GestureBegin:
+            emit_gesture_event(out_events, ev.id, true);
+            break;
+        case Plugin::PendingEvent::Kind::GestureEnd:
+            emit_gesture_event(out_events, ev.id, false);
+            break;
+        case Plugin::PendingEvent::Kind::NoteOn:
+            pl->synth.set_tuning_hz(bassel::core::midi_note_to_hz(ev.id));
+            pl->synth.strike(ev.value);
+            break;
+        case Plugin::PendingEvent::Kind::NoteOff:
+            break;
+        case Plugin::PendingEvent::Kind::Choke:
+            pl->synth.choke();
+            break;
+        }
     }
-    pl->pending.count.store(0, std::memory_order_release);
 
     const std::uint32_t frames = process->frames_count;
     const std::uint32_t nev = process->in_events ? process->in_events->size(process->in_events) : 0;
@@ -6376,9 +6718,11 @@ const void *plugin_get_extension(const clap_plugin_t *, const char *id)
 void plugin_on_main_thread(const clap_plugin_t *plugin)
 {
     Plugin *pl = self(plugin);
-    // on_main_thread is for work the host asks us to do later. Frame rendering
-    // is driven by the timer extension instead, so there is nothing to pump
-    // here unless a host has no timer support at all.
+    // The audio thread requested this callback after a loading change, so this
+    // is where the solver runs.
+    if (pl->synth.solve_needed()) pl->synth.solve_loading();
+    // Frame rendering is driven by the timer extension; this path only renders
+    // when the host has no timer support at all.
     if (pl->gui && pl->gui_requested && !pl->host_timer) pl->gui->render_frame();
 }
 
@@ -6639,6 +6983,7 @@ int main()
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 using namespace bassel::core;
@@ -6821,6 +7166,44 @@ int main()
             prev = r;
         }
         check(continuous, "fundamental varies continuously with density");
+    }
+
+    std::printf("parameter-space sweep\n");
+    {
+        // Deterministic pseudo-random loading points across the full range.
+        // This is the property the old fixed search bound violated: every point
+        // must yield a complete, finite, strictly ascending ratio list.
+        std::uint32_t seed = 0x12345678u;
+        auto next01 = [&seed] {
+            seed = seed * 1664525u + 1013904223u;
+            return static_cast<double>(seed >> 8) / static_cast<double>(1u << 24);
+        };
+        int bad = 0;
+        double worst_gap = 1e9;
+        for (int trial = 0; trial < 40; ++trial) {
+            Loading load;
+            load.load_radius = 0.02 + 0.93 * next01();
+            load.density_ratio = 1.2 + 58.8 * next01();
+            double ratios[64];
+            int count = 0;
+            loaded_partial_ratios(load, 5, 4, ratios, &count);
+            bool ok = count >= 24 && std::fabs(ratios[0] - 1.0) < 1e-12;
+            for (int i = 1; ok && i < 24; ++i) {
+                const double gap = ratios[i] - ratios[i - 1];
+                if (!(std::isfinite(ratios[i]) && gap > 1e-6)) ok = false;
+                if (gap < worst_gap) worst_gap = gap;
+            }
+            if (!ok) {
+                ++bad;
+                std::printf("    bad point r=%.3f d=%.1f count=%d\n", load.load_radius,
+                            load.density_ratio, count);
+            }
+        }
+        char buf[128];
+        std::snprintf(buf, sizeof(buf),
+                      "40 random loading points are complete and ascending (min gap %.1e)",
+                      worst_gap);
+        check(bad == 0, buf, worst_gap);
     }
 
     std::printf("degenerate input\n");
@@ -7706,7 +8089,11 @@ int main()
             const float level = snap.envelope[i] / loudest_env;
             if (level >= 0.002f) ++audible;
         }
-        check(audible >= 20, "most modes are audible at once", audible);
+        // A floor, not a target. After the loaded-ratio damping fix (LIMITATIONS
+        // 2.2) high partials decay faster and 15 of 24 modes sit within 0.2% of
+        // the loudest after 32 ms. What this protects is the normalised view not
+        // being dominated by a handful of curves.
+        check(audible >= 12, "most modes are audible at once", audible);
 
         // In amplitude mode (the old behaviour) most of them were tiny. Confirm the
         // problem is real so the test documents why the toggle exists.
@@ -7756,8 +8143,10 @@ int main()
 // Synth behaviour tests: stability, tuning accuracy, decay, and strike response.
 #include "core/membrane.hpp"
 #include "core/params.hpp"
+#include "core/presets.hpp"
 #include "core/synth.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -7839,6 +8228,30 @@ double rms_range(const std::vector<float> &x, std::size_t from, std::size_t to)
     for (std::size_t i = from; i < to && i < x.size(); ++i) sum += static_cast<double>(x[i]) * x[i];
     return std::sqrt(sum / static_cast<double>(std::max<std::size_t>(1, to - from)));
 }
+
+// Spectral baseline for one preset: 24 log-spaced Goertzel bands from 40 Hz to
+// 8 kHz, each in dB relative to that row's strongest band. Stored rather than
+// recomputed so a timbre regression fails the suite. Bands are intentionally
+// coarse: the point is to survive honest retuning and catch a wrong partial set,
+// not to pin samples.
+//
+// Regenerate after a deliberate timbre change by running the suite and pasting
+// the printed rows.
+constexpr int kBandCount = 24;
+constexpr double kFingerprint[12][kBandCount] = {
+    {-37.092, -34.238, -31.279, -27.723, -23.321, -17.195, 0.000, -18.608, -29.215, -13.027, -28.660, -16.636, -33.697, -33.195, -38.299, -32.194, -47.211, -40.514, -38.773, -41.318, -39.658, -50.994, -45.651, -35.849}, // Tabla Dayan
+    {-32.670, -31.573, -28.412, 0.000, -12.463, -24.588, -12.652, -14.474, -22.307, -20.573, -17.727, -26.359, -24.769, -33.813, -36.766, -38.314, -42.981, -52.148, -46.490, -48.529, -46.984, -58.447, -52.486, -43.853}, // Tabla Bayan
+    {-40.384, -40.543, -37.818, -31.991, -29.627, -21.906, -17.101, -30.970, 0.000, -29.715, -21.259, -32.819, -25.153, -36.239, -27.333, -35.935, -30.514, -48.586, -44.914, -47.315, -45.594, -57.464, -51.271, -42.097}, // Mridangam
+    {-49.011, -47.132, -44.746, -41.241, -37.373, -33.740, -28.028, 0.000, -27.592, -38.510, -44.928, -29.647, -31.028, -41.300, -27.981, -40.825, -44.990, -54.865, -46.846, -49.930, -46.965, -56.141, -53.359, -41.737}, // Ghatam
+    {-31.328, -28.143, -24.702, -20.390, -13.818, 0.000, -14.568, -23.030, -39.584, -19.693, -22.504, -23.504, -28.006, -32.850, -30.691, -28.668, -35.603, -46.429, -37.876, -40.713, -37.992, -47.713, -44.278, -33.035}, // Dholak
+    {-21.157, -16.506, -6.583, 0.000, -12.985, -3.558, -7.327, -18.206, -13.331, -20.021, -21.893, -22.864, -23.376, -29.885, -32.621, -29.152, -36.834, -42.193, -36.530, -40.164, -36.494, -44.147, -43.127, -30.600}, // Dhol
+    {-31.705, -30.265, -28.454, -24.835, -20.422, -18.071, -14.362, -9.484, 0.000, -7.233, -18.630, -10.353, -10.679, -13.108, -20.359, -18.824, -28.300, -29.775, -24.367, -27.800, -24.535, -32.758, -31.164, -18.897}, // Kanjira
+    {-39.324, -35.921, -32.005, -26.588, 0.000, -20.221, -29.812, -46.537, -27.269, -40.200, -33.072, -29.846, -36.000, -37.769, -45.427, -40.310, -47.302, -56.528, -48.679, -51.809, -48.699, -57.593, -55.123, -43.346}, // Thavil
+    {-21.897, -18.969, -13.209, 0.000, -18.634, -7.906, -6.765, -19.111, -19.128, -19.646, -9.178, -9.122, -22.831, -27.570, -30.356, -31.639, -34.855, -39.462, -38.790, -40.545, -40.804, -47.750, -45.632, -40.985}, // Timpani
+    {-15.635, 0.000, -13.405, -6.786, -13.113, -14.167, -17.894, -18.424, -27.247, -22.371, -21.349, -23.606, -26.107, -31.132, -33.510, -32.265, -37.495, -47.847, -39.767, -42.013, -40.083, -51.157, -45.967, -36.156}, // Bass Drum
+    {-40.650, -38.366, -36.017, -32.713, -28.388, -24.704, -18.845, 0.000, -24.832, -11.769, -26.685, -25.340, -25.244, -33.770, -32.538, -30.203, -38.852, -42.267, -38.181, -42.336, -38.186, -44.799, -45.033, -31.849}, // Snare Drum
+    {-38.330, -35.002, -31.202, -26.018, 0.000, -21.853, -12.561, -30.101, -25.918, -25.057, -32.543, -30.220, -39.040, -35.459, -40.246, -39.616, -45.201, -56.107, -47.497, -49.928, -47.718, -58.515, -53.727, -43.426}, // Frame Drum
+};
 
 } // namespace
 
@@ -8069,6 +8482,93 @@ int main()
             prev = snap.energy;
         }
         check(monotone, "snapshot energy decays monotonically");
+    }
+
+    std::printf("preset baseline\n");
+    {
+        double band_hz[kBandCount];
+        for (int b = 0; b < kBandCount; ++b)
+            band_hz[b] = 40.0 * std::pow(200.0, static_cast<double>(b) / (kBandCount - 1));
+
+        const ParamId ids[] = {ParamId::Tune,        ParamId::Decay,       ParamId::Damping,
+                               ParamId::Beater,      ParamId::PitchDrop,   ParamId::StrikeRadius,
+                               ParamId::LoadRadius,  ParamId::LoadDensity, ParamId::Gain};
+        const int n_presets = std::min(preset_count(), 12);
+        for (int p = 0; p < n_presets; ++p) {
+            const Preset &pr = presets()[p];
+            const double values[] = {pr.tune_hz,       pr.decay_s,       pr.damping,
+                                     pr.beater,       pr.pitch_drop_st, pr.strike_radius,
+                                     pr.load_radius,  pr.load_density,  pr.gain_db};
+            Synth s;
+            s.set_sample_rate(sr);
+            for (int i = 0; i < 9; ++i) s.set_param(ids[i], values[i]);
+            // This test is the non-audio thread, so resolve the loading here.
+            s.solve_loading();
+            s.strike(0.8);
+            const auto x = render(s, 1.0, sr);
+
+            double row[kBandCount];
+            double loudest = -1e9;
+            for (int b = 0; b < kBandCount; ++b) {
+                row[b] = 20.0 * std::log10(goertzel(x, band_hz[b], sr) + 1e-9);
+                if (row[b] > loudest) loudest = row[b];
+            }
+            double dist = 0.0;
+            for (int b = 0; b < kBandCount; ++b)
+                dist += std::fabs((row[b] - loudest) - kFingerprint[p][b]);
+
+            // Printed so a deliberate change can be regenerated.
+            std::printf("    {");
+            for (int b = 0; b < kBandCount; ++b)
+                std::printf("%.3f%s", row[b] - loudest, b + 1 < kBandCount ? ", " : "");
+            std::printf("}, // %s\n", pr.name);
+
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "%s matches its baseline", pr.name);
+            check(dist < 2.0, buf, dist);
+        }
+    }
+
+    std::printf("real-time deadline\n");
+    {
+        using clock = std::chrono::steady_clock;
+        Synth s;
+        s.set_sample_rate(sr);
+        s.set_param(ParamId::Decay, 4.0);
+        s.strike(1.0);
+        float block[128];
+        s.process(block, 128); // warm the mode table and the caches
+
+        const int blocks = 200;
+        const auto t0 = clock::now();
+        for (int i = 0; i < blocks; ++i) s.process(block, 128);
+        const double ms =
+            std::chrono::duration<double, std::milli>(clock::now() - t0).count() / blocks;
+        const double budget = 128.0 / sr * 1000.0;
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "steady 128-frame block within budget (%.3f of %.3f ms)",
+                      ms, budget);
+        check(ms < budget, buf, ms);
+
+        // A loading change must not solve in the callback: the audio thread
+        // only adopts a published table. The solve is timed separately, as the
+        // non-real-time operation it is.
+        s.set_param(ParamId::LoadRadius, 0.37);
+        s.set_param(ParamId::LoadDensity, 60.0);
+        const auto t1 = clock::now();
+        s.process(block, 128);
+        const double adopt_ms = std::chrono::duration<double, std::milli>(clock::now() - t1).count();
+        std::snprintf(buf, sizeof(buf),
+                      "loading change stays within the block budget (%.3f of %.3f ms)", adopt_ms,
+                      budget);
+        check(adopt_ms < budget, buf, adopt_ms);
+
+        const auto t2 = clock::now();
+        s.solve_loading();
+        const double solve_ms = std::chrono::duration<double, std::milli>(clock::now() - t2).count();
+        std::snprintf(buf, sizeof(buf), "off-thread solve completes (%.1f ms)", solve_ms);
+        check(solve_ms < 500.0, buf, solve_ms);
+        s.process(block, 128); // adopt the new table
     }
 
     std::printf("sample rates\n");
@@ -9104,10 +9604,12 @@ int main(int argc, char **argv)
 #include "standalone_audio.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 namespace {
 
@@ -9131,79 +9633,96 @@ public:
 
     double norm(core::ParamId id) const { return norm_[static_cast<int>(id)]; }
 
+    // Single-producer (UI thread) / single-consumer (audio thread) ring. head
+    // is written only by the producer and tail only by the consumer, so an
+    // event pushed during a drain cannot be lost - the old shared counter
+    // could erase it.
+    struct Event {
+        enum class Kind : int { Param, NoteOn, Choke };
+        Kind kind = Kind::Param;
+        int id = 0;
+        float value = 0;
+    };
+
+    bool push(const Event &e)
+    {
+        const int head = head_.load(std::memory_order_relaxed);
+        const int tail = tail_.load(std::memory_order_acquire);
+        if (head - tail >= kQueue) return false; // full: drop newest
+        events_[head & (kQueue - 1)] = e;
+        head_.store(head + 1, std::memory_order_release);
+        return true;
+    }
+
+    bool pop(Event &e)
+    {
+        const int tail = tail_.load(std::memory_order_relaxed);
+        const int head = head_.load(std::memory_order_acquire);
+        if (tail == head) return false;
+        e = events_[tail & (kQueue - 1)];
+        tail_.store(tail + 1, std::memory_order_release);
+        return true;
+    }
+
     void set_param(core::ParamId id, double normalised)
     {
         const int i = static_cast<int>(id);
         norm_[i] = normalised;
-
-        // Queue for the audio thread. The queue is a simple lock-free ring; if
-        // it is full the oldest entry is dropped, which is acceptable for a
-        // control-rate parameter.
-        const int slot = param_count_.load(std::memory_order_acquire);
-        if (slot < kQueue) {
-            param_id_[slot].store(i, std::memory_order_relaxed);
-            param_value_[slot].store(static_cast<float>(core::param_from_normalised(id, normalised)),
-                                     std::memory_order_relaxed);
-            param_count_.store(slot + 1, std::memory_order_release);
-        }
+        Event e;
+        e.kind = Event::Kind::Param;
+        e.id = i;
+        e.value = static_cast<float>(core::param_from_normalised(id, normalised));
+        push(e);
     }
 
     void note_on(int midi_note, float velocity)
     {
         // Note events are queued too: strike() from the UI thread while the audio
         // thread is inside process() would race on the resonator state.
-        const int slot = note_count_.load(std::memory_order_acquire);
-        if (slot < kQueue) {
-            note_key_[slot].store(midi_note, std::memory_order_relaxed);
-            note_vel_[slot].store(velocity, std::memory_order_relaxed);
-            note_count_.store(slot + 1, std::memory_order_release);
-        }
+        Event e;
+        e.kind = Event::Kind::NoteOn;
+        e.id = midi_note;
+        e.value = velocity;
+        push(e);
     }
 
     void choke()
     {
-        // Represented as a silent note-on with a special key.
-        note_on(-1, 0.0f);
+        Event e;
+        e.kind = Event::Kind::Choke;
+        push(e);
     }
 
     void render(float *out, std::uint32_t frames) override
     {
-        int n = param_count_.load(std::memory_order_acquire);
-        for (int i = 0; i < n && i < kQueue; ++i)
-            synth_.set_param(static_cast<core::ParamId>(param_id_[i].load(std::memory_order_relaxed)),
-                             param_value_[i].load(std::memory_order_relaxed));
-        param_count_.store(0, std::memory_order_release);
-
-        int m = note_count_.load(std::memory_order_acquire);
-        for (int i = 0; i < m && i < kQueue; ++i) {
-            const int key = note_key_[i].load(std::memory_order_relaxed);
-            const float vel = note_vel_[i].load(std::memory_order_relaxed);
-            if (key < 0) {
+        Event e;
+        while (pop(e)) {
+            switch (e.kind) {
+            case Event::Kind::Param:
+                synth_.set_param(static_cast<core::ParamId>(e.id), e.value);
+                break;
+            case Event::Kind::NoteOn:
+                synth_.set_tuning_hz(core::midi_note_to_hz(e.id));
+                synth_.strike(e.value);
+                break;
+            case Event::Kind::Choke:
                 synth_.choke();
-            } else {
-                synth_.set_tuning_hz(core::midi_note_to_hz(key));
-                synth_.strike(vel);
+                break;
             }
         }
-        note_count_.store(0, std::memory_order_release);
-
         synth_.process(out, frames);
     }
 
     void reset() override { synth_.reset(); }
 
 private:
-    static constexpr int kQueue = 32;
+    static constexpr int kQueue = 64; // power of two
     core::Synth synth_;
     double norm_[core::kParamCount]{};
 
-    std::atomic<int> param_count_{0};
-    std::atomic<int> param_id_[kQueue]{};
-    std::atomic<float> param_value_[kQueue]{};
-
-    std::atomic<int> note_count_{0};
-    std::atomic<int> note_key_[kQueue]{};
-    std::atomic<float> note_vel_[kQueue]{};
+    Event events_[kQueue];
+    std::atomic<int> head_{0}; // producer
+    std::atomic<int> tail_{0}; // consumer
 };
 
 struct App {
@@ -9238,15 +9757,21 @@ void note_on(void *user, int midi_note, float velocity)
 
 void note_off(void *, int) {}
 
+void choke(void *user) { static_cast<App *>(user)->source.choke(); }
+
 int preset_index(void *user)
 {
     // Report which preset the current loading matches, so the selector highlights
     // correctly even after a manual edit lands on another instrument's values.
+    // Read the GUI mirror, not the Synth: the audio thread owns the Synth.
     auto *app = static_cast<App *>(user);
-    const auto &synth = app->source.synth();
     core::Loading l;
-    l.load_radius = synth.param(core::ParamId::LoadRadius);
-    l.density_ratio = synth.param(core::ParamId::LoadDensity);
+    l.load_radius = core::param_from_normalised(core::ParamId::LoadRadius,
+                                                app->source.norm(core::ParamId::LoadRadius));
+    l.density_ratio = core::param_from_normalised(core::ParamId::LoadDensity,
+                                                  app->source.norm(core::ParamId::LoadDensity));
+    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
+    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
     return core::preset_index_for_loading(l);
 }
 
@@ -9255,14 +9780,18 @@ void apply_preset(void *user, int index)
     auto *app = static_cast<App *>(user);
     if (index < 0 || index >= core::preset_count()) return;
     const core::Preset &p = core::presets()[index];
-    app->source.synth().apply_preset(p.name);
 
-    // Push every applied value back into the GUI's mirrored normalised array or
-    // the sliders will not follow the preset.
-    for (int i = 0; i < core::kParamCount; ++i) {
-        const auto id = static_cast<core::ParamId>(i);
-        app->source.set_param(id, core::param_to_normalised(id, app->source.synth().param(id)));
-    }
+    // Queue the bundle like any other parameter change; the audio thread owns
+    // the Synth.
+    const core::ParamId ids[] = {
+        core::ParamId::Tune,       core::ParamId::Decay,       core::ParamId::Damping,
+        core::ParamId::Beater,     core::ParamId::PitchDrop,   core::ParamId::StrikeRadius,
+        core::ParamId::LoadRadius, core::ParamId::LoadDensity, core::ParamId::Gain};
+    const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
+                             p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
+                             p.gain_db};
+    for (int i = 0; i < 9; ++i)
+        app->source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
 }
 
 void usage()
@@ -9369,6 +9898,7 @@ int main(int argc, char **argv)
     cb.closed = closed;
     cb.note_on = note_on;
     cb.note_off = note_off;
+    cb.choke = choke;
     cb.apply_preset = apply_preset;
     cb.preset_index = preset_index;
 
@@ -9398,6 +9928,9 @@ int main(int argc, char **argv)
         float buf[800];
         const double dt = 1.0 / 60.0;
         for (int f = 0; f < shot_frames; ++f) {
+            // Loading changes are solved on this (non-audio) thread; the audio
+            // callback only adopts the published table.
+            app->source.synth().solve_loading();
             // Deliberately a single strike, no retriggering. Re-striking on a
             // frame interval made every capture land at the same point in the
             // note's decay, which hid the animation entirely and made two shots
@@ -9435,7 +9968,12 @@ int main(int argc, char **argv)
     // call, exactly as the plugin's timer callback does.
     const double start = static_cast<double>(clock()) / CLOCKS_PER_SEC;
     while (!bassel::standalone::window_should_close()) {
+        // Solve any loading change here, on the UI thread, before the frame.
+        app->source.synth().solve_loading();
         app->gui.render_frame();
+        // The GUI no longer caps the frame rate (the plugin's host timer does
+        // that); the standalone paces itself so it does not spin a core.
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
         if (run_seconds > 0.0) {
             const double now = static_cast<double>(clock()) / CLOCKS_PER_SEC;
             if (now - start > run_seconds) break;

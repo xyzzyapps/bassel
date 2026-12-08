@@ -259,13 +259,28 @@ build, which would fail loudly if a header leaked across.
 
 Communication is one-way per direction and lock-free:
 
-- **GUI → audio**: parameter edits and note events go into fixed-size atomic
-  ring buffers that the audio thread drains at the top of `process()`. A full
-  queue drops the newest entry, which is acceptable at control rate.
+- **GUI → audio**: parameter edits, note events, preset bundles, choke and
+  gesture begin/end go into one fixed-size SPSC ring (`Plugin::EventQueue`, 256
+  slots). The producer advances `head`, the consumer advances `tail`; neither can
+  erase the other's work. An earlier shared counter could lose an event pushed
+  while the audio thread was draining. A full queue drops the newest entry,
+  which is acceptable at control rate. The audio thread drains the ring at the
+  top of `process()` and is the only thread that writes the `Synth`.
 - **audio → GUI**: the display state (mode amplitudes, energy, strike azimuth) is
   published through a **seqlock**. The writer bumps an atomic sequence number to
   an odd value, writes the payload, then bumps it even; the reader retries if the
-  value changed. The audio thread never waits.
+  value changed. The audio thread never waits. If the reader exhausts its retry
+  budget it returns the last coherent frame rather than a blank one.
+- **plugin → host**: parameter changes made in the GUI are echoed to the host as
+  `CLAP_EVENT_PARAM_VALUE` (and gesture begin/end) on `process->out_events`,
+  instead of a parameter rescan per frame.
+
+The loaded-membrane solve never runs on the audio thread. When a loading
+parameter changes, the plugin asks the host for a main-thread callback and runs
+`Synth::solve_loading()` there (the standalone runs it from its UI loop). The
+solve publishes its ratio table under a seqlock; `process()` copies the table
+once per generation, which measured 0.006 ms against the 2.67 ms budget for 128
+frames. The audio thread also never logs or takes the Bessel-cache mutex.
 
 The first version of the seqlock wrote the payload *before* marking the sequence
 odd, which allows a reader to observe a half-updated frame. Fixed, and the
@@ -582,10 +597,10 @@ Nine suites, all passing, run by `ctest`.
 | suite | covers |
 |---|---|
 | `bessel` | J_n against reference values; 25 reference zeros to 1e-9; roots are roots (scaled by local slope); monotonicity in m |
-| `loading` | the unloaded limit reduces EXACTLY to the Bessel zeros; loading only lowers pitch; monotone in density and patch size; tabla-like loading is measurably more harmonic; continuity across a density sweep; degenerate inputs |
+| `loading` | the unloaded limit reduces EXACTLY to the Bessel zeros; loading only lowers pitch; monotone in density and patch size; tabla-like loading is measurably more harmonic; continuity across a density sweep; 40 random loading points are complete, finite and strictly ascending; degenerate inputs |
 | `presets` | table integrity and unique names; every value inside its parameter range; tabla measurably more harmonic than timpani; applying a preset moves every mirrored value; unknown preset rejected; different presets render different audio; every preset renders finite, audible, bounded audio |
 | `membrane` | partial ratios 1.593 / 2.135; rim vanishes; basis normalised to peak 1; centre strike excites no angular mode; fundamental axisymmetric; n=2 is pi-periodic |
-| `synth` | 10 s stability at 4 tunings; silence before a strike; exact tuning at 4 sample rates (all within 0.00 cents); decay; choke; velocity scaling; strike position; stick angle drives the snapshot but not the sound; stick height/tilt leave audio bit-identical; snapshot monotonicity |
+| `synth` | 10 s stability at 4 tunings; silence before a strike; exact tuning at 4 sample rates (all within 0.00 cents); decay; choke; velocity scaling; strike position; stick angle drives the snapshot but not the sound; stick height/tilt leave audio bit-identical; snapshot monotonicity; per-preset 24-band spectral baseline; a steady 128-frame block and a loading-change block within the real 2.67 ms budget, with the solve timed off-thread |
 | `params` | table integrity; normalised round-trip; clamping; text formatting; note naming; cents; MIDI |
 | `ui` | band stacking; tab strip layout and hit tests; slot hit tests; piano tiling; black keys shadow white; chromatic key mapping |
 | `display` | blend targets; hysteresis; no single-frame snap; degenerate input |

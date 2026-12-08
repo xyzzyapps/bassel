@@ -1,5 +1,6 @@
 #include "core/bessel.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <mutex>
 
@@ -164,7 +165,9 @@ void collect_zeros(int n, int count, double *out)
 
 struct ZeroCache {
     double table[kBesselMaxOrder + 1][kBesselMaxZero + 1];
-    bool ready = false;
+    // Atomic so a reader on the audio thread can take the ready fast path
+    // without locking. The mutex is only used for the one-time build.
+    std::atomic<bool> ready{false};
     std::mutex mutex;
 };
 
@@ -178,7 +181,7 @@ void build_cache(ZeroCache &c)
 {
     for (int n = 0; n <= kBesselMaxOrder; ++n)
         collect_zeros(n, kBesselMaxZero, &c.table[n][1]);
-    c.ready = true;
+    c.ready.store(true, std::memory_order_release);
 }
 
 } // namespace
@@ -210,8 +213,12 @@ double bessel_zero(int n, int m)
     if (n < 0) n = -n;
 
     ZeroCache &c = cache();
-    std::lock_guard<std::mutex> lock(c.mutex);
-    if (!c.ready) build_cache(c);
+    // Fast path: once built, the table is immutable and can be read with no
+    // lock at all. That keeps the audio thread out of the mutex.
+    if (!c.ready.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(c.mutex);
+        if (!c.ready.load(std::memory_order_relaxed)) build_cache(c);
+    }
 
     if (n <= kBesselMaxOrder && m <= kBesselMaxZero) return c.table[n][m];
 

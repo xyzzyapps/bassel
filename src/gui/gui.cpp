@@ -104,7 +104,9 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
 
     raylib_window_ = GetWindowHandle();
     SetExitKey(KEY_NULL); // Escape must not close the plugin window
-    SetTargetFPS(60);
+    // No SetTargetFPS: in the plugin the host timer paces frames, and sleeping
+    // inside EndDrawing would stall the host's UI thread. The standalone paces
+    // its own loop.
 
     if (parent_hwnd) {
         host_ = platform::adopt_parent(parent_hwnd);
@@ -372,8 +374,15 @@ void Gui::draw_ui()
                        rgba(210, 214, 224, 255));
 
     if (tab_ == Tab::Membrane) {
+        // Name the loudest mode actually ringing, not a fixed one.
+        const core::ModeTable &table = core::mode_table();
+        int strongest = 0;
+        for (int i = 1; i < core::kModeCount; ++i)
+            if (snap_.envelope[i] > snap_.envelope[strongest]) strongest = i;
+        const core::Mode &md = table.modes[strongest];
         char title[64];
-        std::snprintf(title, sizeof(title), "J%d(j%d%d r)   %.1f Hz", 2, 2, 2, snap_.tuning_hz);
+        std::snprintf(title, sizeof(title), "J%d(j%d,%d r)   %.1f Hz", md.n, md.n, md.m,
+                      snap_.tuning_hz);
         draw_text(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 10.0f),
                  static_cast<int>(15.0f * s), kInkDim);
 
@@ -427,7 +436,10 @@ void Gui::draw_ui()
         if (is_active) {
             const double next = ui_drag_to_normalised(ui_state_.drag_start_norm, ui_state_.drag_start_y,
                                                       mouse.y, slot.h);
-            if (cb_.param_changed) cb_.param_changed(cb_.user, id, next);
+            // Only report real changes: firing every frame spams the host's
+            // parameter events with identical values.
+            if (cb_.param_changed && std::fabs(next - norm) > 1e-9)
+                cb_.param_changed(cb_.user, id, next);
         }
 
         draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s);
@@ -748,14 +760,16 @@ void Gui::handle_keyboard()
     if (IsKeyPressed(KEY_Z)) computer_base_note_ = std::max(kLowestNote, computer_base_note_ - 12);
     if (IsKeyPressed(KEY_X)) computer_base_note_ = std::min(108, computer_base_note_ + 12);
 
-    // Space chokes the head, like a hand on the drum.
-    if (IsKeyPressed(KEY_SPACE) && cb_.note_off) {
+    // Space chokes the head, like a hand on the drum. note_off only releases
+    // the keys; the choke is separate because a struck drum rings on.
+    if (IsKeyPressed(KEY_SPACE)) {
         for (int n = 0; n < 128; ++n)
             if (held_key_[n]) {
                 held_key_[n] = false;
-                cb_.note_off(cb_.user, n);
+                if (cb_.note_off) cb_.note_off(cb_.user, n);
             }
         held_computer_note_ = -1;
+        if (cb_.choke) cb_.choke(cb_.user);
     }
 }
 

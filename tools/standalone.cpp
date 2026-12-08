@@ -22,10 +22,12 @@
 #include "standalone_audio.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 namespace {
 
@@ -49,79 +51,96 @@ public:
 
     double norm(core::ParamId id) const { return norm_[static_cast<int>(id)]; }
 
+    // Single-producer (UI thread) / single-consumer (audio thread) ring. head
+    // is written only by the producer and tail only by the consumer, so an
+    // event pushed during a drain cannot be lost - the old shared counter
+    // could erase it.
+    struct Event {
+        enum class Kind : int { Param, NoteOn, Choke };
+        Kind kind = Kind::Param;
+        int id = 0;
+        float value = 0;
+    };
+
+    bool push(const Event &e)
+    {
+        const int head = head_.load(std::memory_order_relaxed);
+        const int tail = tail_.load(std::memory_order_acquire);
+        if (head - tail >= kQueue) return false; // full: drop newest
+        events_[head & (kQueue - 1)] = e;
+        head_.store(head + 1, std::memory_order_release);
+        return true;
+    }
+
+    bool pop(Event &e)
+    {
+        const int tail = tail_.load(std::memory_order_relaxed);
+        const int head = head_.load(std::memory_order_acquire);
+        if (tail == head) return false;
+        e = events_[tail & (kQueue - 1)];
+        tail_.store(tail + 1, std::memory_order_release);
+        return true;
+    }
+
     void set_param(core::ParamId id, double normalised)
     {
         const int i = static_cast<int>(id);
         norm_[i] = normalised;
-
-        // Queue for the audio thread. The queue is a simple lock-free ring; if
-        // it is full the oldest entry is dropped, which is acceptable for a
-        // control-rate parameter.
-        const int slot = param_count_.load(std::memory_order_acquire);
-        if (slot < kQueue) {
-            param_id_[slot].store(i, std::memory_order_relaxed);
-            param_value_[slot].store(static_cast<float>(core::param_from_normalised(id, normalised)),
-                                     std::memory_order_relaxed);
-            param_count_.store(slot + 1, std::memory_order_release);
-        }
+        Event e;
+        e.kind = Event::Kind::Param;
+        e.id = i;
+        e.value = static_cast<float>(core::param_from_normalised(id, normalised));
+        push(e);
     }
 
     void note_on(int midi_note, float velocity)
     {
         // Note events are queued too: strike() from the UI thread while the audio
         // thread is inside process() would race on the resonator state.
-        const int slot = note_count_.load(std::memory_order_acquire);
-        if (slot < kQueue) {
-            note_key_[slot].store(midi_note, std::memory_order_relaxed);
-            note_vel_[slot].store(velocity, std::memory_order_relaxed);
-            note_count_.store(slot + 1, std::memory_order_release);
-        }
+        Event e;
+        e.kind = Event::Kind::NoteOn;
+        e.id = midi_note;
+        e.value = velocity;
+        push(e);
     }
 
     void choke()
     {
-        // Represented as a silent note-on with a special key.
-        note_on(-1, 0.0f);
+        Event e;
+        e.kind = Event::Kind::Choke;
+        push(e);
     }
 
     void render(float *out, std::uint32_t frames) override
     {
-        int n = param_count_.load(std::memory_order_acquire);
-        for (int i = 0; i < n && i < kQueue; ++i)
-            synth_.set_param(static_cast<core::ParamId>(param_id_[i].load(std::memory_order_relaxed)),
-                             param_value_[i].load(std::memory_order_relaxed));
-        param_count_.store(0, std::memory_order_release);
-
-        int m = note_count_.load(std::memory_order_acquire);
-        for (int i = 0; i < m && i < kQueue; ++i) {
-            const int key = note_key_[i].load(std::memory_order_relaxed);
-            const float vel = note_vel_[i].load(std::memory_order_relaxed);
-            if (key < 0) {
+        Event e;
+        while (pop(e)) {
+            switch (e.kind) {
+            case Event::Kind::Param:
+                synth_.set_param(static_cast<core::ParamId>(e.id), e.value);
+                break;
+            case Event::Kind::NoteOn:
+                synth_.set_tuning_hz(core::midi_note_to_hz(e.id));
+                synth_.strike(e.value);
+                break;
+            case Event::Kind::Choke:
                 synth_.choke();
-            } else {
-                synth_.set_tuning_hz(core::midi_note_to_hz(key));
-                synth_.strike(vel);
+                break;
             }
         }
-        note_count_.store(0, std::memory_order_release);
-
         synth_.process(out, frames);
     }
 
     void reset() override { synth_.reset(); }
 
 private:
-    static constexpr int kQueue = 32;
+    static constexpr int kQueue = 64; // power of two
     core::Synth synth_;
     double norm_[core::kParamCount]{};
 
-    std::atomic<int> param_count_{0};
-    std::atomic<int> param_id_[kQueue]{};
-    std::atomic<float> param_value_[kQueue]{};
-
-    std::atomic<int> note_count_{0};
-    std::atomic<int> note_key_[kQueue]{};
-    std::atomic<float> note_vel_[kQueue]{};
+    Event events_[kQueue];
+    std::atomic<int> head_{0}; // producer
+    std::atomic<int> tail_{0}; // consumer
 };
 
 struct App {
@@ -156,15 +175,21 @@ void note_on(void *user, int midi_note, float velocity)
 
 void note_off(void *, int) {}
 
+void choke(void *user) { static_cast<App *>(user)->source.choke(); }
+
 int preset_index(void *user)
 {
     // Report which preset the current loading matches, so the selector highlights
     // correctly even after a manual edit lands on another instrument's values.
+    // Read the GUI mirror, not the Synth: the audio thread owns the Synth.
     auto *app = static_cast<App *>(user);
-    const auto &synth = app->source.synth();
     core::Loading l;
-    l.load_radius = synth.param(core::ParamId::LoadRadius);
-    l.density_ratio = synth.param(core::ParamId::LoadDensity);
+    l.load_radius = core::param_from_normalised(core::ParamId::LoadRadius,
+                                                app->source.norm(core::ParamId::LoadRadius));
+    l.density_ratio = core::param_from_normalised(core::ParamId::LoadDensity,
+                                                  app->source.norm(core::ParamId::LoadDensity));
+    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
+    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
     return core::preset_index_for_loading(l);
 }
 
@@ -173,14 +198,18 @@ void apply_preset(void *user, int index)
     auto *app = static_cast<App *>(user);
     if (index < 0 || index >= core::preset_count()) return;
     const core::Preset &p = core::presets()[index];
-    app->source.synth().apply_preset(p.name);
 
-    // Push every applied value back into the GUI's mirrored normalised array or
-    // the sliders will not follow the preset.
-    for (int i = 0; i < core::kParamCount; ++i) {
-        const auto id = static_cast<core::ParamId>(i);
-        app->source.set_param(id, core::param_to_normalised(id, app->source.synth().param(id)));
-    }
+    // Queue the bundle like any other parameter change; the audio thread owns
+    // the Synth.
+    const core::ParamId ids[] = {
+        core::ParamId::Tune,       core::ParamId::Decay,       core::ParamId::Damping,
+        core::ParamId::Beater,     core::ParamId::PitchDrop,   core::ParamId::StrikeRadius,
+        core::ParamId::LoadRadius, core::ParamId::LoadDensity, core::ParamId::Gain};
+    const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
+                             p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
+                             p.gain_db};
+    for (int i = 0; i < 9; ++i)
+        app->source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
 }
 
 void usage()
@@ -287,6 +316,7 @@ int main(int argc, char **argv)
     cb.closed = closed;
     cb.note_on = note_on;
     cb.note_off = note_off;
+    cb.choke = choke;
     cb.apply_preset = apply_preset;
     cb.preset_index = preset_index;
 
@@ -316,6 +346,9 @@ int main(int argc, char **argv)
         float buf[800];
         const double dt = 1.0 / 60.0;
         for (int f = 0; f < shot_frames; ++f) {
+            // Loading changes are solved on this (non-audio) thread; the audio
+            // callback only adopts the published table.
+            app->source.synth().solve_loading();
             // Deliberately a single strike, no retriggering. Re-striking on a
             // frame interval made every capture land at the same point in the
             // note's decay, which hid the animation entirely and made two shots
@@ -353,7 +386,12 @@ int main(int argc, char **argv)
     // call, exactly as the plugin's timer callback does.
     const double start = static_cast<double>(clock()) / CLOCKS_PER_SEC;
     while (!bassel::standalone::window_should_close()) {
+        // Solve any loading change here, on the UI thread, before the frame.
+        app->source.synth().solve_loading();
         app->gui.render_frame();
+        // The GUI no longer caps the frame rate (the plugin's host timer does
+        // that); the standalone paces itself so it does not spin a core.
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
         if (run_seconds > 0.0) {
             const double now = static_cast<double>(clock()) / CLOCKS_PER_SEC;
             if (now - start > run_seconds) break;

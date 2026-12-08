@@ -7,15 +7,32 @@ experiences because of it, and what a fix would involve.
 Ordered by severity: correctness and real-time safety first, then acoustic
 fidelity, then scope.
 
-Last audited: commit `d876778`.
+Last audited: 2026-12, after the Phase 13 fixes.
 
-**Fixed since that audit:** the two mode-ordering bugs in §2.11, the link-line
-duplication that made the standalone fail to link, the preset button row replaced
-by a dropdown, the dropdown's z-order (it was painted before the panel, which
-covered 10 of its 12 rows), the Bessel tab's missing angular dimension, the disc
-rendered as an unreadable gradient, the radial curves scaled so that 18 of 24 lay
-flat on the axis, and the disc strobing because it derived polarity from the
-rotating displacement. Everything else below still stands.
+**Fixed since the previous audit:** the two mode-ordering bugs in §2.11, the
+link-line duplication that made the standalone fail to link, the preset button
+row replaced by a dropdown, the dropdown's z-order (it was painted before the
+panel, which covered 10 of its 12 rows), the Bessel tab's missing angular
+dimension, the disc rendered as an unreadable gradient, the radial curves scaled
+so that 18 of 24 lay flat on the axis, and the disc strobing because it derived
+polarity from the rotating displacement.
+
+**Fixed in the Phase 13 audit pass:** §1.2 (the GUI no longer reads or writes the
+`Synth`; every main-thread action is queued), §1.3 (the reader keeps its last
+coherent frame), and the logging and Bessel-cache locking on the audio path.
+
+**Fixed in the solver pass:** §1.1. The loaded-membrane solve now runs on a
+non-audio thread (`Synth::solve_loading()`, called from the host main thread or
+the standalone UI loop) and publishes its table through a seqlock;
+`process()` only copies the table (measured 0.006 ms against the 2.67 ms
+128-frame budget, with the solve itself at 39 ms off-thread).
+
+**Fixed in the stabilisation pass:** §2.2 (decay and radiated weight use the
+sounding ratio), §5.1 (per-preset spectral baseline in `test_synth`). §2.11's
+ordering guarantee is now also swept across 40 random loading points in
+`test_loading`. §5.2 now asserts the real budget for both the steady and the
+loading-change block, with the solve timed off-thread. Everything else below
+still stands.
 
 The strobing fix went deeper than the display: the synth had been discarding the
 sign of the strike excitation with `fabs()`, so every mode started in phase. That
@@ -26,12 +43,18 @@ survived several rounds of review.
 
 ## 1. Real-time safety
 
-### 1.1 A loading change can overrun the audio deadline by 4x
+### 1.1 (fixed) A loading change could overrun the audio deadline by 4x
 
-**What.** `Synth::process()` calls `recalc_modes()`, and `recalc_modes()` may run
-the loaded-membrane solver, which costs milliseconds. That is two problems in one:
-an unbounded amount of work on the audio thread, and a blocking-free but
-still-expensive root search inside the callback.
+**Status. Fixed in the solver pass.** The solve is off the audio thread: the
+plugin runs it from the host main thread (`timer_callback` /
+`on_main_thread`, requested with `host->request_callback`) and the standalone
+from its UI loop. The audio thread adopts the published ratio table under a
+seqlock. The Phase 13 pass had already removed the log write and the Bessel
+cache mutex from this path.
+
+**What it was.** `Synth::process()` called `recalc_modes()`, which could run the
+loaded-membrane solver: unbounded work and an expensive root search inside the
+callback.
 
 **Measured.** Changing `load_density` and then calling `process(512)`:
 
@@ -60,7 +83,12 @@ have `process()` pick up a completed table by swapping a pointer (double buffer)
 `process()` must never call the solver. Until then, **drag the Syahi sliders with
 a large buffer, or expect dropouts.**
 
-### 1.2 The GUI reads `Synth` state from the main thread while audio may run
+### 1.2 (fixed) The GUI read `Synth` state from the main thread while audio may run
+
+**Status. Fixed in Phase 13.** All main-thread actions (parameter edits, notes,
+presets, gestures, choke) now go through one SPSC event ring, and the GUI reads
+only the atomic parameter mirror and the snapshot. The description below is kept
+as the record of the failure mode.
 
 **What.** These plugin callbacks run on the main thread and read the synth's
 parameter array directly, with no synchronisation:
@@ -85,7 +113,11 @@ and unpredictably.
 the selector can highlight without touching the synth. `apply_preset` should
 enqueue, not apply.
 
-### 1.3 The seqlock writer is correct but the reader can give up silently
+### 1.3 (fixed) The seqlock writer is correct but the reader can give up silently
+
+**Status. Fixed in Phase 13.** After the retry budget the reader now returns its
+last coherent frame instead of a zeroed snapshot, so the display no longer
+blanks for a frame.
 
 **What.** `read_snapshot()` retries 128 times and then returns a zeroed snapshot.
 If that happens during a loud note, the GUI shows a flat head and empty Bessel
@@ -130,7 +162,12 @@ the pieced-together function. The renderer, the radial panel and the disc would
 then match the sound. This is a contained change but touches the solver's API and
 three drawing paths.
 
-### 2.2 Damping is applied using the unloaded ratio, not the sounding one
+### 2.2 (fixed) Damping was applied using the unloaded ratio, not the sounding one
+
+**Status. Fixed in the stabilisation pass.** `recalc_modes()` now uses
+`ratios_[i]` (the sounding ratio) for both the T60 tilt and the radiated weight.
+The preset spectral baseline was regenerated afterwards, so the change in timbre
+is recorded rather than accidental.
 
 **What.** In `recalc_modes()`:
 
@@ -293,11 +330,11 @@ now refuses to mix loaded and unloaded ratios, keeping the previous table and
 logging instead. `test_presets` asserts completeness, ascending order and
 difference-from-unloaded for every preset.
 
-**Residual limitation.** The ordering guarantee is only tested at the twelve
-preset points, not across the whole continuous parameter space. A pathological
-`(load_radius, load_density)` pair outside the presets could still produce a
-duplicate or near-duplicate root that the dedup threshold (`1e-6`) accepts. Not
-observed, but not proven either.
+**Residual limitation.** `test_loading` now sweeps 40 deterministic random
+loading points and asserts a complete, ascending, finite list. That is evidence
+across the parameter space, not a proof: the root scan still steps at a fixed
+0.01 in `k`, so two roots closer than one step could in principle be skipped,
+and the dedup threshold is `1e-6`.
 
 ---
 
@@ -407,7 +444,12 @@ physical meaning there either.
 
 ## 5. Testing gaps
 
-### 5.1 No audio regression baseline
+### 5.1 (fixed) No audio regression baseline
+
+**Status. Fixed in the stabilisation pass.** `test_synth` renders all twelve
+presets and compares a 24-band spectral fingerprint against a stored table, with
+a tolerance coarse enough to survive honest retuning. A deliberate timbre change
+must regenerate the table; the test prints the new rows.
 
 The tests assert *properties* (finite, bounded, harmonic, monotone) rather than
 comparing against stored renders. A change that alters the timbre of every preset
@@ -416,11 +458,13 @@ in a musically bad way would still pass all nine suites.
 **Fix.** Store a reference render per preset and assert spectral distance against
 it, with a tolerance wide enough to survive intentional retuning.
 
-### 5.2 The real-time violation in 1.1 has no automated guard
+### 5.2 (fixed) The real-time violation in 1.1 had no automated guard
 
-There is no test that runs `process()` under a deadline. The 10.11 ms figure was
+**Status. Fixed.** `test_synth` times a steady 128-frame block and a loading-change block against the real 2.67 ms budget, and times the off-thread solve separately. It fails if either audio-path measurement exceeds the budget.
+
+There was no test that ran `process()` under a deadline; the 10.11 ms figure was
 measured by hand. A test that renders with a fake 2.67 ms budget and fails on
-overrun would have caught it at the time the solver was added.
+overrun would have caught it when the solver was added.
 
 **Fix.** Add a timing assertion to `test_synth`, measured with a monotonic clock on
 a large number of blocks so it is stable.
@@ -460,27 +504,27 @@ Listed so they are not mistaken for missing work:
 
 | # | limitation | severity | effort to fix |
 |---|---|---|---|
-| 1.1 | solver runs on the audio thread, 4x overrun | **high** — causes dropouts | medium |
-| 1.2 | GUI reads/writes synth state unsynchronised | **high** — rare corruption | small |
-| 2.2 | damping uses the unloaded ratio | **medium** — wrong timbre on every loaded preset | tiny |
+| 1.1 | solver ran on the audio thread, 4x overrun | **fixed** | done |
+| 1.2 | GUI reads/writes synth state unsynchronised | **fixed** | done |
+| 2.2 | damping used the unloaded ratio | **fixed** | done |
 | 2.1 | visualisation shows unloaded mode shapes | **medium** — picture contradicts sound | medium |
 | 2.3 | no eccentric loading, bayan does not speak | **medium** — missing the bayan's signature | large |
 | 2.4 | no kettle coupling, timpani is weak | **medium** | medium |
 | 4.4 | presets cannot be automated | **medium** | small |
-| 1.3 | snapshot reader can silently give up | low | tiny |
+| 1.3 | snapshot reader can silently give up | **fixed** | done |
 | 2.5 | vessel drums approximated as membranes | low | large |
 | 2.6 | stepped-density idealisation | low (accepted) | research |
 | 2.7 | presets not fitted to recordings | low (accepted) | research |
 | 2.8 | beater is noise, not physics | low | small |
 | 2.9 | single head, no shell or snare | low | large |
 | 2.10 | colour scale and tab reference are heuristics | low | small |
-| 2.11 | mode ordering only guaranteed at the 12 presets | low (fixed, residual) | small |
+| 2.11 | mode ordering swept at 40 random points, not proven | low (residual) | small |
 | 3.3a | link failures are silent, hides ordinary errors | low (toolchain) | workaround |
 | 3.x | Windows only, one GUI per process, GL 3.3, unsigned | low (platform) | large |
 | 4.1 | two sticks not implemented | feature, agreed next | medium |
 | 4.2–4.6 | velocity, MIDI learn, units, feedback | low | small |
-| 5.x | no audio baseline, no RT guard, GUI untested, hosts unproven | low (process) | small–medium |
+| 5.x | audio baseline and real-budget RT guard added; GUI untested, hosts unproven | low (process) | small–medium |
 
-**If only three things are fixed:** 1.1, 1.2 and 2.2. The first two are audible
-bugs waiting to happen in a real session; the third is one line and makes every
-Indian preset sound correct.
+**What is left:** no high-severity item. Next, 2.1 (show the loaded shapes) and
+2.3 (the bayan's hand) buy the most musical fidelity, and 2.9/2.4/2.5 (second
+head, kettle, vessel body) are the agreed drum-family work.

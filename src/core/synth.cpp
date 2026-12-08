@@ -1,7 +1,6 @@
 #include "core/synth.hpp"
 
 #include "core/bessel.hpp"
-#include "core/log.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -54,6 +53,19 @@ Synth::Synth()
         params_[i] = info ? info->def : 0.0;
     }
     tuning_hz_ = params_[static_cast<int>(ParamId::Tune)];
+
+    // Start from the unloaded Bessel table. recalc_modes() replaces it with the
+    // loaded solution, but if that solve ever fails the instrument keeps a valid
+    // ascending mode list instead of zeroed frequencies (which would be silence).
+    const ModeTable &table = mode_table();
+    for (int i = 0; i < kModeN; ++i) ratios_[i] = table.modes[i].ratio;
+
+    load_radius_.store(params_[static_cast<int>(ParamId::LoadRadius)], std::memory_order_relaxed);
+    load_density_.store(params_[static_cast<int>(ParamId::LoadDensity)], std::memory_order_relaxed);
+    // Construction runs on a non-audio thread, so the default loading is solved now.
+    solve_loading();
+    adopt_ratios();
+
     recalc_modes();
     reset();
 }
@@ -87,6 +99,13 @@ void Synth::set_param(ParamId id, double value)
     value = param_clamp(id, value);
     params_[i] = value;
     if (id == ParamId::Tune) tuning_hz_ = value;
+    if (id == ParamId::LoadRadius) {
+        load_radius_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::LoadDensity) {
+        load_density_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    }
     modes_dirty_ = true;
 }
 
@@ -97,39 +116,10 @@ void Synth::recalc_modes()
     const double decay = params_[static_cast<int>(ParamId::Decay)];
     const double damping = params_[static_cast<int>(ParamId::Damping)];
 
-    // --- solve the loaded membrane, if the loading changed -------------------
-    //
-    // This is the expensive step (a transcendental root search per mode), so it is
-    // guarded by the cached parameters. Solving it in the audio callback would be
-    // a real-time violation, so the plugin resolves presets and parameter changes
-    // before handing control to process().
-    const Loading load = loading();
-    const bool loading_changed = load.load_radius != load_radius_cached_ ||
-                                 load.density_ratio != load_density_cached_;
-
-    if (loading_changed) {
-        load_radius_cached_ = load.load_radius;
-        load_density_cached_ = load.density_ratio;
-
-        double ratios[kModeCount];
-        int count = 0;
-        loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count);
-
-        // Every mode must come from the solver. Silently substituting unloaded
-        // Bessel ratios here was a real bug: those ratios are smaller than the
-        // solver's, so the mode list came out of frequency order. If the solver
-        // ever returns too few modes, keep the previous table and log, rather than
-        // shipping a scrambled instrument.
-        if (count >= kModeN) {
-            for (int i = 0; i < kModeN; ++i) ratios_[i] = ratios[i];
-            ratios_valid_ = true;
-        } else {
-            core::log::warn("synth: solver returned %d of %d modes; keeping the previous "
-                            "table (loading radius %.3f density %.1f)",
-                            count, kModeN, load.load_radius, load.density_ratio);
-            ratios_valid_ = false;
-        }
-    }
+    // The loaded-membrane solve does NOT happen here. It runs on a non-audio
+    // thread in solve_loading() and publishes ratios_; the audio thread only
+    // copies that table in adopt_ratios(). Recalc is therefore cheap and safe
+    // to call from process().
 
     // The synth's modes keep their (n, m) identities for the renderer and the
     // Bessel tab, but their frequencies come from the loaded solver. That is what
@@ -143,21 +133,86 @@ void Synth::recalc_modes()
         // Higher modes decay faster. damping = 0 makes every mode ring for the
         // full decay time; damping = 1 makes the third partial roughly eight
         // times shorter, which is about right for a real head.
+        //
+        // The tilt uses ratios_[i], the ratio the mode actually sounds at, not
+        // md.ratio, the unloaded Bessel ratio. On a loaded head those differ
+        // substantially and using the wrong one gives every Indian preset the
+        // wrong spectral decay.
+        const double ratio = ratios_[i] > 0.0 ? ratios_[i] : md.ratio;
         const double exponent = damping * 2.0;
-        const double t60 = std::max(decay * std::pow(md.ratio, -exponent), 0.005);
+        const double t60 = std::max(decay * std::pow(ratio, -exponent), 0.005);
         decay_[i] = t60_coeff(t60, sample_rate_);
 
         // Radiated weight: higher partials carry markedly less energy.
-        weight_[i] = std::pow(md.ratio, -(0.35 + 0.9 * damping));
+        weight_[i] = std::pow(ratio, -(0.35 + 0.9 * damping));
     }
     modes_dirty_ = false;
+}
+
+bool Synth::solve_loading()
+{
+    const double radius = load_radius_.load(std::memory_order_acquire);
+    const double density = load_density_.load(std::memory_order_acquire);
+
+    // Only clear the request if no newer change arrived while solving.
+    const auto clear_request = [&] {
+        if (load_radius_.load(std::memory_order_acquire) == radius &&
+            load_density_.load(std::memory_order_acquire) == density)
+            solve_needed_.store(false, std::memory_order_release);
+    };
+
+    if (radius == solved_radius_ && density == solved_density_) {
+        clear_request();
+        return false;
+    }
+
+    Loading load;
+    load.load_radius = radius > 0.0 ? radius : 0.0;
+    load.density_ratio = density > 1.0 ? density : 1.0;
+
+    double ratios[kModeCount];
+    int count = 0;
+    loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count);
+    if (count < kModeN) {
+        // Keep the previous table rather than shipping a scrambled instrument.
+        clear_request();
+        return false;
+    }
+
+    // Seqlock publish: odd while writing.
+    ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    for (int i = 0; i < kModeN; ++i) published_ratios_[i] = ratios[i];
+    std::atomic_thread_fence(std::memory_order_release);
+    ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+
+    solved_radius_ = radius;
+    solved_density_ = density;
+    clear_request();
+    return true;
+}
+
+void Synth::adopt_ratios()
+{
+    const std::uint32_t s0 = ratio_seq_.load(std::memory_order_relaxed);
+    if (s0 == adopted_seq_ || (s0 & 1u)) return;
+
+    std::atomic_thread_fence(std::memory_order_acquire);
+    double ratios[kModeN];
+    for (int i = 0; i < kModeN; ++i) ratios[i] = published_ratios_[i];
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (ratio_seq_.load(std::memory_order_relaxed) != s0) return; // writer moved: retry next block
+
+    for (int i = 0; i < kModeN; ++i) ratios_[i] = ratios[i];
+    adopted_seq_ = s0;
+    modes_dirty_ = true;
 }
 
 Loading Synth::loading() const
 {
     Loading l;
-    l.load_radius = params_[static_cast<int>(ParamId::LoadRadius)];
-    l.density_ratio = params_[static_cast<int>(ParamId::LoadDensity)];
+    l.load_radius = load_radius_.load(std::memory_order_acquire);
+    l.density_ratio = load_density_.load(std::memory_order_acquire);
     if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
     if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
     return l;
@@ -178,8 +233,11 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::LoadDensity, p->load_density);
     set_param(ParamId::Gain, p->gain_db);
 
-    // Presets change tuning and loading at once, so resolve immediately rather
-    // than waiting for the next sub-block.
+    // Presets change tuning and loading at once. This is a non-real-time entry
+    // point (tests, offline tools, and the standalone's own setup), so solve
+    // here and adopt immediately rather than waiting for a UI frame.
+    solve_loading();
+    adopt_ratios();
     recalc_modes();
     return true;
 }
@@ -188,6 +246,7 @@ void Synth::strike(double velocity)
 {
     velocity = std::clamp(velocity, 0.0, 1.0);
     if (velocity <= 0.0) return;
+    adopt_ratios();
     if (modes_dirty_) recalc_modes();
 
     const ModeTable &table = mode_table();
@@ -238,6 +297,8 @@ void Synth::strike(double velocity)
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
     ++strike_count_;
+    // Fresh noise per stroke, carried into process() rather than reseeded there.
+    noise_state_ = 0x9E3779B9u ^ (strike_count_ * 2654435761u);
     active_ = true;
 }
 
@@ -265,11 +326,14 @@ void Synth::reset()
 
 void Synth::process(float *out, std::uint32_t frames)
 {
+    adopt_ratios();
     if (modes_dirty_) recalc_modes();
 
     const double gain = db_to_lin(params_[static_cast<int>(ParamId::Gain)]);
+    // Continue the noise sequence instead of restarting it every callback: a
+    // beater burst can span blocks, and reseeding made it repeat audibly.
     Rng rng;
-    rng.s = 0x1234567u ^ (strike_count_ * 2654435761u);
+    rng.s = noise_state_;
 
     std::uint32_t done = 0;
     while (done < frames) {
@@ -330,6 +394,7 @@ void Synth::process(float *out, std::uint32_t frames)
 
         done += chunk;
     }
+    noise_state_ = rng.s;
 
     // Publish display state at block rate.
     Snapshot staging;
@@ -376,12 +441,14 @@ void Synth::read_snapshot(Snapshot &out) const
         Snapshot copy = snap_;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (seq_.load(std::memory_order_relaxed) == s0) {
+            last_good_ = copy;
             out = copy;
             return;
         }
     }
-    // Give up and report silence rather than a possibly torn frame.
-    out = Snapshot{};
+    // Give up on this attempt, but keep showing the last coherent frame rather
+    // than blanking the display for one frame.
+    out = last_good_;
 }
 
 } // namespace bassel::core

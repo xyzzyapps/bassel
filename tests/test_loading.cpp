@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 using namespace bassel::core;
@@ -195,6 +196,44 @@ int main()
             prev = r;
         }
         check(continuous, "fundamental varies continuously with density");
+    }
+
+    std::printf("parameter-space sweep\n");
+    {
+        // Deterministic pseudo-random loading points across the full range.
+        // This is the property the old fixed search bound violated: every point
+        // must yield a complete, finite, strictly ascending ratio list.
+        std::uint32_t seed = 0x12345678u;
+        auto next01 = [&seed] {
+            seed = seed * 1664525u + 1013904223u;
+            return static_cast<double>(seed >> 8) / static_cast<double>(1u << 24);
+        };
+        int bad = 0;
+        double worst_gap = 1e9;
+        for (int trial = 0; trial < 40; ++trial) {
+            Loading load;
+            load.load_radius = 0.02 + 0.93 * next01();
+            load.density_ratio = 1.2 + 58.8 * next01();
+            double ratios[64];
+            int count = 0;
+            loaded_partial_ratios(load, 5, 4, ratios, &count);
+            bool ok = count >= 24 && std::fabs(ratios[0] - 1.0) < 1e-12;
+            for (int i = 1; ok && i < 24; ++i) {
+                const double gap = ratios[i] - ratios[i - 1];
+                if (!(std::isfinite(ratios[i]) && gap > 1e-6)) ok = false;
+                if (gap < worst_gap) worst_gap = gap;
+            }
+            if (!ok) {
+                ++bad;
+                std::printf("    bad point r=%.3f d=%.1f count=%d\n", load.load_radius,
+                            load.density_ratio, count);
+            }
+        }
+        char buf[128];
+        std::snprintf(buf, sizeof(buf),
+                      "40 random loading points are complete and ascending (min gap %.1e)",
+                      worst_gap);
+        check(bad == 0, buf, worst_gap);
     }
 
     std::printf("degenerate input\n");

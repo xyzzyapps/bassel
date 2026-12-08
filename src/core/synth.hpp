@@ -55,6 +55,14 @@ public:
     // The current loading, derived from the two loading parameters.
     Loading loading() const;
 
+    // Solves the loaded membrane for the current loading and publishes the
+    // ratio table. Call from a NON-audio thread: process() only adopts the
+    // published table, so the solver never runs in the audio callback.
+    // Returns true when a new table was published.
+    bool solve_loading();
+    // True when the loading changed and solve_loading() has work to do.
+    bool solve_needed() const { return solve_needed_.load(std::memory_order_acquire); }
+
     // Sets a parameter by id from its physical value.
     void set_param(ParamId id, double value);
     double param(ParamId id) const { return params_[static_cast<int>(id)]; }
@@ -78,6 +86,9 @@ public:
 
 private:
     void recalc_modes();
+    // Audio-thread side of solve_loading(): copies a published table if one is
+    // newer, and marks the cheap mode recompute dirty. Never solves.
+    void adopt_ratios();
     void publish();
 
     static constexpr int kModeN = kModeCount;
@@ -98,14 +109,25 @@ private:
     // loaded membrane actually produces, replacing the plain Bessel-zero ratios;
     // `shapes_` is the matching (n, m) pair for the renderer and the Bessel tab.
     //
-    // Recomputed only when the loading parameters change, because solving the
-    // composite membrane takes milliseconds and must never happen in the audio
-    // callback.
+    // Recomputed only when the loading parameters change. The solve runs on a
+    // non-audio thread and publishes here; the audio thread copies the table and
+    // never waits for the solver.
     double ratios_[kModeN] = {};
     Mode shapes_[kModeN] = {};
-    bool ratios_valid_ = false; // false until the solver has filled ratios_
-    double load_radius_cached_ = -1.0;
-    double load_density_cached_ = -1.0;
+
+    // Loading parameters as atomics, so the solver thread can read a coherent
+    // pair while the audio thread applies a change.
+    std::atomic<double> load_radius_{0.0};
+    std::atomic<double> load_density_{1.0};
+    std::atomic<bool> solve_needed_{false};
+
+    // Published ratio table, guarded by a seqlock. The solver thread is the
+    // only writer; the audio thread copies once per generation.
+    std::atomic<std::uint32_t> ratio_seq_{0};
+    double published_ratios_[kModeN] = {};
+    std::uint32_t adopted_seq_ = 0;
+    double solved_radius_ = -1.0;
+    double solved_density_ = -1.0;
 
     double params_[kParamCount] = {};
 
@@ -121,6 +143,9 @@ private:
     double beater_env_ = 0.0;
     double beater_decay_ = 0.0;
     double beater_lp_ = 0.0;
+    // Persistent xorshift state: the beater noise must continue across process()
+    // calls, not restart from a fixed seed every block.
+    std::uint32_t noise_state_ = 0x9E3779B9u;
 
     double dc_x1_ = 0.0;
     double dc_y1_ = 0.0;
@@ -129,6 +154,8 @@ private:
     // member touched by the writer and the first read by the reader.
     mutable std::atomic<std::uint32_t> seq_{0};
     Snapshot snap_{};
+    // Last frame the reader saw complete; returned if the retry budget runs out.
+    mutable Snapshot last_good_{};
 
     std::uint32_t strike_count_ = 0;
     bool active_ = false;

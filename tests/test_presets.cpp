@@ -405,7 +405,11 @@ int main()
             const float level = snap.envelope[i] / loudest_env;
             if (level >= 0.002f) ++audible;
         }
-        check(audible >= 20, "most modes are audible at once", audible);
+        // A floor, not a target. After the loaded-ratio damping fix (LIMITATIONS
+        // 2.2) high partials decay faster and 15 of 24 modes sit within 0.2% of
+        // the loudest after 32 ms. What this protects is the normalised view not
+        // being dominated by a handful of curves.
+        check(audible >= 12, "most modes are audible at once", audible);
 
         // In amplitude mode (the old behaviour) most of them were tiny. Confirm the
         // problem is real so the test documents why the toggle exists.

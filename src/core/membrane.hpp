@@ -24,6 +24,9 @@ struct ModeTable {
     Mode modes[kModeCount];
     double ratio_min = 1.0;
     double ratio_max = 1.0;
+    // Peak |J_n(j_nm rho)| over the head, per (n, m). Held here so radial
+    // shapes are read without a lock or a lazy cache.
+    double norm[kMaxN + 1][kMaxM + 1] = {};
 };
 
 const ModeTable &mode_table();

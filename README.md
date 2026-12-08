@@ -234,7 +234,7 @@ before relying on this live.
 ## Project layout
 
 ```
-bassel.md      literate source of truth; `tools/tangle.ps1` writes the tree
+bassel.md      literate source of truth; `tools/goweb.exe tangle bassel.md` writes the tree
 src/core/      Bessel maths, loaded-membrane solver, presets, synth  (no OS, no GL)
 src/gui/       raylib renderer, live plot, widgets, Win32 host, embedded font
 src/plugin/    CLAP entry, ports, params, state, GUI wiring           (no raylib)

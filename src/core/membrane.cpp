@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <mutex>
 
 namespace bassel::core {
 namespace {
@@ -27,25 +26,6 @@ double radial_norm(int n, int m)
     return best > 0.0 ? best : 1.0;
 }
 
-struct NormCache {
-    double value[kMaxN + 1][kMaxM + 1];
-    bool ready = false;
-    std::mutex mutex;
-};
-
-NormCache &norm_cache()
-{
-    static NormCache c;
-    return c;
-}
-
-void build_norms(NormCache &c)
-{
-    for (int n = 0; n <= kMaxN; ++n)
-        for (int m = 1; m <= kMaxM; ++m) c.value[n][m] = radial_norm(n, m);
-    c.ready = true;
-}
-
 void build_table(ModeTable &t)
 {
     int idx = 0;
@@ -64,15 +44,24 @@ void build_table(ModeTable &t)
               [](const Mode &a, const Mode &b) { return a.ratio < b.ratio; });
     t.ratio_min = t.modes[0].ratio;
     t.ratio_max = t.modes[kModeCount - 1].ratio;
+
+    // Normalising factors are part of the table, so drawing a mode never takes
+    // a lock or triggers a lazy build on the GUI thread.
+    for (int n = 0; n <= kMaxN; ++n)
+        for (int m = 1; m <= kMaxM; ++m) t.norm[n][m] = radial_norm(n, m);
 }
 
 } // namespace
 
 const ModeTable &mode_table()
 {
-    static ModeTable table;
-    static std::once_flag once;
-    std::call_once(once, [] { build_table(table); });
+    // Function-local static: initialised exactly once, thread-safe, and with no
+    // mutex header needed (the table is immutable afterwards).
+    static const ModeTable table = [] {
+        ModeTable t;
+        build_table(t);
+        return t;
+    }();
     return table;
 }
 
@@ -84,15 +73,13 @@ double mode_ratio(int n, int m)
 
 double radial_shape(int n, int m, double rho)
 {
-    NormCache &c = norm_cache();
-    {
-        std::lock_guard<std::mutex> lock(c.mutex);
-        if (!c.ready) build_norms(c);
-    }
     if (rho < 0.0) rho = 0.0;
     if (rho > 1.0) rho = 1.0;
     const double j = bessel_zero(n, m);
-    const double norm = c.value[n][m];
+    const ModeTable &t = mode_table();
+    const int cn = (n >= 0 && n <= kMaxN) ? n : 0;
+    const int cm = (m >= 1 && m <= kMaxM) ? m : 1;
+    const double norm = t.norm[cn][cm] > 0.0 ? t.norm[cn][cm] : 1.0;
     return bessel_j(n, j * rho) / norm;
 }
 
