@@ -247,6 +247,9 @@ docs/          probe notes, screenshots, rendered bassel.html
 
 ## Licence notes
 
+bassel is licensed under the Mozilla Public License 2.0; see
+[LICENSE.md](LICENSE.md).
+
 Vendored code keeps its own licence: CLAP is MIT, raylib is zlib, GLFW is zlib.
 JetBrains Mono is under the SIL Open Font License 1.1; see
 `third_party/fonts/OFL.txt`.
