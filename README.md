@@ -248,7 +248,8 @@ docs/          probe notes, screenshots, rendered bassel.html
 ## Licence notes
 
 bassel is licensed under the Mozilla Public License 2.0; see
-[LICENSE.md](LICENSE.md).
+[LICENSE.md](LICENSE.md). The `math_dsp/` course is not under the MPL; it
+carries its own plain copyright notice in [math_dsp/LICENSE](math_dsp/LICENSE).
 
 Vendored code keeps its own licence: CLAP is MIT, raylib is zlib, GLFW is zlib.
 JetBrains Mono is under the SIL Open Font License 1.1; see

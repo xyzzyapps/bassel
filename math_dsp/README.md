@@ -239,3 +239,9 @@ reference/           extracted thesis text, and its caveats
 
 Start with `course/00-glossary.md`, then `course/index.md`, then
 `course/M00-prerequisites.md`.
+
+---
+
+## Licence
+
+Copyright (c) 2026 Xyzzy Apps. All rights reserved. See [LICENSE](LICENSE).
