@@ -1,10 +1,3 @@
-// bassel - a CLAP instrument.
-//
-// One plugin instance owns one Synth (audio thread) and at most one Gui (main
-// thread). The audio thread publishes display state through a seqlock; the GUI
-// reads it and never touches the Synth directly.
-//
-// This is the only file that includes clap/clap.h.
 #include <clap/clap.h>
 
 #include "core/log.hpp"
@@ -45,9 +38,6 @@ const clap_plugin_descriptor_t kDescriptor = {
                      CLAP_PLUGIN_FEATURE_STEREO, nullptr},
 };
 
-// ---------------------------------------------------------------------------
-// Per-instance state
-// ---------------------------------------------------------------------------
 
 struct Plugin {
     clap_plugin_t plugin{};
@@ -55,25 +45,19 @@ struct Plugin {
 
     bassel::core::Synth synth;
 
-    // GUI, main thread only.
     bassel::gui::Gui *gui = nullptr;
     bool gui_requested = false;
 
-    // Events from the GUI (main thread) to the audio thread. This is a proper
-    // single-producer/single-consumer ring: the producer advances `head`, the
-    // consumer advances `tail`, so neither can erase the other's work. The old
-    // shared counter could lose a parameter change that arrived while the audio
-    // thread was draining.
     struct PendingEvent {
         enum class Kind : int { Param, NoteOn, NoteOff, Choke, GestureBegin, GestureEnd };
         Kind kind = Kind::Param;
-        int id = 0;       // parameter id, or MIDI note for note events
-        float value = 0;  // physical parameter value, or velocity
+        int id = 0;
+        float value = 0;
     };
     struct EventQueue {
-        static constexpr int kCapacity = 256; // power of two
-        std::atomic<int> head{0};             // written only by the producer
-        std::atomic<int> tail{0};             // written only by the consumer
+        static constexpr int kCapacity = 256;
+        std::atomic<int> head{0};
+        std::atomic<int> tail{0};
         PendingEvent event[kCapacity];
     } pending;
 
@@ -81,7 +65,7 @@ struct Plugin {
     {
         const int head = pending.head.load(std::memory_order_relaxed);
         const int tail = pending.tail.load(std::memory_order_acquire);
-        if (head - tail >= EventQueue::kCapacity) return false; // full: drop newest
+        if (head - tail >= EventQueue::kCapacity) return false;
         pending.event[head & (EventQueue::kCapacity - 1)] = e;
         pending.head.store(head + 1, std::memory_order_release);
         return true;
@@ -97,10 +81,8 @@ struct Plugin {
         return true;
     }
 
-    // Latency reported to the host.
     std::uint32_t latency = 0;
 
-    // Thread checks, fetched in init().
     const clap_host_thread_check_t *host_thread_check = nullptr;
     const clap_host_log_t *host_log = nullptr;
     const clap_host_params_t *host_params = nullptr;
@@ -113,21 +95,14 @@ struct Plugin {
     bool gui_floating = false;
     void *gui_parent = nullptr;
 
-    // Cached normalised parameter values, so param_get can answer without
-    // touching the audio thread's Synth (which is not safe from the main thread
-    // if it is being processed). Updated by the plugin whenever a change is
-    // applied, which keeps the GUI in step.
     std::atomic<float> norm_values[kParamCount]{};
 
-    // True once activate() has run.
     bool activated = false;
     double sample_rate = 48000.0;
 };
 
 Plugin *self(const clap_plugin_t *p) { return static_cast<Plugin *>(p->plugin_data); }
 
-// Applies a parameter on the audio thread (or before audio starts). This is the
-// only place that writes the Synth's parameter array.
 void apply_param(Plugin *pl, ParamId id, double value)
 {
     const int i = static_cast<int>(id);
@@ -138,15 +113,10 @@ void apply_param(Plugin *pl, ParamId id, double value)
         static_cast<float>(bassel::core::param_to_normalised(id, value)),
         std::memory_order_relaxed);
 
-    // A loading change needs the (non-real-time) solver, so ask the host for a
-    // main-thread callback. The audio thread must never run the solve itself.
     if ((id == ParamId::LoadRadius || id == ParamId::LoadDensity) && pl->host)
         pl->host->request_callback(pl->host);
 }
 
-// Records a parameter change made on the main thread. The mirror is updated
-// immediately, because the widget must follow the pointer, but the audio thread
-// owns the actual Synth write.
 void queue_param(Plugin *pl, ParamId id, double value)
 {
     const int i = static_cast<int>(id);
@@ -163,9 +133,6 @@ void queue_param(Plugin *pl, ParamId id, double value)
     pl->push_event(e);
 }
 
-// ---------------------------------------------------------------------------
-// Audio ports: no input, one stereo output.
-// ---------------------------------------------------------------------------
 
 std::uint32_t audio_ports_count(const clap_plugin_t *, bool is_input) { return is_input ? 0 : 1; }
 
@@ -184,9 +151,6 @@ bool audio_ports_get(const clap_plugin_t *, std::uint32_t index, bool is_input,
 
 const clap_plugin_audio_ports_t kAudioPorts = {audio_ports_count, audio_ports_get};
 
-// ---------------------------------------------------------------------------
-// Note ports: one note input, CLAP dialect.
-// ---------------------------------------------------------------------------
 
 std::uint32_t note_ports_count(const clap_plugin_t *, bool is_input) { return is_input ? 1 : 0; }
 
@@ -204,9 +168,6 @@ bool note_ports_get(const clap_plugin_t *, std::uint32_t index, bool is_input,
 
 const clap_plugin_note_ports_t kNotePorts = {note_ports_count, note_ports_get};
 
-// ---------------------------------------------------------------------------
-// Params
-// ---------------------------------------------------------------------------
 
 std::uint32_t params_count(const clap_plugin_t *) { return static_cast<std::uint32_t>(kParamCount); }
 
@@ -268,7 +229,6 @@ void params_flush(const clap_plugin_t *plugin, const clap_input_events_t *in,
         if (!hdr || hdr->space_id != CLAP_CORE_EVENT_SPACE_ID) continue;
         if (hdr->type == CLAP_EVENT_PARAM_VALUE) {
             const auto *ev = reinterpret_cast<const clap_event_param_value_t *>(hdr);
-            // flush runs on the main thread, so the Synth write must be queued.
             queue_param(pl, static_cast<ParamId>(ev->param_id), ev->value);
         }
     }
@@ -279,12 +239,7 @@ const clap_plugin_params_t kParams = {params_count,         params_get_info,
                                       params_get_value,     params_value_to_text,
                                       params_text_to_value, params_flush};
 
-// ---------------------------------------------------------------------------
-// State: a small versioned blob of parameter values.
-// ---------------------------------------------------------------------------
 
-// Version 2 appended Wires; version 3 appended H2 Pitch and Coupling. Older
-// blobs are still accepted: a parameter missing from one takes its default.
 constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '3'};
 constexpr char kStateMagicV2[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '2'};
 constexpr char kStateMagicV1[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '1'};
@@ -322,15 +277,12 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
 
     std::uint32_t count = 0;
     std::memcpy(&count, header + 8, 4);
-    // v1 had 12 parameters, v2 had 13, v3 has kParamCount. Parameters were only
-    // ever appended, so an older blob is a prefix of the current value list.
     const std::uint32_t expected =
         v1 ? static_cast<std::uint32_t>(kParamCount - 3)
            : (v2 ? static_cast<std::uint32_t>(kParamCount - 2)
                  : static_cast<std::uint32_t>(kParamCount));
     if (count != expected) return false;
 
-    // Defaults first: an older blob has no values for the appended parameters.
     double values[kParamCount];
     for (int i = 0; i < kParamCount; ++i) {
         const ParamInfo *info = param_info(static_cast<ParamId>(i));
@@ -348,17 +300,11 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
 
 const clap_plugin_state_t kState = {state_save, state_load};
 
-// ---------------------------------------------------------------------------
-// Latency
-// ---------------------------------------------------------------------------
 
 std::uint32_t latency_get(const clap_plugin_t *plugin) { return self(plugin)->latency; }
 
 const clap_plugin_latency_t kLatency = {latency_get};
 
-// ---------------------------------------------------------------------------
-// GUI
-// ---------------------------------------------------------------------------
 
 double gui_param_get(void *user, ParamId id)
 {
@@ -374,8 +320,6 @@ void gui_param_changed(void *user, ParamId id, double normalised)
     const int i = static_cast<int>(id);
     if (i < 0 || i >= kParamCount) return;
 
-    // The mirror updates immediately so the widget follows the pointer; the
-    // audio thread applies the value and reports it back to the host.
     const double value = bassel::core::param_from_normalised(id, normalised);
     pl->norm_values[i].store(static_cast<float>(normalised), std::memory_order_relaxed);
 
@@ -415,9 +359,6 @@ void gui_closed(void *user)
     (void)user;
 }
 
-// A note struck from the GUI's piano. Queued exactly like a host note, because
-// strike() rewrites every modal state: calling it from the main thread while the
-// audio thread is inside process() is a data race, not a rare torn read.
 void gui_note_on(void *user, int midi_note, float velocity)
 {
     auto *pl = static_cast<Plugin *>(user);
@@ -435,8 +376,6 @@ void gui_note_on(void *user, int midi_note, float velocity)
 
 void gui_note_off(void *user, int)
 {
-    // A struck head rings on; the release only matters for the on-screen key
-    // colour. Choking is the explicit gesture, queued like any other event.
     (void)user;
 }
 
@@ -448,8 +387,6 @@ void gui_choke(void *user)
     pl->push_event(e);
 }
 
-// Loading shown by the selector, derived from the parameter mirror rather than
-// from the Synth, which the main thread must not touch while audio runs.
 bassel::core::Loading gui_loading(Plugin *pl)
 {
     bassel::core::Loading l;
@@ -464,9 +401,6 @@ bassel::core::Loading gui_loading(Plugin *pl)
     return l;
 }
 
-// Applies a preset from the GUI's instrument selector. Presets are parameter
-// bundles, so every value goes through the same queue as a slider move; the
-// audio thread owns the Synth.
 void gui_apply_preset(void *user, int index)
 {
     auto *pl = static_cast<Plugin *>(user);
@@ -517,8 +451,6 @@ bool gui_create(const clap_plugin_t *plugin, const char *, bool is_floating)
     Plugin *pl = self(plugin);
     if (pl->gui) return true;
 
-    // In embedded mode the host hands us its window through set_parent(); we
-    // create the GL window first and adopt the parent when it arrives.
     auto *gui = new bassel::gui::Gui();
     bassel::gui::HostCallbacks cb{};
     cb.user = pl;
@@ -535,7 +467,6 @@ bool gui_create(const clap_plugin_t *plugin, const char *, bool is_floating)
     cb.preset_index = gui_preset_index;
     cb.instrument_name = gui_instrument_name;
 
-    // Floating GUIs own their window, so there is no parent to adopt.
     void *parent = nullptr;
     pl->gui_floating = is_floating;
     pl->gui_parent = nullptr;
@@ -588,8 +519,6 @@ bool gui_get_resize_hints(const clap_plugin_t *, clap_gui_resize_hints_t *hints)
 bool gui_adjust_size(const clap_plugin_t *, std::uint32_t *w, std::uint32_t *h)
 {
     if (!w || !h) return false;
-    // The layout clamps to a minimum; report what we will actually use so the
-    // host can size the frame to match.
     if (*w < 560) *w = 560;
     if (*h < 380) *h = 380;
     return true;
@@ -610,8 +539,6 @@ bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *window)
     if (std::strcmp(window->api, CLAP_WINDOW_API_WIN32) != 0) return false;
 
     pl->gui_parent = window->win32;
-    // The GUI was created before the host gave us a window, so the raylib
-    // window is currently a floating one. Re-parent it in place.
     if (!pl->gui->attach_to_parent(window->win32)) {
         bassel::core::log::warn("plugin: set_parent failed");
         return false;
@@ -630,7 +557,6 @@ bool gui_show(const clap_plugin_t *plugin)
     pl->gui->set_visible(true);
     pl->gui_requested = true;
 
-    // Start a 60 Hz timer that renders on the main thread.
     if (pl->host_timer && pl->timer_id == CLAP_INVALID_ID) {
         if (pl->host_timer->register_timer(pl->host, 16, &pl->timer_id)) {
             pl->timer_active = true;
@@ -663,9 +589,6 @@ const clap_plugin_gui_t kGui = {
     gui_suggest_title,    gui_show,              gui_hide,
 };
 
-// ---------------------------------------------------------------------------
-// Timer: drives one GUI frame from the host's main-thread timer.
-// ---------------------------------------------------------------------------
 
 bool timer_on(const clap_plugin_t *plugin, std::uint32_t ms)
 {
@@ -687,8 +610,6 @@ void timer_off(const clap_plugin_t *plugin)
 void timer_callback(const clap_plugin_t *plugin, clap_id)
 {
     Plugin *pl = self(plugin);
-    // Loading changes are solved here, on the main thread. The audio thread
-    // only adopts the published table.
     if (pl->synth.solve_needed()) pl->synth.solve_loading();
     if (!pl->gui || !pl->gui_requested) return;
     pl->gui->render_frame();
@@ -696,9 +617,6 @@ void timer_callback(const clap_plugin_t *plugin, clap_id)
 
 const clap_plugin_timer_support_t kTimerSupport = {timer_callback};
 
-// ---------------------------------------------------------------------------
-// Lifecycle
-// ---------------------------------------------------------------------------
 
 bool plugin_init(const clap_plugin_t *plugin)
 {
@@ -764,8 +682,6 @@ void handle_event(Plugin *pl, const clap_event_header_t *hdr)
     switch (hdr->type) {
     case CLAP_EVENT_NOTE_ON: {
         const auto *ev = reinterpret_cast<const clap_event_note_t *>(hdr);
-        // A note sets the head's tuning, so the plugin plays melodies as well as
-        // single hits.
         const double hz = bassel::core::midi_note_to_hz(ev->key < 0 ? 36 : ev->key);
         pl->synth.set_tuning_hz(hz);
         pl->norm_values[static_cast<int>(ParamId::Tune)].store(
@@ -775,12 +691,10 @@ void handle_event(Plugin *pl, const clap_event_header_t *hdr)
     }
     case CLAP_EVENT_NOTE_OFF:
     case CLAP_EVENT_NOTE_CHOKE:
-        // The head rings freely after release; choke is the explicit hand mute.
         if (hdr->type == CLAP_EVENT_NOTE_CHOKE) pl->synth.choke();
         break;
     case CLAP_EVENT_PARAM_VALUE: {
         const auto *ev = reinterpret_cast<const clap_event_param_value_t *>(hdr);
-        // This already runs on the audio thread, so no queue is needed.
         apply_param(pl, static_cast<ParamId>(ev->param_id), ev->value);
         break;
     }
@@ -794,9 +708,6 @@ void handle_event(Plugin *pl, const clap_event_header_t *hdr)
     }
 }
 
-// Reports a parameter change made by the GUI back to the host. The event is
-// queued on the audio thread's output list, which is the CLAP way to keep
-// automation and the generic UI in sync without rescanning every frame.
 void emit_param_event(const clap_output_events_t *out, int id, double value)
 {
     if (!out) return;
@@ -831,8 +742,6 @@ clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_proce
 {
     Plugin *pl = self(plugin);
 
-    // Drain GUI events queued since the last block. The queue is SPSC, so
-    // nothing the GUI pushes during this drain can be lost.
     const clap_output_events_t *out_events = process->out_events;
     Plugin::PendingEvent ev;
     while (pl->pop_event(ev)) {
@@ -862,7 +771,6 @@ clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_proce
     const std::uint32_t frames = process->frames_count;
     const std::uint32_t nev = process->in_events ? process->in_events->size(process->in_events) : 0;
 
-    // Split the block at note boundaries so a strike lands on the right sample.
     std::uint32_t next_ev = 0;
     std::uint32_t ev_frame = 0;
     if (nev > 0) {
@@ -887,7 +795,6 @@ clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_proce
         }
     }
 
-    // Duplicate to the right channel.
     if (process->audio_outputs[0].channel_count >= 2) {
         std::memcpy(process->audio_outputs[0].data32[1], process->audio_outputs[0].data32[0],
                     sizeof(float) * frames);
@@ -911,11 +818,7 @@ const void *plugin_get_extension(const clap_plugin_t *, const char *id)
 void plugin_on_main_thread(const clap_plugin_t *plugin)
 {
     Plugin *pl = self(plugin);
-    // The audio thread requested this callback after a loading change, so this
-    // is where the solver runs.
     if (pl->synth.solve_needed()) pl->synth.solve_loading();
-    // Frame rendering is driven by the timer extension; this path only renders
-    // when the host has no timer support at all.
     if (pl->gui && pl->gui_requested && !pl->host_timer) pl->gui->render_frame();
 }
 
@@ -942,9 +845,6 @@ clap_plugin_t *create_plugin(const clap_host_t *host)
     return &pl->plugin;
 }
 
-// ---------------------------------------------------------------------------
-// Factory and entry
-// ---------------------------------------------------------------------------
 
 std::uint32_t factory_count(const clap_plugin_factory_t *) { return 1; }
 
@@ -977,11 +877,8 @@ const void *entry_get_factory(const char *id)
     return nullptr;
 }
 
-} // namespace bassel_plugin
+}
 
-// The single exported symbol, at global scope. `extern` is required: a
-// namespace-scope const object defaults to internal linkage in C++, which
-// dllexport rejects.
 CLAP_EXPORT extern const clap_plugin_entry_t clap_entry = {
     CLAP_VERSION_INIT,
     bassel_plugin::entry_init,

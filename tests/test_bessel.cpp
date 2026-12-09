@@ -10,7 +10,6 @@ int main()
 {
     int fails = 0;
 
-    // Known zeros of J0..J4, m = 1..3 (Abramowitz & Stegun table 9.5).
     const double expect[5][4] = {
         /* J0 */ {2.404825557695773, 5.520078110286311, 8.653727912911013},
         /* J1 */ {3.831705970207512, 7.015586669815619, 10.173468135068677},
@@ -30,9 +29,6 @@ int main()
         }
     }
 
-    // J_n at sample points against closed forms / reference values.
-    // Signs verified independently: J3 is negative between j(3,1)=6.3802 and
-    // j(3,2)=9.7610, so J3(8) < 0.
     struct Ref { int n; double x; double want; } refs[] = {
         {0, 1.0, 0.765197686557967},
         {0, 10.0, -0.245935764451348},
@@ -51,15 +47,11 @@ int main()
                     ok ? "ok" : "FAIL");
     }
 
-    // Parity and origin behaviour.
     if (std::fabs(bessel_j(0, 0.0) - 1.0) > 0) { ++fails; std::printf("J0(0) FAIL\n"); }
     if (std::fabs(bessel_j(3, 0.0)) > 0) { ++fails; std::printf("J3(0) FAIL\n"); }
     if (std::fabs(bessel_j(1, -2.0) + bessel_j(1, 2.0)) > 1e-15) { ++fails; std::printf("odd parity FAIL\n"); }
     if (std::fabs(bessel_j(2, -2.0) - bessel_j(2, 2.0)) > 1e-15) { ++fails; std::printf("even parity FAIL\n"); }
 
-    // Every zero must actually be a root. The residual can only be driven to
-    // machine precision measured in the local slope, so scale the tolerance by
-    // |J_n'(z)|, which is O(sqrt(n)) for these orders.
     for (int n = 0; n <= 8; ++n)
         for (int m = 1; m <= 6; ++m) {
             const double z = bessel_zero(n, m);
@@ -73,7 +65,6 @@ int main()
             }
         }
 
-    // Zeros must be strictly increasing in m and in n.
     for (int n = 0; n <= 8; ++n)
         for (int m = 2; m <= 6; ++m)
             if (!(bessel_zero(n, m) > bessel_zero(n, m - 1))) { ++fails; std::printf("monotonic m FAIL\n"); }

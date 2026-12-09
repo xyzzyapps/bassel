@@ -1,5 +1,3 @@
-// UI layout and drag-mapping tests. No window or GL needed: the widget maths is
-// deliberately separated from drawing so it can be tested like this.
 #include "gui/ui.hpp"
 
 #include <cmath>
@@ -18,7 +16,7 @@ void check(bool ok, const char *what, double detail = 0.0)
         std::printf("  ok   %s\n", what);
     }
 }
-} // namespace
+}
 
 int main()
 {
@@ -31,14 +29,11 @@ int main()
         check(l.panel.w > 0.0f && l.panel.h > 0.0f, "panel has area", l.panel.w * l.panel.h);
         check(l.keybed.w > 0.0f && l.keybed.h > 0.0f, "keybed has area", l.keybed.w * l.keybed.h);
 
-        // The three bands must stack without overlapping.
         const bool plot_panel = l.plot.y + l.plot.h > l.panel.y + 0.5f;
         const bool panel_keys = l.panel.y + l.panel.h > l.keybed.y + 0.5f;
         check(!plot_panel, "plot does not overlap the panel");
         check(!panel_keys, "panel does not overlap the keybed");
 
-        // Slots fill each row left-to-right and rows stack downward, all inside
-        // the panel.
         bool inside = true;
         bool ordered = true;
         for (int i = 0; i < UiLayout::kSlots; ++i) {
@@ -48,9 +43,9 @@ int main()
             if (i > 0) {
                 const UiRect &prev = l.slot[i - 1];
                 if (std::fabs(s.y - prev.y) < 0.5f) {
-                    if (s.x <= prev.x) ordered = false; // same row: left to right
+                    if (s.x <= prev.x) ordered = false;
                 } else if (s.y < prev.y - 0.5f) {
-                    ordered = false; // rows only stack downward
+                    ordered = false;
                 }
             }
         }
@@ -78,7 +73,6 @@ int main()
         UiLayout l;
         l.compute(900.0f, 700.0f);
 
-        // Both tabs have area, are ordered left to right, and sit above the plot.
         bool ordered = true;
         for (int i = 0; i < kTabCount; ++i) {
             if (l.tab_button[i].w <= 0.0f || l.tab_button[i].h <= 0.0f) ordered = false;
@@ -88,7 +82,6 @@ int main()
         check(ordered, "tab buttons are laid out above the plot");
         check(l.tabs.h > 0.0f, "tab strip has height", l.tabs.h);
 
-        // Hit testing returns the right index for each button's centre.
         bool hits = true;
         for (int i = 0; i < kTabCount; ++i) {
             const UiRect &r = l.tab_button[i];
@@ -108,8 +101,6 @@ int main()
         check(l.preset_bar.w > 0.0f && l.preset_bar.h > 0.0f, "preset bar has area",
               l.preset_bar.w * l.preset_bar.h);
 
-        // The bar must sit between the panel and the keybed without overlapping
-        // either, otherwise the field eats the sliders or the piano.
         check(l.panel.y + l.panel.h <= l.preset_bar.y + 0.5f, "bar is below the panel");
         check(l.preset_bar.y + l.preset_bar.h <= l.keybed.y + 0.5f, "bar is above the keybed");
 
@@ -117,7 +108,6 @@ int main()
                                  "Dholak",      "Dhol",        "Kanjira",   "Thavil",
                                  "Timpani",     "Bass Drum",   "Snare Drum", "Frame Drum"};
 
-        // --- closed: a single field, no list ---------------------------------
         UiLayout closed;
         closed.compute(980.0f, 700.0f);
         const int placed_closed = ui_layout_presets(closed, names, 12, kPresetCapacity, false);
@@ -134,22 +124,16 @@ int main()
                            closed.preset_field.y + 5.0f) == -1,
               "closed dropdown has no items to hit");
 
-        // --- open: one row per preset, all inside the list -------------------
         UiLayout open;
         open.compute(980.0f, 700.0f);
         const int placed_open = ui_layout_presets(open, names, 12, kPresetCapacity, true);
         check(placed_open == 12, "open dropdown lays out every preset", placed_open);
         check(open.preset_list.h > 0.0f, "open list has height", open.preset_list.h);
 
-        // The list must overlap the panel region it opens over, which is why it
-        // has to be drawn after the panel. If this ever stops overlapping, the
-        // draw order no longer matters and the comment in gui.cpp is stale.
         const bool overlaps_panel = open.preset_list.y < open.panel.y + open.panel.h &&
                                     open.preset_list.y + open.preset_list.h > open.panel.y;
         check(overlaps_panel, "open list overlaps the panel (so draw order matters)");
 
-        // The list must not overlap the fields it would obscure, and must stay on
-        // screen: it opens upward, so the top must not go above the plot.
         check(open.preset_list.y >= open.plot.y - 0.5f, "list opens inside the plot area",
               open.preset_list.y - open.plot.y);
         check(open.preset_list.y + open.preset_list.h <= open.preset_field.y + 0.5f,
@@ -170,7 +154,6 @@ int main()
         check(inside, "every item is inside the list");
         check(ordered, "items are ordered top to bottom");
 
-        // Hit testing returns the right index for each row.
         bool hits = true;
         for (int i = 0; i < placed_open; ++i) {
             const UiRect &r = open.preset_item[i];
@@ -179,8 +162,6 @@ int main()
         }
         check(hits, "dropdown hit test returns the correct index");
 
-        // A narrow window must keep the list on screen by clamping, not by
-        // spilling off the top.
         UiLayout narrow;
         narrow.compute(420.0f, 560.0f);
         const int few = ui_layout_presets(narrow, names, 12, kPresetCapacity, true);
@@ -209,7 +190,6 @@ int main()
         UiLayout l;
         l.compute(900.0f, 700.0f);
 
-        // White keys tile the keybed with no gaps and no overlap.
         bool tiled = true;
         for (int i = 0; i < kWhiteKeyCount; ++i) {
             const UiRect &r = l.white_key[i];
@@ -224,20 +204,16 @@ int main()
                         (l.keybed.x + l.keybed.w)) < 0.5f,
               "last white key reaches the right edge");
 
-        // White-key note numbers: C1 first, then a whole tone.
         check(ui_white_key_note(0) == 24, "first white key is C1", ui_white_key_note(0));
         check(ui_white_key_note(1) == 26, "second white key is D1", ui_white_key_note(1));
         check(ui_white_key_note(7) == 36, "eighth white key is C2", ui_white_key_note(7));
 
-        // E and B have no black key; C, D, F, G, A do.
         int semitone = 0;
         check(ui_white_key_has_sharp(0, &semitone) && semitone == 1, "C has C# above it");
         check(!ui_white_key_has_sharp(2, nullptr), "E has no black key above it");
         check(ui_white_key_has_sharp(3, &semitone) && semitone == 6, "F has F# above it");
         check(!ui_white_key_has_sharp(6, nullptr), "B has no black key above it");
 
-        // Clicking the centre of a black key must return that black note, not
-        // the white key underneath it.
         bool black_ok = true;
         for (int i = 0; i < kWhiteKeyCount; ++i) {
             if (l.black_key[i].w <= 0.0f) continue;
@@ -249,7 +225,6 @@ int main()
         }
         check(black_ok, "black keys shadow the white keys beneath them");
 
-        // Clicking a white key between the black-key gaps returns the white note.
         check(ui_key_at(l, l.white_key[0].x + l.white_key[0].w * 0.5f,
                         l.keybed.y + l.keybed.h - 2.0f) == ui_white_key_note(0),
               "white key press maps to its note");
@@ -258,8 +233,6 @@ int main()
 
     std::printf("computer keyboard\n");
     {
-        // The physical-key mapping must be a chromatic run with sharps between
-        // naturals, and it must be free of duplicates.
         bool seen[32] = {};
         bool ok = true;
         const int keys[] = {65, 87, 83, 69, 68, 70, 84, 71, 89, 72, 85, 74, 75, 79, 76, 80};
@@ -279,13 +252,6 @@ int main()
 
     std::printf("stick placement scaling\n");
     {
-        // Regression: stick_placement() used to assign the NORMALISED param value
-        // (0..1) straight into fields measured in degrees (0..360, 0..85). The
-        // sliders moved but the geometry stayed vertical, because a 0..1 "degree"
-        // tilt is indistinguishable from zero.
-        //
-        // The mapping the GUI must perform is param_from_normalised, so pin it
-        // here through the public core API.
         struct Case {
             bassel::core::ParamId id;
             double normalised;
@@ -307,9 +273,6 @@ int main()
             check(std::fabs(got - c.expected) < 1e-6, label, got);
         }
 
-        // The default tilt must be a visible angle, not a degree or two. A
-        // near-vertical mallet is correct physically but made the bug above
-        // invisible on screen, so the default needs to be unambiguous.
         const double default_tilt =
             bassel::core::param_from_normalised(bassel::core::ParamId::StickTilt,
                                         bassel::core::param_to_normalised(bassel::core::ParamId::StickTilt,
@@ -320,8 +283,6 @@ int main()
 
     std::printf("drag mapping\n");
     {
-        // Dragging up must increase the value, and a full panel-height sweep
-        // must cover the whole range.
         const double up = ui_drag_to_normalised(0.5, 100.0f, 0.0f, 100.0f);
         check(up > 0.5, "dragging up increases the value", up);
         const double down = ui_drag_to_normalised(0.5, 0.0f, 100.0f, 100.0f);
@@ -330,7 +291,6 @@ int main()
         check(ui_drag_to_normalised(0.5, 100.0f, 0.0f, 100.0f) <= 1.0, "cannot exceed 1");
         check(ui_drag_to_normalised(0.5, 0.0f, 100.0f, 100.0f) >= 0.0, "cannot go below 0");
 
-        // Tiny drags must be precisely proportional, not quantised.
         const double small = ui_drag_to_normalised(0.5, 50.0f, 49.0f, 100.0f);
         check(std::fabs(small - 0.51) < 1e-9, "one pixel is one percent of a 100 px panel", small);
     }

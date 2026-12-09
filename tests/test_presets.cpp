@@ -1,6 +1,3 @@
-// Tests for instrument presets: that each one is well-formed, that applying it
-// actually moves the synth onto a different acoustic regime, and that the tabla
-// family is measurably more harmonic than the unloaded drums.
 #include "core/loading.hpp"
 #include "core/params.hpp"
 #include "core/presets.hpp"
@@ -38,7 +35,6 @@ double harmonic_error(const double *ratios, int count)
     return n > 0 ? err / static_cast<double>(n) : 1e9;
 }
 
-// How harmonic the partials of a preset are.
 double preset_harmonicity(const Preset &p)
 {
     Loading l;
@@ -49,7 +45,7 @@ double preset_harmonicity(const Preset &p)
     loaded_partial_ratios(l, 4, 3, ratios, &count);
     return harmonic_error(ratios, count);
 }
-} // namespace
+}
 
 int main()
 {
@@ -69,9 +65,6 @@ int main()
         check(all_valid, "every preset has name, family and notes");
         check(names_unique, "preset names are unique");
 
-        // Every preset's values must be inside the parameter ranges, otherwise
-        // applying it would silently clamp and the instrument would not match its
-        // label.
         bool in_range = true;
         for (int i = 0; i < preset_count(); ++i) {
             const Preset &p = presets()[i];
@@ -100,8 +93,6 @@ int main()
 
     std::printf("acoustic regimes differ\n");
     {
-        // The whole point of the loading model: pitched drums must be measurably
-        // more harmonic than unloaded ones. This is what makes a tabla a tabla.
         const Preset *tabla = preset_by_name("Tabla Dayan");
         const Preset *timpani = preset_by_name("Timpani");
         check(tabla != nullptr && timpani != nullptr, "the two extremes exist");
@@ -114,8 +105,6 @@ int main()
                           e_tabla, e_timpani);
             check(e_tabla < e_timpani * 0.7, buf, e_tabla);
 
-            // And the tabla's second partial must approach the octave, which is
-            // the audible difference: a tabla has a pitch, a timpani does not.
             Loading l;
             l.load_radius = tabla->load_radius;
             l.density_ratio = tabla->load_density;
@@ -137,13 +126,10 @@ int main()
         check(std::fabs(s.param(ParamId::LoadDensity) - 60.0) < 1e-9, "loading density applied");
         check(std::fabs(s.param(ParamId::Tune) - 146.8) < 1e-6, "tuning applied");
 
-        // Unknown preset must be rejected and change nothing.
         const double before = s.param(ParamId::Tune);
         check(!s.apply_preset("Not A Drum"), "unknown preset rejected");
         check(std::fabs(s.param(ParamId::Tune) - before) < 1e-12, "rejected preset changes nothing");
 
-        // Two different presets must produce different audio, otherwise the
-        // selector is cosmetic.
         auto render_preset = [](const char *name) {
             Synth synth;
             synth.set_sample_rate(48000.0);
@@ -168,8 +154,6 @@ int main()
 
     std::printf("loading parameters reach the synth\n");
     {
-        // Setting the two loading parameters by hand must be equivalent to the
-        // preset that uses the same numbers, i.e. no hidden state.
         Synth a;
         a.set_sample_rate(48000.0);
         a.apply_preset("Tabla Dayan");
@@ -184,8 +168,6 @@ int main()
         check(std::fabs(la.load_radius - lb.load_radius) < 1e-12, "radius matches");
         check(std::fabs(la.density_ratio - lb.density_ratio) < 1e-12, "density matches");
 
-        // Unloading must restore plain membrane behaviour: the fundamental stays
-        // the same but the partial ratios go back to inharmonic.
         Synth plain;
         plain.set_sample_rate(48000.0);
         plain.set_param(ParamId::LoadRadius, 0.0);
@@ -206,19 +188,13 @@ int main()
             check(std::strcmp(presets()[idx].name, "Tabla Dayan") == 0, "matched the dayan",
                   idx);
 
-        Loading none; // unloaded
+        Loading none;
         const int plain = preset_index_for_loading(none);
         check(plain >= 0, "unloaded head matches an unloaded preset", plain);
     }
 
     std::printf("all presets are Bessel-derived\n");
     {
-        // Regression: the solver used a fixed search bound of k_max = 14, but the
-        // 24 modes the synth uses span k from 2.40 to 18.98. Every preset silently
-        // lost its top modes and the caller filled the gaps with unloaded Bessel
-        // ratios, which are SMALLER than the solver's, so the mode list came out
-        // of frequency order. The symptom was a scrambled inharmonic tail on the
-        // loaded presets.
         bool every_preset_complete = true;
         bool every_preset_ascending = true;
 
@@ -242,8 +218,6 @@ int main()
         check(every_preset_complete, "every preset yields a full mode set");
         check(every_preset_ascending, "every preset's partials ascend");
 
-        // And every preset's ratios must actually differ from the unloaded set
-        // where it claims to be loaded, i.e. the Bessel solver is doing the work.
         double plain[64];
         int plain_count = 0;
         Loading none;
@@ -274,13 +248,6 @@ int main()
 
     std::printf("top-down disc composition\n");
     {
-        // The Bessel tab plots two things: the radial profile (functions of rho)
-        // and a top-down disc (functions of rho AND phi). The disc needs the
-        // angular term, which the radial profiles cannot carry.
-        //
-        // These assertions pin the property that distinguishes the two disc modes:
-        // a summed surface is dominated by the axial fundamental and is nearly
-        // rotationally symmetric, while a single n>0 mode is not.
         bassel::core::Synth s;
         s.set_sample_rate(48000.0);
         s.apply_preset("Tabla Dayan");
@@ -295,25 +262,18 @@ int main()
 
         const bassel::core::ModeTable &table = bassel::core::mode_table();
 
-        // Which mode is strongest, by envelope?
         int strongest = 0;
         for (int i = 1; i < bassel::core::kModeCount; ++i)
             if (snap.envelope[i] > snap.envelope[strongest]) strongest = i;
 
-        // Right after a strike the axial fundamental should dominate; if it did
-        // not, the instrument would not sound like a drum.
         check(table.modes[strongest].n == 0, "the axial fundamental dominates after a strike",
               table.modes[strongest].n);
 
-        // Angular modes must still be present, otherwise "Loudest" would always
-        // show a featureless dome and the disc would be pointless.
         double angular_energy = 0.0;
         for (int i = 0; i < bassel::core::kModeCount; ++i)
             if (table.modes[i].n > 0) angular_energy += snap.envelope[i];
         check(angular_energy > 0.01, "angular modes are excited", angular_energy);
 
-        // The angular term itself must be genuinely angular: cos(n phi) at n=1
-        // must change sign across the disc. This is what makes a nodal diameter.
         const float a0 = std::cos(1.0f * 0.0f);
         const float api = std::cos(1.0f * 3.14159265f);
         check(a0 > 0.9f && api < -0.9f, "n=1 angular term has a nodal diameter");
@@ -321,20 +281,10 @@ int main()
 
     std::printf("strike phase signs\n");
     {
-        // Regression, and a physics bug rather than a cosmetic one: the synth used
-        // fabs(strike_excitation(...)), discarding the sign of J_n(j_nm rho_s). That
-        // made every mode start in phase, which collapses the modal sum into a
-        // featureless dome -- and meant displays that derive a sign from the
-        // oscillating displacement strobed between polarity states every frame.
-        //
-        // Two properties must hold: the signs must not all be equal, and they must be
-        // STABLE over time (phase_sign is fixed at the strike; amplitude is not).
         bassel::core::Synth s;
         s.set_sample_rate(48000.0);
         s.set_param(bassel::core::ParamId::LoadRadius, 0.0);
         s.set_param(bassel::core::ParamId::LoadDensity, 1.0);
-        // Strike between the zeros of adjacent radial modes, where the excitation
-        // really does change sign.
         s.set_param(bassel::core::ParamId::StrikeRadius, 0.75);
         s.strike(1.0);
 
@@ -354,7 +304,6 @@ int main()
         std::snprintf(buf2, sizeof(buf2), "signs are mixed (+%d / -%d)", pos, neg);
         check(pos > 0 && neg > 0, buf2, pos - neg);
 
-        // Stability: sign must not change as the note rings.
         bool stable = true;
         float first[bassel::core::kModeCount];
         for (int i = 0; i < bassel::core::kModeCount; ++i) first[i] = snap.phase_sign[i];
@@ -366,8 +315,6 @@ int main()
         }
         check(stable, "phase sign is stable for the life of the note");
 
-        // And the instantaneous amplitude sign must NOT be stable -- that is the
-        // whole reason displays cannot use it.
         bool amplitude_flips = false;
         float amp0 = snap.amplitude[0];
         for (int f = 0; f < 40; ++f) {
@@ -380,13 +327,6 @@ int main()
 
     std::printf("curve legibility\n");
     {
-        // The reported bug: at any instant most curves were visually flat, because
-        // height was scaled by amplitude and the fundamental dominated. Measured on
-        // Tabla Dayan, 18 of 24 curves were under 15% of the tallest -- so the tab
-        // appeared to show only a handful of curves.
-        //
-        // The fix separates "what shape is this mode" (height) from "how loud is it"
-        // (opacity). In Normalised mode every audible mode must draw at full height.
         bassel::core::Synth s;
         s.set_sample_rate(48000.0);
         s.apply_preset("Tabla Dayan");
@@ -407,14 +347,8 @@ int main()
             const float level = snap.envelope[i] / loudest_env;
             if (level >= 0.002f) ++audible;
         }
-        // A floor, not a target. After the loaded-ratio damping fix (LIMITATIONS
-        // 2.2) high partials decay faster and 15 of 24 modes sit within 0.2% of
-        // the loudest after 32 ms. What this protects is the normalised view not
-        // being dominated by a handful of curves.
         check(audible >= 12, "most modes are audible at once", audible);
 
-        // In amplitude mode (the old behaviour) most of them were tiny. Confirm the
-        // problem is real so the test documents why the toggle exists.
         int flat = 0;
         for (int i = 0; i < bassel::core::kModeCount; ++i) {
             const float g = std::fabs(bassel::gui::display_gain(snap.amplitude[i], snap.envelope[i]));
@@ -425,8 +359,6 @@ int main()
 
     std::printf("all presets render\n");
     {
-        // Every preset must produce finite, non-silent, non-clipping output. A
-        // preset that blows up would be shipped as-is otherwise.
         Synth s;
         s.set_sample_rate(48000.0);
         bool all_ok = true;

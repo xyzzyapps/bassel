@@ -1,6 +1,5 @@
 #include "gui/platform.hpp"
 
-// The only translation unit allowed to include windows.h in the GUI layer.
 #include <windows.h>
 
 #include <cstdio>
@@ -14,7 +13,6 @@ struct HostWindowImpl {
     bool owned = false;
 };
 
-// Convert the opaque handle to the real struct.
 HostWindowImpl *impl(HostWindow *w) { return reinterpret_cast<HostWindowImpl *>(w); }
 
 const char *kFloatingClass = "BasselFloatingWindow";
@@ -23,11 +21,10 @@ LRESULT CALLBACK floating_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_CLOSE:
-        // Hiding rather than destroying keeps the HWND valid for a reopen.
         ShowWindow(hwnd, SW_HIDE);
         return 0;
     case WM_ERASEBKGND:
-        return 1; // the GL surface paints everything
+        return 1;
     default:
         break;
     }
@@ -50,7 +47,7 @@ void register_floating_class()
     registered = true;
 }
 
-} // namespace
+}
 
 HostWindow *adopt_parent(void *hwnd)
 {
@@ -159,4 +156,4 @@ void set_visible(void *raylib_window, bool visible)
     ShowWindow(static_cast<HWND>(raylib_window), visible ? SW_SHOW : SW_HIDE);
 }
 
-} // namespace bassel::gui::platform
+}

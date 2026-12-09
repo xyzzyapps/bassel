@@ -6,19 +6,13 @@
 namespace bassel::gui {
 namespace {
 
-// Semitone offsets of the white keys within an octave.
 constexpr int kWhiteSemitones[7] = {0, 2, 4, 5, 7, 9, 11};
-// For each white key in an octave, the semitone of the black key to its right,
-// or -1 when there is none (E and B).
 constexpr int kSharpAfter[7] = {1, 3, -1, 6, 8, 10, -1};
 
-} // namespace
+}
 
 void UiLayout::compute(float width, float height)
 {
-    // Stacked bands from the bottom up: keybed, preset bar, control panel, plot.
-    // The plot absorbs all remaining space so the instrument stays playable at any
-    // window size.
     const float margin = 10.0f;
     const float keybed_h = std::clamp(height * 0.15f, 58.0f, 96.0f);
     const float panel_h = std::clamp(height * 0.17f, 84.0f, 120.0f);
@@ -28,7 +22,6 @@ void UiLayout::compute(float width, float height)
     preset_bar = UiRect{margin, keybed.y - preset_h - margin, width - 2.0f * margin, preset_h};
     panel = UiRect{margin, preset_bar.y - panel_h - margin, width - 2.0f * margin, panel_h};
 
-    // Tab strip above the plot.
     const float tab_h = 26.0f;
     tabs = UiRect{margin, margin, width - 2.0f * margin, tab_h};
     plot = UiRect{margin, tabs.y + tabs.h + 6.0f, width - 2.0f * margin,
@@ -41,8 +34,6 @@ void UiLayout::compute(float width, float height)
         tab_x += w + 4.0f;
     }
 
-    // Parameter slots. Up to a dozen fit in one row; more are split into two
-    // rows so the labels stay readable at the minimum window width.
     const float pad = 6.0f;
     const int rows = (kSlots > 12) ? 2 : 1;
     const int per_row = (kSlots + rows - 1) / rows;
@@ -59,13 +50,9 @@ void UiLayout::compute(float width, float height)
 
     reset_view = UiRect{plot.x + plot.w - 92.0f, plot.y + 10.0f, 82.0f, 26.0f};
 
-    // Toggle for the top-down panel, pinned to the top-right of the plot area.
     disc_toggle = UiRect{plot.x + plot.w - 150.0f, plot.y + 4.0f, 140.0f, 20.0f};
-    // Second toggle, beside the first.
     scale_toggle = UiRect{plot.x + plot.w - 292.0f, plot.y + 4.0f, 138.0f, 20.0f};
 
-    // Piano: white keys split the keybed evenly, black keys overlap their
-    // neighbours and sit on top.
     const float white_w = keybed.w / static_cast<float>(kWhiteKeyCount);
     for (int i = 0; i < kWhiteKeyCount; ++i)
         white_key[i] = UiRect{keybed.x + white_w * static_cast<float>(i), keybed.y, white_w,
@@ -90,7 +77,6 @@ int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int
     if (count <= 0 || capacity <= 0) return 0;
     const int n = std::min(count, capacity);
 
-    // Closed state: one field spanning a sensible width on the left of the bar.
     constexpr float kPad = 3.0f;
     const float field_w = std::clamp(layout.preset_bar.w * 0.32f, 150.0f, 280.0f);
 
@@ -103,14 +89,11 @@ int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int
     layout.preset_rows = n;
 
     if (!open) {
-        // Zero-height list so hit tests and drawing both treat it as closed.
         layout.preset_list = UiRect{layout.preset_field.x, layout.preset_field.y, field_w, 0.0f};
         for (int i = 0; i < capacity; ++i) layout.preset_item[i] = UiRect{};
         return 0;
     }
 
-    // Open: a column of rows anchored above the field, growing upward so it stays
-    // inside the plot area rather than running off the bottom of the window.
     const float list_h = layout.preset_row_h * static_cast<float>(n);
     const float list_y = layout.preset_field.y - list_h - 2.0f;
     layout.preset_list = UiRect{layout.preset_field.x, std::max(layout.plot.y, list_y), field_w,
@@ -189,8 +172,6 @@ int ui_key_at(const UiLayout &layout, float x, float y)
 
 int computer_key_offset(int key_code)
 {
-    // raylib key codes for the physical keys, mapped like a piano:
-    //   A W S E D F T G Y H U J K O L P  ->  C C# D D# E F F# G G# A A# B C D E
     switch (key_code) {
     case 65: return 0;
     case 87: return 1;
@@ -212,4 +193,4 @@ int computer_key_offset(int key_code)
     }
 }
 
-} // namespace bassel::gui
+}

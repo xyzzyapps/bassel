@@ -1,11 +1,3 @@
-// Headless CLAP host for testing the built plugin without a DAW.
-//
-// Loads bassel.clap, enumerates plugins and parameters, activates the plugin,
-// strikes a note, renders audio and reports statistics. Also exercises state
-// save/load and the GUI extension's presence.
-//
-// This is the only tool that includes windows.h (for LoadLibrary) - it never
-// includes raylib.h.
 #include "core/log.hpp"
 
 #include <clap/clap.h>
@@ -23,9 +15,6 @@ namespace {
 const clap_host_t *g_host = nullptr;
 bool verbose_log = false;
 
-// ---------------------------------------------------------------------------
-// Minimal host implementation. Only the calls a plugin may make are valid.
-// ---------------------------------------------------------------------------
 
 void host_log(const clap_host_t *, clap_log_severity severity, const char *message)
 {
@@ -38,15 +27,10 @@ void host_log(const clap_host_t *, clap_log_severity severity, const char *messa
     case CLAP_LOG_FATAL: name = "fatal"; break;
     default: break;
     }
-    // Warnings and errors always surface: a plugin complaining about a missing
-    // extension is exactly the signal this harness exists to catch.
     if (verbose_log || severity >= CLAP_LOG_WARNING)
         std::printf("  [host %s] %s\n", name, message);
 }
 
-// The one host extension this harness provides: logging. Exposing it exercises
-// the plugin's host-log path, which is how a real host surfaces plugin
-// complaints. Everything else stays null on purpose.
 clap_host_log_t g_host_log{};
 bool g_host_log_ready = false;
 
@@ -68,9 +52,6 @@ void host_request_restart(const clap_host_t *) {}
 void host_request_process(const clap_host_t *) {}
 void host_request_callback(const clap_host_t *) {}
 
-// ---------------------------------------------------------------------------
-// Event list used to feed notes and parameter changes into process().
-// ---------------------------------------------------------------------------
 
 struct EventList {
     clap_input_events_t iface{};
@@ -99,7 +80,7 @@ EventList make_event_list()
     return el;
 }
 
-} // namespace
+}
 
 int main(int argc, char **argv)
 {
@@ -175,14 +156,12 @@ int main(int argc, char **argv)
     }
     std::printf("created %s\n", desc->name);
 
-    // Extensions worth knowing about.
     const char *exts[] = {CLAP_EXT_AUDIO_PORTS,  CLAP_EXT_NOTE_PORTS, CLAP_EXT_PARAMS,
                           CLAP_EXT_STATE,        CLAP_EXT_LATENCY,    CLAP_EXT_GUI,
                           CLAP_EXT_TIMER_SUPPORT};
     for (const char *e : exts)
         std::printf("  ext %-22s %s\n", e, plugin->get_extension(plugin, e) ? "yes" : "no");
 
-    // Audio ports.
     const auto *ports =
         static_cast<const clap_plugin_audio_ports_t *>(plugin->get_extension(plugin, CLAP_EXT_AUDIO_PORTS));
     if (ports) {
@@ -194,7 +173,6 @@ int main(int argc, char **argv)
         }
     }
 
-    // Params.
     const auto *params =
         static_cast<const clap_plugin_params_t *>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
     if (!params) {
@@ -215,7 +193,6 @@ int main(int argc, char **argv)
             std::printf("  %-14s def %s\n", info.name, text);
     }
 
-    // Activate and render.
     const std::uint32_t kBlock = 512;
     if (!plugin->activate(plugin, 48000.0, 1, kBlock)) {
         std::printf("activate failed\n");
@@ -237,7 +214,7 @@ int main(int argc, char **argv)
     note_on.note_id = -1;
     note_on.port_index = 0;
     note_on.channel = 0;
-    note_on.key = 36; // C1, a plausible timpani note
+    note_on.key = 36;
     note_on.velocity = 1.0;
 
     events.events.clear();
@@ -293,7 +270,6 @@ int main(int argc, char **argv)
         }
         frames_total += kBlock;
 
-        // The note event applies only to the first block.
         events.events.clear();
     }
 
@@ -301,14 +277,11 @@ int main(int argc, char **argv)
     std::printf("\nrender: %zu frames, peak %.4f, rms %.5f, finite=%s\n", frames_total, peak, rms,
                 all_finite ? "yes" : "NO");
 
-    // State round-trip. A memory stream is enough to prove the format works, and
-// unlike checking "the extension exists" it would catch a broken serialiser.
     const auto *state = static_cast<const clap_plugin_state_t *>(
         plugin->get_extension(plugin, CLAP_EXT_STATE));
     if (state) {
         std::printf("state extension present\n");
 
-        // Provide a memory-backed stream pair.
         struct MemStream {
             clap_ostream_t out{};
             clap_istream_t in{};
@@ -344,7 +317,6 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        // A truncated stream must be rejected, not silently accepted.
         mem.pos = 0;
         mem.data.resize(4);
         const bool rejected = state->load(plugin, &mem.in);

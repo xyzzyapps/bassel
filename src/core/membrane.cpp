@@ -45,7 +45,7 @@ void build_table(ModeTable &t)
         for (int m = 1; m <= kMaxM; ++m) t.norm[n][m] = radial_norm(n, m);
 }
 
-} // namespace
+}
 
 const ModeTable &mode_table()
 {
@@ -98,4 +98,4 @@ double displacement_at(const ModeTable &table, const double *amplitudes, double 
     return sum;
 }
 
-} // namespace bassel::core
+}

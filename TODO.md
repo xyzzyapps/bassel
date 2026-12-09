@@ -242,9 +242,29 @@ mathematics, and comments live in the prose, not the code.
 ### Progress
 
 - [x] membrane.cpp / membrane.hpp converted as the first exemplar.
+- [x] bessel.cpp converted (bessel.hpp still has short API comments).
+- [x] loading.cpp converted (large blocks; short one-liners remain).
+- [x] synth.cpp: main explanatory blocks converted; short inline and seqlock memory-order notes remain.
+- [x] presets.cpp: file and function comments converted; the per-instrument row notes remain.
+- [x] plugin.cpp: architecture prose added; the main threading comments converted.
+- [x] gui.cpp: shell prose added; the context guard, frame pacing and parameter-mapping notes converted.
+- [x] ui.cpp: layout prose added; band-stacking and slot-layout notes converted.
+- [x] display.cpp / display.hpp: fully converted (all comments moved).
+- [x] render.cpp / render.hpp, plot2d_draw.cpp / plot2d_draw.hpp: prose expanded with the geometry details, every comment stripped.
+- [x] All remaining comments stripped from the tangled tree; the only `//` left are inside string literals (a URL and a printf format). Seqlock, state versioning and preset notes were moved to prose first.
 - [ ] Convert the remaining core chunks (bessel, loading, synth, presets).
 - [ ] Convert the GUI and plugin chunks.
 - [ ] Reorder math_dsp modules into the nine levels.
+
+## Phase 20 - 4.1 first slice: second strike point (approved, done)
+
+- [x] 20.1 `Stick 2`, `Stick 2 Pos`, `Stick 2 Angle` parameters (ids 17-19).
+- [x] 20.2 Per-mode vector sum of the two excitations; magnitude sets the modal energy.
+- [x] 20.3 Level zero keeps the old path bit-identical, so no baseline moved.
+- [x] 20.4 Test: second stick changes the sound, stays finite and bounded.
+- [x] 20.5 Second mallet drawn from the second stick's radius/azimuth.
+- [x] 20.6 Per-mode angular phase in the snapshot, used by the 3D view and the Bessel disc.
+- [x] 20.7 Per-stick velocity (`Stick 2 Vel`); zero velocity is bit-identical to one stick.
 
 ## Future work (documented, not started)
 - Two sticks on one membrane at different points.

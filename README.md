@@ -172,6 +172,10 @@ silent or clipping render is obvious.
 | **Coupling** | how much the two heads exchange energy; zero keeps the second head silent |
 | **Kettle** | air-spring coupling to a kettle cavity; the timpani character |
 | **Body** | vessel/shell resonator bank; the pot clang of a ghatam |
+| **Stick 2** | strength of a second beater, 0 = one stick |
+| **Stick 2 Pos** | where the second beater lands, centre to rim |
+| **Stick 2 Angle** | angle of the second beater around the head |
+| **Stick 2 Vel** | velocity of the second beater relative to the first |
 
 `Stick Height` and `Stick Tilt` are visual only — they move the drawn mallet and
 provably do not touch the audio. `Stick Angle` moves the mallet *and* rotates

@@ -1,5 +1,3 @@
-// Offline renderer: writes a WAV of one struck note, which is how the DSP gets
-// evaluated without a DAW.
 #include "core/log.hpp"
 #include "core/params.hpp"
 #include "core/synth.hpp"
@@ -39,7 +37,7 @@ bool write_wav(const char *path, const float *samples, std::size_t frames, int c
     std::fwrite("WAVE", 1, 4, f);
     std::fwrite("fmt ", 1, 4, f);
     write_u32le(f, 16);
-    write_u16le(f, 1); // PCM
+    write_u16le(f, 1);
     write_u16le(f, static_cast<std::uint16_t>(channels));
     write_u32le(f, static_cast<std::uint32_t>(sample_rate));
     write_u32le(f, static_cast<std::uint32_t>(sample_rate * channels * 2));
@@ -61,7 +59,7 @@ bool write_wav(const char *path, const float *samples, std::size_t frames, int c
     return true;
 }
 
-} // namespace
+}
 
 int main(int argc, char **argv)
 {
@@ -116,7 +114,6 @@ int main(int argc, char **argv)
         done += n;
     }
 
-    // Report peak and RMS so a silent or blown-up render is obvious.
     double peak = 0.0;
     double sumsq = 0.0;
     for (std::size_t i = 0; i < total; ++i) {

@@ -7,8 +7,6 @@
 namespace bassel::gui {
 namespace {
 
-// Blinn-Phong, one directional light. Deliberately tiny: no shadows, no PBR, no
-// textures. Vertex normals come from raylib's generated primitives.
 const char *kVertexShader = R"(
 #version 330
 
@@ -50,15 +48,10 @@ void main()
     vec3 n = normalize(fragNormal);
     vec3 l = normalize(lightDir);
 
-    // Two-sided: a back face should still catch some light rather than going
-    // black, which keeps thin props like the shaft readable.
     float ndl = dot(n, l);
     if (!gl_FrontFacing) ndl = -ndl;
     ndl = max(ndl, 0.0);
 
-    // Blinn-Phong specular from a fixed eye direction. The camera does not move
-    // enough during normal use for the difference to be visible, and a fixed
-    // half-vector avoids needing a camera uniform.
     vec3 viewDir = normalize(vec3(0.0, 1.0, 0.6));
     vec3 halfVec = normalize(l + viewDir);
     float spec = pow(max(dot(n, halfVec), 0.0), 28.0) * 0.30;
@@ -69,25 +62,17 @@ void main()
 }
 )";
 
-} // namespace
+}
 
 PropShader::PropShader() = default;
 
 PropShader::~PropShader()
 {
-    // Deliberately does nothing but free CPU memory. The GL objects have to be
-    // released while the context is current, which the destructor cannot
-    // guarantee, so destroy() does that and the owner calls it. Leaking here is
-    // better than unloading a dead context.
 }
 
 void PropShader::destroy()
 {
     if (material_) {
-        // Do NOT call UnloadMaterial here. The material came from
-        // LoadMaterialDefault, so its map points at the shared default white
-        // texture owned by raylib; unloading it frees memory still in use by
-        // every other material and corrupts the heap.
         delete static_cast<Material *>(material_);
         material_ = nullptr;
     }
@@ -157,4 +142,4 @@ void PropShader::end()
     EndShaderMode();
 }
 
-} // namespace bassel::gui
+}

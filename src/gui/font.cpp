@@ -5,19 +5,16 @@
 #include <cmath>
 #include <cstddef>
 
-// Definitions live in the generated translation units (tools/embed_font.cmake).
 namespace bassel::gui::font_data {
 extern const unsigned char jetbrains_mono_regular[];
 extern const std::size_t jetbrains_mono_regular_len;
 extern const unsigned char jetbrains_mono_bold[];
 extern const std::size_t jetbrains_mono_bold_len;
-} // namespace bassel::gui::font_data
+}
 
 namespace bassel::gui {
 namespace {
 
-// Rasterise at a generous size and scale down with bilinear filtering. raylib
-// builds one atlas per face at this size; the UI draws between 9 and 18 px.
 constexpr int kFontBaseSize = 48;
 constexpr float kFontSpacing = 0.0f;
 
@@ -38,13 +35,11 @@ Font load_face(const unsigned char *data, std::size_t len, const char *name)
         core::log::error("font: failed to load %s", name);
         return Font{};
     }
-    // The atlas is rendered at 48 px and sampled at UI sizes; bilinear avoids
-    // the hard edges a point filter gives when scaling a large glyph down.
     SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
     return f;
 }
 
-} // namespace
+}
 
 bool font_load()
 {
@@ -95,4 +90,4 @@ float measure_text(const char *s, float size, FontStyle style)
     return MeasureTextEx(face(style), s, size, kFontSpacing).x;
 }
 
-} // namespace bassel::gui
+}

@@ -1,4 +1,3 @@
-// Membrane geometry tests: radial basis, normalisation and excitation pattern.
 #include "core/bessel.hpp"
 #include "core/membrane.hpp"
 
@@ -18,7 +17,7 @@ void check(bool ok, const char *what, double detail = 0.0)
         std::printf("  ok   %s\n", what);
     }
 }
-} // namespace
+}
 
 int main()
 {
@@ -41,7 +40,6 @@ int main()
 
     std::printf("radial basis\n");
     {
-        // Clamped at the rim: every mode is zero there.
         for (int n = 0; n <= 4; ++n)
             for (int m = 1; m <= 3; ++m) {
                 const double v = radial_shape(n, m, 1.0);
@@ -50,7 +48,6 @@ int main()
                 check(std::fabs(v) < 1e-12, buf, v);
             }
 
-        // Normalised: the peak magnitude over the head is 1.
         for (int n = 0; n <= 4; ++n)
             for (int m = 1; m <= 3; ++m) {
                 double peak = 0.0;
@@ -61,7 +58,6 @@ int main()
                 check(std::fabs(peak - 1.0) < 1e-3, buf, peak);
             }
 
-        // The fundamental is largest at the centre and monotonic on the way out.
         bool monotonic = true;
         double prev = radial_shape(0, 1, 0.0);
         for (int i = 1; i <= 100; ++i) {
@@ -75,7 +71,6 @@ int main()
 
     std::printf("strike excitation\n");
     {
-        // A centre strike must excite only n = 0 modes: J_n(0) = 0 for n > 0.
         for (int n = 1; n <= 4; ++n)
             for (int m = 1; m <= 3; ++m) {
                 const double e = strike_excitation(n, m, 0.0);
@@ -84,12 +79,10 @@ int main()
                 check(std::fabs(e) < 1e-12, buf, e);
             }
 
-        // The n = 0, m = 1 mode is excited hardest from the centre.
         const double centre = std::fabs(strike_excitation(0, 1, 0.0));
         const double near_rim = std::fabs(strike_excitation(0, 1, 0.95));
         check(centre > near_rim, "fundamental weakest when struck at the rim", near_rim);
 
-        // A rim strike must excite angular modes.
         double angular = 0.0;
         for (int n = 1; n <= 4; ++n) angular += std::fabs(strike_excitation(n, 1, 0.85));
         check(angular > 0.1, "rim strike excites angular modes", angular);
@@ -99,14 +92,12 @@ int main()
     {
         const ModeTable &t = mode_table();
         double amps[kModeCount] = {};
-        amps[0] = 1.0; // fundamental only
-        // Fundamental is axisymmetric: displacement cannot depend on phi.
+        amps[0] = 1.0;
         const double a = displacement_at(t, amps, 0.5, 0.0, 0.0);
         const double b = displacement_at(t, amps, 0.5, 1.234, 0.777);
         check(std::fabs(a - b) < 1e-12, "fundamental is axisymmetric", a - b);
         check(std::fabs(displacement_at(t, amps, 1.0, 0.0, 0.0)) < 1e-12, "rim displacement is zero");
 
-        // An angular mode must rotate with the strike azimuth.
         amps[0] = 0.0;
         for (int i = 0; i < kModeCount; ++i)
             if (t.modes[i].n == 2 && t.modes[i].m == 1) amps[i] = 1.0;

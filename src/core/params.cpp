@@ -42,13 +42,21 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Body, "body", "Body", "%", 0.0, 1.0, 0.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::Stick2Level, "stick2_level", "Stick 2", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Stick2Radius, "stick2_radius", "Stick 2 Pos", "%", 0.0, 1.0, 0.5, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Stick2Azimuth, "stick2_azimuth", "Stick 2 Angle", "deg", 0.0, 360.0, 45.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Stick2Velocity, "stick2_velocity", "Stick 2 Vel", "%", 0.0, 1.0, 1.0, false,
+     ParamInfo::Curve::Linear},
 };
 
 const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
 double clamp_d(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-} // namespace
+}
 
 const ParamInfo *param_info(ParamId id)
 {
@@ -163,4 +171,4 @@ const char *param_text(ParamId id, double value, char *buffer, int size)
     return buffer;
 }
 
-} // namespace bassel::core
+}

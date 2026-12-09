@@ -9,9 +9,6 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// Power series for J_n. Only used where |x| is small enough that the largest
-// intermediate term stays within ~4 decades of the result, which caps the
-// cancellation at a few digits. At |x| = 12 that holds for every order here.
 double series_j(int n, double ax)
 {
     const double half = 0.5 * ax;
@@ -27,26 +24,21 @@ double series_j(int n, double ax)
     return sum;
 }
 
-// Hankel/Debye asymptotic expansion, terms summed until they stop shrinking.
-// Converges to machine precision for ax >= 12 at the orders used here; the
-// series is divergent in general, so the loop stops at the smallest term rather
-// than chasing it to a fixed count.
 double asymptotic_j(int n, double ax)
 {
     const double mu = 4.0 * static_cast<double>(n) * static_cast<double>(n);
     const double chi = ax - 0.5 * static_cast<double>(n) * kPi - 0.25 * kPi;
 
-    // a_k = (mu-1)(mu-9)...(mu-(2k-1)^2) / (k! 8^k)
     double a = 1.0;
-    double p = 1.0; // even terms, cos part
-    double q = 0.0; // odd terms, sin part
+    double p = 1.0;
+    double q = 0.0;
     double sign = 1.0;
     double prev = 1.0;
     for (int k = 1; k < 40; ++k) {
         const double odd = 2.0 * static_cast<double>(k) - 1.0;
         a *= (mu - odd * odd) / (8.0 * static_cast<double>(k));
         const double term = a / std::pow(ax, static_cast<double>(k));
-        if (std::fabs(term) > std::fabs(prev)) break; // diverging: stop
+        if (std::fabs(term) > std::fabs(prev)) break;
         prev = term;
         if (k & 1) {
             q += sign * term;
@@ -61,7 +53,6 @@ double asymptotic_j(int n, double ax)
     return amp * (std::cos(chi) * p - std::sin(chi) * q);
 }
 
-// J0 and J1, both accurate to ~1e-15, used to seed the recurrence.
 void seed_j0_j1(double ax, double &j0, double &j1)
 {
     if (ax < 12.0) {
@@ -78,17 +69,12 @@ double eval_j(int n, double ax)
     if (n == 0) return ax < 12.0 ? series_j(0, ax) : asymptotic_j(0, ax);
     if (n == 1) return ax < 12.0 ? series_j(1, ax) : asymptotic_j(1, ax);
 
-    // Below the turning point J_n is exponentially small; the series has almost
-    // no cancellation there and is the accurate choice.
     if (ax < static_cast<double>(n)) return series_j(n, ax);
 
-    // Above it the series cancels catastrophically (J8 at x=29.5 would lose ten
-    // digits), while upward recurrence from accurate J0/J1 is stable precisely
-    // in this region.
     double j0, j1;
     seed_j0_j1(ax, j0, j1);
-    double jm = j0;  // J_0
-    double jc = j1;  // J_1
+    double jm = j0;
+    double jc = j1;
     for (int k = 1; k < n; ++k) {
         const double jn = (2.0 * static_cast<double>(k) / ax) * jc - jm;
         jm = jc;
@@ -97,17 +83,12 @@ double eval_j(int n, double ax)
     return jc;
 }
 
-// True when a and b straddle a zero. Comparing sign bits rather than the
-// product is essential: for order 8 near the origin J_n is ~1e-13, so products
-// of two such values underflow to +0 and the classic test never fires.
 bool straddles(double a, double b)
 {
     if (a == 0.0 || b == 0.0) return true;
     return std::signbit(a) != std::signbit(b);
 }
 
-// McMahon's asymptotic estimate for j_{n,m}. Accurate to well under 0.01 for
-// n <= 12; used only as a starting point for the bracketing search.
 double mcmahon(int n, int m)
 {
     const double mu = 4.0 * static_cast<double>(n) * static_cast<double>(n);
@@ -118,7 +99,6 @@ double mcmahon(int n, int m)
     return beta - term1 - term2;
 }
 
-// Bisects a bracket that is already known to contain exactly one zero.
 double bisect(int n, double lo, double hi, double flo)
 {
     for (int iter = 0; iter < 300; ++iter) {
@@ -137,14 +117,8 @@ double bisect(int n, double lo, double hi, double flo)
     return 0.5 * (lo + hi);
 }
 
-// Collects the first `count` positive zeros of J_n by scanning outward for sign
-// changes. The step is far below the oscillation period (approaching 2*pi), so
-// no zero can be stepped over, and starting from McMahon's estimate of the
-// first zero keeps the scan short for high orders.
 void collect_zeros(int n, int count, double *out)
 {
-    // Start just below the first zero, clamped clear of the origin where J_n is
-    // a tiny positive constant and there is nothing to find.
     double x = mcmahon(n, 1) - 1.5;
     if (x < 1e-6) x = 1e-6;
 
@@ -165,8 +139,6 @@ void collect_zeros(int n, int count, double *out)
 
 struct ZeroCache {
     double table[kBesselMaxOrder + 1][kBesselMaxZero + 1];
-    // Atomic so a reader on the audio thread can take the ready fast path
-    // without locking. The mutex is only used for the one-time build.
     std::atomic<bool> ready{false};
     std::mutex mutex;
 };
@@ -184,7 +156,7 @@ void build_cache(ZeroCache &c)
     c.ready.store(true, std::memory_order_release);
 }
 
-} // namespace
+}
 
 double bessel_j(int n, double x)
 {
@@ -213,8 +185,6 @@ double bessel_zero(int n, int m)
     if (n < 0) n = -n;
 
     ZeroCache &c = cache();
-    // Fast path: once built, the table is immutable and can be read with no
-    // lock at all. That keeps the audio thread out of the mutex.
     if (!c.ready.load(std::memory_order_acquire)) {
         std::lock_guard<std::mutex> lock(c.mutex);
         if (!c.ready.load(std::memory_order_relaxed)) build_cache(c);
@@ -222,12 +192,10 @@ double bessel_zero(int n, int m)
 
     if (n <= kBesselMaxOrder && m <= kBesselMaxZero) return c.table[n][m];
 
-    // Out of cache: collect from scratch. Cheap enough and always consistent
-    // with the cached values.
     double tmp[kBesselMaxZero * 4];
     const int want = (m < kBesselMaxZero * 4) ? m : kBesselMaxZero * 4;
     collect_zeros(n, want, tmp);
     return tmp[want - 1];
 }
 
-} // namespace bassel::core
+}

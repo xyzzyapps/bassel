@@ -1,4 +1,3 @@
-// Parameter model tests: range mapping, text formatting and note naming.
 #include "core/params.hpp"
 
 #include <cmath>
@@ -19,7 +18,7 @@ void check(bool ok, const char *what, const char *detail = "")
         std::printf("  ok   %s %s\n", what, detail);
     }
 }
-} // namespace
+}
 
 int main()
 {
@@ -87,8 +86,6 @@ int main()
     std::printf("cents\n");
     {
         check(std::fabs(hz_to_cents_off(440.0)) < 1e-9, "A4 is 0 cents off");
-        // Deliberately not 50 cents: that is exactly halfway between two
-        // semitones, where the nearest-note mapping is ambiguous by definition.
         const double sharp = 440.0 * std::pow(2.0, 25.0 / 1200.0);
         check(std::fabs(hz_to_cents_off(sharp) - 25.0) < 0.01, "quarter-semitone up is +25 cents");
         const double flat = 440.0 * std::pow(2.0, -25.0 / 1200.0);

@@ -1,13 +1,3 @@
-// Tests for the loaded-membrane solver.
-//
-// Only two checks actually matter, because everything else follows from them:
-//
-//  1. With no loading the solver must reduce EXACTLY to the Bessel zeros. The
-//     outer region is integrated from the inner solution, so in the unloaded case
-//     that integral is J_n(k rho) at every step and the rim value is J_n(k). If
-//     this fails, the integrator or the wave-speed relation is wrong.
-//  2. With tabla-like loading the partials must collapse towards a harmonic
-//     series. That is the documented acoustics and the entire musical point.
 #include "core/bessel.hpp"
 #include "core/loading.hpp"
 
@@ -30,7 +20,6 @@ void check(bool ok, const char *what, double detail = 0.0)
     }
 }
 
-// Mean relative distance of the first `count` ratios from 1,2,3,...
 double harmonic_error(const double *ratios, int count)
 {
     double err = 0.0;
@@ -41,14 +30,12 @@ double harmonic_error(const double *ratios, int count)
     }
     return n > 0 ? err / static_cast<double>(n) : 1e9;
 }
-} // namespace
+}
 
 int main()
 {
     std::printf("unloaded limit\n");
     {
-        // A patch of the same density as the skin is physically a no-op, so the
-        // general composite path must not change the answer either.
         Loading same;
         same.density_ratio = 1.0;
         same.load_radius = 0.5;
@@ -58,14 +45,12 @@ int main()
         check(na > 0 && std::fabs(a[0].k - bessel_zero(0, 1)) < 1e-8,
               "equal-density patch reproduces j(0,1)", a[0].k);
 
-        Loading none; // density_ratio 1, load_radius 0
+        Loading none;
         bool matches = true;
         int total = 0;
         for (int n = 0; n <= 4; ++n) {
             LoadedMode modes[6];
             const int got = solve_loaded_modes(n, none, 6, 20.0, modes);
-            // Higher orders have fewer zeros below k_max, so compare what was
-            // returned rather than demanding a fixed count.
             if (got <= 0) matches = false;
             for (int i = 0; i < got; ++i) {
                 total++;
@@ -77,8 +62,6 @@ int main()
 
     std::printf("loading lowers the pitch\n");
     {
-        // Adding mass to a membrane can only lower its frequencies. Backwards
-        // wave-speed algebra would raise them, which is the mistake to catch.
         const double j01 = bessel_zero(0, 1);
         bool all_lower = true;
         for (double sigma : {2.0, 4.0, 8.0, 16.0}) {
@@ -124,9 +107,6 @@ int main()
         loaded_partial_ratios(none, 4, 3, unloaded, &n_unloaded);
         check(n_unloaded >= 5, "unloaded head has partials", n_unloaded);
 
-        // Sweep the loading and keep the most harmonic result. The exact optimum
-        // is a parameter the user will dial in; the test's job is to prove the
-        // model CAN produce a harmonic set, which is what makes a tabla possible.
         double best_ratios[16];
         int best_count = 0;
         double best_error = 1e9;
@@ -167,8 +147,6 @@ int main()
         for (int i = 0; i < std::min(best_count, 5); ++i) std::printf("%.3f ", best_ratios[i]);
         std::printf("\n");
 
-        // The most harmonic set must actually approach 1:2:3, not merely be
-        // "less bad" than the unloaded head.
         const double second = best_ratios[1];
         std::snprintf(buf, sizeof(buf), "second partial approaches 2x (%.3f)", second);
         check(second > 1.7 && second < 2.4, buf, second);
@@ -182,8 +160,6 @@ int main()
 
     std::printf("continuity\n");
     {
-        // Sweeping the density must move the pitch smoothly. A solver that jumps
-        // between branches would put audible steps in the instrument.
         Loading load;
         load.load_radius = 0.5;
         double prev = 0.0;
@@ -200,9 +176,6 @@ int main()
 
     std::printf("parameter-space sweep\n");
     {
-        // Deterministic pseudo-random loading points across the full range.
-        // This is the property the old fixed search bound violated: every point
-        // must yield a complete, finite, strictly ascending ratio list.
         std::uint32_t seed = 0x12345678u;
         auto next01 = [&seed] {
             seed = seed * 1664525u + 1013904223u;
@@ -259,7 +232,6 @@ int main()
         check(nn == np && nn > 0 && std::fabs(neg[0].k - pos[0].k) < 1e-9,
               "negative order matches positive");
 
-        // A tiny patch must barely change anything.
         Loading tiny;
         tiny.density_ratio = 32.0;
         tiny.load_radius = 0.01;

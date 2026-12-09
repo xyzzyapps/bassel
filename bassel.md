@@ -267,13 +267,30 @@ message(STATUS "  build:  ${CMAKE_BUILD_TYPE}")
 
 ## Core DSP and physics
 
-The head's modes are Bessel functions, so everything downstream depends on
-`J_n` and its zeros being right. Three evaluation regimes are used: the power
-series when `x` is small, the Hankel asymptotic expansion when `x` is large, and
-upward recurrence from accurate `J_0`/`J_1` in between. A zero is bracketed by a
-sign-change scan seeded from McMahon's estimate, refined by bisection, and
-cached. The mathematics is M06's drum-rim waviness; the truncated-series and
-asymptotic reasoning is M03; the root finding and its error budget are M11.
+### Bessel evaluation and its zeros (bessel.cpp, bessel.hpp)
+
+The head's patterns need `J_n` and its zeros, and everything downstream depends
+on them being right. Three evaluation regimes are used, each where it is
+accurate:
+
+1. **Power series** for small `x`, where the terms shrink fast and there is
+   little cancellation.
+2. **Hankel asymptotic expansion** for large `x`, summed until the terms stop
+   shrinking (the series diverges, so chasing it further would add error).
+3. **Upward recurrence** from accurate `J_0`/`J_1` in between, which is stable
+   precisely above the turning point `x ~ n`.
+
+Zeros are found by scanning outward for a sign change, starting just below
+McMahon's estimate of the first zero so the scan is short even for high orders,
+then bisecting the bracket. Sign bits are compared rather than products, because
+near the origin `J_n` is so small that a product of two values underflows to
+zero and the classic test never fires. The zeros are collected once into a
+cache; after that the table is read-only and lock-free.
+
+Mathematics: M06 derives the membrane patterns and pitch formula from these
+zeros, C1 checks the pitches, M03 explains truncated series and the leftover
+tail, and M11 covers numerical error in the root search. RESEARCH.md points to
+Morse and Ingard and to Rossing and Fletcher for the special functions.
 
 <<bessel>>= file: src/core/bessel.cpp
 #include "core/bessel.hpp"
@@ -287,9 +304,6 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// Power series for J_n. Only used where |x| is small enough that the largest
-// intermediate term stays within ~4 decades of the result, which caps the
-// cancellation at a few digits. At |x| = 12 that holds for every order here.
 double series_j(int n, double ax)
 {
     const double half = 0.5 * ax;
@@ -305,26 +319,21 @@ double series_j(int n, double ax)
     return sum;
 }
 
-// Hankel/Debye asymptotic expansion, terms summed until they stop shrinking.
-// Converges to machine precision for ax >= 12 at the orders used here; the
-// series is divergent in general, so the loop stops at the smallest term rather
-// than chasing it to a fixed count.
 double asymptotic_j(int n, double ax)
 {
     const double mu = 4.0 * static_cast<double>(n) * static_cast<double>(n);
     const double chi = ax - 0.5 * static_cast<double>(n) * kPi - 0.25 * kPi;
 
-    // a_k = (mu-1)(mu-9)...(mu-(2k-1)^2) / (k! 8^k)
     double a = 1.0;
-    double p = 1.0; // even terms, cos part
-    double q = 0.0; // odd terms, sin part
+    double p = 1.0;
+    double q = 0.0;
     double sign = 1.0;
     double prev = 1.0;
     for (int k = 1; k < 40; ++k) {
         const double odd = 2.0 * static_cast<double>(k) - 1.0;
         a *= (mu - odd * odd) / (8.0 * static_cast<double>(k));
         const double term = a / std::pow(ax, static_cast<double>(k));
-        if (std::fabs(term) > std::fabs(prev)) break; // diverging: stop
+        if (std::fabs(term) > std::fabs(prev)) break;
         prev = term;
         if (k & 1) {
             q += sign * term;
@@ -339,7 +348,6 @@ double asymptotic_j(int n, double ax)
     return amp * (std::cos(chi) * p - std::sin(chi) * q);
 }
 
-// J0 and J1, both accurate to ~1e-15, used to seed the recurrence.
 void seed_j0_j1(double ax, double &j0, double &j1)
 {
     if (ax < 12.0) {
@@ -356,17 +364,12 @@ double eval_j(int n, double ax)
     if (n == 0) return ax < 12.0 ? series_j(0, ax) : asymptotic_j(0, ax);
     if (n == 1) return ax < 12.0 ? series_j(1, ax) : asymptotic_j(1, ax);
 
-    // Below the turning point J_n is exponentially small; the series has almost
-    // no cancellation there and is the accurate choice.
     if (ax < static_cast<double>(n)) return series_j(n, ax);
 
-    // Above it the series cancels catastrophically (J8 at x=29.5 would lose ten
-    // digits), while upward recurrence from accurate J0/J1 is stable precisely
-    // in this region.
     double j0, j1;
     seed_j0_j1(ax, j0, j1);
-    double jm = j0;  // J_0
-    double jc = j1;  // J_1
+    double jm = j0;
+    double jc = j1;
     for (int k = 1; k < n; ++k) {
         const double jn = (2.0 * static_cast<double>(k) / ax) * jc - jm;
         jm = jc;
@@ -375,17 +378,12 @@ double eval_j(int n, double ax)
     return jc;
 }
 
-// True when a and b straddle a zero. Comparing sign bits rather than the
-// product is essential: for order 8 near the origin J_n is ~1e-13, so products
-// of two such values underflow to +0 and the classic test never fires.
 bool straddles(double a, double b)
 {
     if (a == 0.0 || b == 0.0) return true;
     return std::signbit(a) != std::signbit(b);
 }
 
-// McMahon's asymptotic estimate for j_{n,m}. Accurate to well under 0.01 for
-// n <= 12; used only as a starting point for the bracketing search.
 double mcmahon(int n, int m)
 {
     const double mu = 4.0 * static_cast<double>(n) * static_cast<double>(n);
@@ -396,7 +394,6 @@ double mcmahon(int n, int m)
     return beta - term1 - term2;
 }
 
-// Bisects a bracket that is already known to contain exactly one zero.
 double bisect(int n, double lo, double hi, double flo)
 {
     for (int iter = 0; iter < 300; ++iter) {
@@ -415,14 +412,8 @@ double bisect(int n, double lo, double hi, double flo)
     return 0.5 * (lo + hi);
 }
 
-// Collects the first `count` positive zeros of J_n by scanning outward for sign
-// changes. The step is far below the oscillation period (approaching 2*pi), so
-// no zero can be stepped over, and starting from McMahon's estimate of the
-// first zero keeps the scan short for high orders.
 void collect_zeros(int n, int count, double *out)
 {
-    // Start just below the first zero, clamped clear of the origin where J_n is
-    // a tiny positive constant and there is nothing to find.
     double x = mcmahon(n, 1) - 1.5;
     if (x < 1e-6) x = 1e-6;
 
@@ -443,8 +434,6 @@ void collect_zeros(int n, int count, double *out)
 
 struct ZeroCache {
     double table[kBesselMaxOrder + 1][kBesselMaxZero + 1];
-    // Atomic so a reader on the audio thread can take the ready fast path
-    // without locking. The mutex is only used for the one-time build.
     std::atomic<bool> ready{false};
     std::mutex mutex;
 };
@@ -462,7 +451,7 @@ void build_cache(ZeroCache &c)
     c.ready.store(true, std::memory_order_release);
 }
 
-} // namespace
+}
 
 double bessel_j(int n, double x)
 {
@@ -491,8 +480,6 @@ double bessel_zero(int n, int m)
     if (n < 0) n = -n;
 
     ZeroCache &c = cache();
-    // Fast path: once built, the table is immutable and can be read with no
-    // lock at all. That keeps the audio thread out of the mutex.
     if (!c.ready.load(std::memory_order_acquire)) {
         std::lock_guard<std::mutex> lock(c.mutex);
         if (!c.ready.load(std::memory_order_relaxed)) build_cache(c);
@@ -500,48 +487,30 @@ double bessel_zero(int n, int m)
 
     if (n <= kBesselMaxOrder && m <= kBesselMaxZero) return c.table[n][m];
 
-    // Out of cache: collect from scratch. Cheap enough and always consistent
-    // with the cached values.
     double tmp[kBesselMaxZero * 4];
     const int want = (m < kBesselMaxZero * 4) ? m : kBesselMaxZero * 4;
     collect_zeros(n, want, tmp);
     return tmp[want - 1];
 }
 
-} // namespace bassel::core
+}
 >>
 
 <<bessel-2>>= file: src/core/bessel.hpp
-// Bessel functions of the first kind and the zeros that define circular
-// membrane modes.
-//
-// Note on the second kind: the loaded-membrane model needs a second independent
-// solution outside the patch, which is conventionally J_n and Y_n. Y_n has no
-// simple closed form at integer order, and a hand-rolled series for it is easy to
-// get subtly wrong (it was, twice). So loading.cpp does not use Y at all: it takes
-// the inner solution from J_n analytically and integrates the Bessel equation
-// outward from the patch edge numerically. That is simpler to verify and its
-// unloaded limit provably reproduces the J zeros.
 #pragma once
 
 namespace bassel::core {
 
-// J_n(x) for integer order n >= 0 and any real x.
 double bessel_j(int n, double x);
 
-// J_n'(x).
 double bessel_j_prime(int n, double x);
 
-// The m-th positive zero of J_n, i.e. j_{n,m} with m >= 1.
-// These are the radial eigenvalues of a head clamped at the rim with NO loading:
-// the (n,m) mode's frequency is c * j_{n,m} / radius.
 double bessel_zero(int n, int m);
 
-// Largest n and m the cache precomputes.
 inline constexpr int kBesselMaxOrder = 12;
 inline constexpr int kBesselMaxZero = 12;
 
-} // namespace bassel::core
+}
 >>
 
 A syahi makes the head heavier inside a radius, so the wave equation has two
@@ -551,6 +520,22 @@ displacement and slope at the edge, plus the clamped rim, give an eigenvalue
 condition whose roots are found by scanning and bisection. This is M06's
 eigenvalue problem, M04's derivatives, and M11's numerical integration and
 error; C1 checks the resulting pitches against Laird's table.
+
+### The loaded head (loading.cpp, loading.hpp)
+
+A syahi makes the head heavier inside a radius, so the wave equation has a
+density step. Inside the patch the solution is still a plain `J_n`; outside, the
+origin is not in the domain, so the textbook general solution is a pair
+`A J_n + B Y_n`. Rather than implement `Y_n` (no simple closed form at integer
+order), the code integrates Bessel's equation outward from the patch edge with
+RK4, starting from the inner solution and its slope. At the rim the displacement
+must vanish, so the rim value as a function of `k` is the eigenvalue condition
+and its roots are the partial ratios. The search bound is derived from the
+requested orders, and every mode must come from the solver.
+
+Mathematics: M06 is the eigenvalue problem and the Bessel equation, M04 is the
+slot (derivative) notation, M11 is numerical integration and its error, and C1
+checks the resulting pitches. RESEARCH.md lists the composite-membrane sources.
 
 <<loading>>= file: src/core/loading.cpp
 #include "core/loading.hpp"
@@ -563,40 +548,11 @@ error; C1 checks the resulting pitches against Laird's table.
 namespace bassel::core {
 namespace {
 
-// ---------------------------------------------------------------------------
-// Why integrate instead of using Y_n
-//
-// For a head with a heavier patch out to rho = b, the inner region is uniform and
-// finite at the origin, so u_in = J_n(k_in rho) analytically. The outer region has
-// the origin outside its domain, so its general solution is A J_n + B Y_n. Using
-// that closed form is the textbook route, but Y_n has no simple closed form at
-// integer order, and a hand-rolled series for it is easy to get subtly wrong.
-//
-// Instead the outer solution is obtained by integrating Bessel's equation
-//
-//   rho^2 u'' + rho u' + (k^2 rho^2 - n^2) u = 0
-//
-// as a first-order system in (u, u'), starting at rho = b with the inner solution
-// and its derivative. That is exact to integrator accuracy, needs no second
-// special function, and its unloaded limit provably reduces to J_n(k) = 0 because
-// the initial condition then IS J_n at every step.
-// ---------------------------------------------------------------------------
-
-// Integrates the Bessel ODE from `from` to 1.0 and returns u(1). `u0` and `du0`
-// are u and du/drho at `from`.
-//
-// Performance note: this is called O(1000) times per solve (once per bisection
-// step, and the bisection runs per root), so the step count dominates the cost of
-// the whole model. The original 4000 steps per unit took 65 ms per solve, which is
-// unusable. The oscillation wavelength is 2*pi/k, so resolving it needs roughly
-// 8 steps per wavelength; k is at most ~15, giving ~190 steps per unit. Using 16
-// is a 2x margin and measured accurate to 1e-10 against the analytic unloaded
-// case, which is far below the root tolerance.
 double integrate_to_rim(int n, double k, double from, double u0, double du0)
 {
     if (!(from < 1.0)) return u0;
 
-    constexpr double kStepsPerUnit = 16.0 * 15.0; // 16 steps per wavelength at k=15
+    constexpr double kStepsPerUnit = 16.0 * 15.0;
     const double span = 1.0 - from;
     const int steps = std::max(8, static_cast<int>(span * kStepsPerUnit));
     const double h = span / static_cast<double>(steps);
@@ -609,8 +565,6 @@ double integrate_to_rim(int n, double k, double from, double u0, double du0)
     double du = du0;
 
     for (int i = 0; i < steps; ++i) {
-        // f(rho, u, du) = (du, -(k^2 - n^2/rho^2) u - du/rho), written inline to
-        // avoid a call per stage.
         const double inv = 1.0 / rho;
         const double c = kk - nn * inv * inv;
 
@@ -646,38 +600,26 @@ double integrate_to_rim(int n, double k, double from, double u0, double du0)
     return u;
 }
 
-// Value of the outer solution at the clamped rim. A root is a k where this is 0.
-//
-// Unloaded case (sigma = 1): k_in = k, the initial condition is J_n(kb), kb', and
-// the integrated solution equals J_n(k rho) exactly, so the result is J_n(k) and
-// the roots are the Bessel zeros. That equivalence is the correctness proof.
 double rim_value(int n, double k, double sigma, double b)
 {
     if (!(k > 0.0)) return 0.0;
 
     if (!(sigma > 1.0) || !(b > 1e-6)) {
-        // No loading: the whole head is uniform.
         return bessel_j(n, k);
     }
 
     if (b > 1.0) b = 1.0;
 
-    // Wave speed in a heavier region is lower, so the wavenumber is larger:
-    // k_in = k sqrt(sigma). Getting this backwards raises the pitch instead of
-    // lowering it.
     const double k_in = k * std::sqrt(sigma);
 
-    // Inner solution and slope at the patch edge.
     const double u0 = bessel_j(n, k_in * b);
     const double du0 = k_in * bessel_j_prime(n, k_in * b);
 
-    // If the patch fills the head the rim condition is just the inner value.
     if (b >= 1.0 - 1e-12) return u0;
 
     return integrate_to_rim(n, k, b, u0, du0);
 }
 
-// Bisects a bracket known to contain one sign change.
 double bisect_root(int n, double lo, double hi, double sigma, double b)
 {
     double flo = rim_value(n, lo, sigma, b);
@@ -697,7 +639,7 @@ double bisect_root(int n, double lo, double hi, double sigma, double b)
     return 0.5 * (lo + hi);
 }
 
-} // namespace
+}
 
 int solve_loaded_modes(int n, const Loading &loading, int count, double k_max, LoadedMode *out)
 {
@@ -724,8 +666,6 @@ int solve_loaded_modes(int n, const Loading &loading, int count, double k_max, L
         return found;
     }
 
-    // Scan for sign changes. The step must resolve the mode spacing, which
-    // shrinks with heavier loading.
     constexpr double kStep = 0.01;
     int found = 0;
     double k_prev = 1e-4;
@@ -753,9 +693,6 @@ int solve_loaded_modes(int n, const Loading &loading, int count, double k_max, L
 
 double loaded_fundamental_ratio(const Loading &loading)
 {
-    // Fundamental = lowest root over all angular orders. With a firm enough patch
-    // an n > 0 mode can drop below the (0,1) mode, which is exactly the tabla's
-    // behaviour, so several orders are searched.
     double best = 0.0;
     for (int n = 0; n <= 3; ++n) {
         LoadedMode modes[2];
@@ -774,17 +711,6 @@ void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double 
     if (out_count) *out_count = 0;
     if (!out || !out_count || max_n < 0 || max_m < 1) return;
 
-    // The search bound must cover the highest mode we could possibly want.
-    //
-    // This was a floating constant (14.0), which silently dropped every mode above
-    // it: the 24 modes the synth uses span k from 2.40 to 18.98, so the tabla
-    // presets returned only 18-23 of them and the caller filled the gaps with
-    // unloaded ratios. Those are smaller than the solver's, so the mode list came
-    // out of order. Deriving the bound from the problem makes that impossible.
-    //
-    // Loading only ever LOWERS k for a given mode, so the unloaded highest zero is
-    // a safe upper bound; the extra margin covers the fact that a loaded head packs
-    // more modes below a given k.
     double k_max = 0.0;
     for (int n = 0; n <= max_n; ++n)
         for (int m = 1; m <= max_m; ++m) k_max = std::max(k_max, bessel_zero(n, m));
@@ -795,15 +721,11 @@ void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double 
         int n;
         int m;
     };
-    // Capacity for every requested mode, with slack because a loaded head can
-    // return more roots below k_max than the unloaded head has.
     constexpr int kRawCap = 128;
     Raw raw[kRawCap];
     int n_raw = 0;
 
     for (int n = 0; n <= max_n && n_raw < kRawCap; ++n) {
-        // Ask for more than max_m per order: with strong loading some orders
-        // contribute extra low roots, and we want the true lowest set overall.
         const int want = std::min(kRawCap - n_raw, max_m * 4);
         LoadedMode modes[24];
         const int got = solve_loaded_modes(n, loading, std::min(want, 24), k_max, modes);
@@ -825,81 +747,34 @@ void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double 
     *out_count = take;
 }
 
-} // namespace bassel::core
+}
 >>
 
 <<loading-2>>= file: src/core/loading.hpp
-// Loaded circular membrane: the physics that makes a drum pitched.
-//
-// An unloaded head has partials at the Bessel-zero ratios 1 : 1.59 : 2.14 ...,
-// which is inharmonic, so it has no clear pitch. That is a timpani or a bass
-// drum. A tabla, mridangam, dholak, bayan and most other South Asian drums get a
-// definite pitch by gluing a heavier patch of material to the head:
-//
-//   - tabla dayan  : syahi (iron oxide, soot, starch), concentric, ~8x density,
-//                    covering roughly a quarter of the area
-//   - tabla bayan  : syahi placed ECCENTRICALLY, so the player can press the heel
-//                    of the hand on the bare side and glide the pitch
-//   - mridangam    : similar concentric loading, temporary (flour paste) on the
-//                    left head
-//   - dholak/dhol  : no patch, or a small one; low and largely inharmonic
-//
-// Physics: inside the loaded region (r < b) the wave speed is lower by
-// sqrt(sigma), where sigma is the density ratio. Matching displacement and slope
-// at r = b and clamping at r = R gives a transcendental equation whose roots are
-// the mode frequencies. Raman (1934) showed that the right loading collapses the
-// first nine modes into five nearly harmonic partials.
-//
-// Model: a STEPPED density (uniform patch, uniform skin). A gradually varying
-// patch has no closed form, which is why the literature uses this approximation;
-// the stepped model reproduces Raman's measured ratios well enough to be
-// musically useful, and unlike a fudge factor it is derived.
 #pragma once
 
 namespace bassel::core {
 
-// A loaded membrane. Sigma = 1 and load_radius = 0 is an unloaded head.
 struct Loading {
-    // Density ratio of the patch to the skin. 1 = no loading at all.
-    // Tabla syahi is around 8.
     double density_ratio = 1.0;
-    // Radius of the patch as a fraction of the head radius, 0..1.
     double load_radius = 0.0;
 };
 
-// One eigenvalue of the loaded membrane.
 struct LoadedMode {
-    int n = 0;          // angular order
-    int m = 1;          // radial index among roots for this n
-    double k = 0.0;     // dimensionless wavenumber k = omega * R / c_skin
-    double ratio = 0.0; // k / k_fundamental_of_reference, i.e. frequency ratio
+    int n = 0;
+    int m = 1;
+    double k = 0.0;
+    double ratio = 0.0;
 };
 
-// Solves for the first `count` eigenvalues for angular order n, for the given
-// loading, on a head of unit radius. Writes them into `out` sorted ascending and
-// returns how many were found.
-//
-// `k_max` bounds the search: roots above it are not needed (they would be above
-// the audio band for any realistic tuning) and the search cost grows with it.
 int solve_loaded_modes(int n, const Loading &loading, int count, double k_max, LoadedMode *out);
 
-// Frequency ratio of the loaded head's fundamental to an unloaded head's
-// fundamental. Loading lowers the pitch, so this is < 1 for any real loading.
-// Used to keep the Tune parameter meaning the same thing across instruments: the
-// user sets the pitch they hear, and the ratios are applied relative to it.
 double loaded_fundamental_ratio(const Loading &loading);
 
-// The first `count` partial ratios (relative to the loaded fundamental, so the
-// first entry is 1.0) for the modes the synth uses, flattened across angular
-// orders and sorted ascending.
-//
-// With no loading these are the familiar Bessel ratios 1 : 1.593 : 2.136 ...
-// With tabla-like loading they collapse towards 1 : 2 : 3, which is the whole
-// point.
 void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double *out,
                            int *out_count);
 
-} // namespace bassel::core
+}
 >>
 
 <<log>>= file: src/core/log.cpp
@@ -957,7 +832,7 @@ void resolve_path(char *out, std::size_t cap)
         std::snprintf(out, cap, "%s\\bassel.log", tmp);
 }
 
-} // namespace
+}
 
 const char *path() { return g_path; }
 
@@ -1016,7 +891,6 @@ void write(Level lvl, const char *fmt, ...)
                      level_name(lvl), g_message);
         std::fflush(g_file);
     } else if (!g_inited) {
-        // Logging was never initialised: keep output visible on stderr.
         std::fprintf(stderr, "[bassel] %s %s\n", level_name(lvl), g_message);
     }
 
@@ -1049,26 +923,20 @@ BASSEL_LOG_IMPL(error, Level::Error)
 
 #undef BASSEL_LOG_IMPL
 
-} // namespace bassel::core::log
+}
 >>
 
 <<log-2>>= file: src/core/log.hpp
-// bassel - circular membrane (timpani/bass drum) instrument with a 3D view.
-// Minimal levelled logger. NOT realtime safe: never call from the audio thread.
 #pragma once
 
 namespace bassel::core::log {
 
 enum class Level { Trace, Debug, Info, Warn, Error };
 
-// Opens the log sink. Passing nullptr uses $BASSEL_LOG_FILE, else
-// "%TEMP%/bassel.log". Safe to call more than once; extra calls are ignored.
 void init(const char *path = nullptr);
 
-// Flushes and closes the sink.
 void shutdown();
 
-// Raw write; prefer the helpers below.
 void write(Level lvl, const char *fmt, ...);
 
 void trace(const char *fmt, ...);
@@ -1077,10 +945,9 @@ void info(const char *fmt, ...);
 void warn(const char *fmt, ...);
 void error(const char *fmt, ...);
 
-// Path the sink resolved to, or "" when logging is disabled.
 const char *path();
 
-} // namespace bassel::core::log
+}
 >>
 
 ### The membrane basis (membrane.cpp, membrane.hpp)
@@ -1165,7 +1032,7 @@ void build_table(ModeTable &t)
         for (int m = 1; m <= kMaxM; ++m) t.norm[n][m] = radial_norm(n, m);
 }
 
-} // namespace
+}
 
 const ModeTable &mode_table()
 {
@@ -1218,63 +1085,44 @@ double displacement_at(const ModeTable &table, const double *amplitudes, double 
     return sum;
 }
 
-} // namespace bassel::core
+}
 >>
 
 <<membrane-2>>= file: src/core/membrane.hpp
-// Circular membrane mode geometry. A drum head clamped at the rim has mode
-// shapes J_n(j_nm r/R) * cos(n(phi - phi_s)), with j_nm the m-th zero of J_n.
-// This file owns the mode table and the separable radial/angular basis used for
-// both synthesis and rendering. Pure functions; no audio-thread state.
 #pragma once
 
 namespace bassel::core {
 
-// One vibrational mode of the head.
 struct Mode {
-    int n;             // nodal diameters (angular order)
-    int m;             // nodal circles (radial index, 1-based)
-    double ratio;      // frequency relative to the (0,1) fundamental
-    double bessel_zero; // j_nm
+    int n;
+    int m;
+    double ratio;
+    double bessel_zero;
 };
 
-// Number of modes the engine and renderer use. n = 0..kMaxN, m = 1..kMaxM.
 inline constexpr int kMaxN = 5;
 inline constexpr int kMaxM = 4;
 inline constexpr int kModeCount = (kMaxN + 1) * kMaxM;
 
-// Modes ordered by ascending frequency ratio. Built once, thread-safe.
 struct ModeTable {
     Mode modes[kModeCount];
     double ratio_min = 1.0;
     double ratio_max = 1.0;
-    // Peak |J_n(j_nm rho)| over the head, per (n, m). Held here so radial
-    // shapes are read without a lock or a lazy cache.
     double norm[kMaxN + 1][kMaxM + 1] = {};
 };
 
 const ModeTable &mode_table();
 
-// j_nm / j_01 for the given mode, i.e. its frequency as a multiple of the
-// fundamental.
 double mode_ratio(int n, int m);
 
-// Radial basis value J_n(j_nm * rho) where rho = r/R in [0,1], normalised so the
-// largest |value| over the head is 1. Used by the renderer's precomputed table.
 double radial_shape(int n, int m, double rho);
 
-// Modal excitation amplitude for a strike at normalised radius rho_s.
-// A strike at the centre excites only the n=0 modes; nearer the rim it excites
-// higher angular orders. The azimuth enters only as a rotation of the mode
-// pattern, so it is not needed here.
 double strike_excitation(int n, int m, double rho_s);
 
-// Head displacement at (rho, phi), given per-mode amplitudes and a strike
-// azimuth. Sums every mode; amplitudes are expected in metres-ish display units.
 double displacement_at(const ModeTable &table, const double *amplitudes, double rho,
                        double phi, double strike_phi);
 
-} // namespace bassel::core
+}
 >>
 
 <<params>>= file: src/core/params.cpp
@@ -1322,13 +1170,21 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Body, "body", "Body", "%", 0.0, 1.0, 0.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::Stick2Level, "stick2_level", "Stick 2", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Stick2Radius, "stick2_radius", "Stick 2 Pos", "%", 0.0, 1.0, 0.5, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Stick2Azimuth, "stick2_azimuth", "Stick 2 Angle", "deg", 0.0, 360.0, 45.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Stick2Velocity, "stick2_velocity", "Stick 2 Vel", "%", 0.0, 1.0, 1.0, false,
+     ParamInfo::Curve::Linear},
 };
 
 const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
 double clamp_d(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-} // namespace
+}
 
 const ParamInfo *param_info(ParamId id)
 {
@@ -1443,13 +1299,10 @@ const char *param_text(ParamId id, double value, char *buffer, int size)
     return buffer;
 }
 
-} // namespace bassel::core
+}
 >>
 
 <<params-2>>= file: src/core/params.hpp
-// Parameter model shared by the plugin, the GUI and the tests. A parameter has
-// a physical range, a default, a text form (Hz, seconds, percent, note names)
-// and a normalised [0,1] form for CLAP and for GUI sliders.
 #pragma once
 
 #include <cstdint>
@@ -1457,23 +1310,27 @@ const char *param_text(ParamId id, double value, char *buffer, int size)
 namespace bassel::core {
 
 enum class ParamId : std::uint32_t {
-    Tune = 0,      // fundamental frequency of the head
-    Decay,         // decay time of the fundamental
-    Damping,       // how much faster high modes decay
-    Beater,        // strike noise / attack click amount
-    PitchDrop,     // downward pitch bend at the attack
-    StrikeRadius,  // where on the head the stick lands, 0 = centre, 1 = rim
-    StickAzimuth,  // angle around the head where the stick sits, degrees
-    StickHeight,   // how far the stick is held above the head
-    StickTilt,     // stick lean away from vertical, degrees
-    LoadRadius,    // radius of the loaded patch (syahi) as a fraction of the head
-    LoadDensity,   // density of the patch relative to the skin
+    Tune = 0,
+    Decay,
+    Damping,
+    Beater,
+    PitchDrop,
+    StrikeRadius,
+    StickAzimuth,
+    StickHeight,
+    StickTilt,
+    LoadRadius,
+    LoadDensity,
     Gain,
-    Wires,         // snare-wire buzz driven by the head's vibration
-    Head2Pitch,    // tuning offset of the second (resonant) head, semitones
-    Coupling,      // how strongly the two heads exchange energy
-    Kettle,        // air-spring coupling to the kettle cavity
-    Body,          // vessel/shell resonator amount
+    Wires,
+    Head2Pitch,
+    Coupling,
+    Kettle,
+    Body,
+    Stick2Level,
+    Stick2Radius,
+    Stick2Azimuth,
+    Stick2Velocity,
     Count
 };
 
@@ -1481,47 +1338,51 @@ inline constexpr int kParamCount = static_cast<int>(ParamId::Count);
 
 struct ParamInfo {
     ParamId id;
-    const char *symbol;     // stable machine name, used in CLAP ids and state
-    const char *name;       // human label
+    const char *symbol;
+    const char *name;
     const char *unit;
     double min;
     double max;
     double def;
     bool stepped;
-    // Display mapping: a linear value is often the wrong display, e.g. pitch is
-    // linear in Hz but musical in semitones.
     enum class Curve { Linear, Logarithmic, NoteName };
     Curve curve;
 };
 
-// The full table, indexed by ParamId.
 const ParamInfo *param_info(ParamId id);
 const ParamInfo *param_info_by_symbol(const char *symbol);
 
-// Physical value -> [0,1], clamped.
 double param_to_normalised(ParamId id, double value);
-// [0,1] -> physical value.
 double param_from_normalised(ParamId id, double normalised);
-// Physical value, clamped to the parameter's range.
 double param_clamp(ParamId id, double value);
-// Human-readable text, e.g. "55.0 Hz", "1.20 s", "82%", "A1".
-// Returns a pointer into `buffer` for convenience.
 const char *param_text(ParamId id, double value, char *buffer, int buffer_size);
 
-// MIDI note number -> frequency in Hz (A4 = 69 = 440 Hz).
 double midi_note_to_hz(double note);
-// Nearest note name for a frequency, e.g. "A1" or "C#2", including octave.
 const char *hz_to_note_name(double hz, char *buffer, int buffer_size);
-// Signed distance from `hz` to the nearest equal-tempered note, in cents.
 double hz_to_cents_off(double hz);
 
-} // namespace bassel::core
+}
 >>
 
 A preset is nothing but a parameter bundle: loading radius and density decide
 which instrument the same solver sounds like, and the rest shapes the stroke.
 The acoustic idea is M06's loaded-head eigenvalue problem, and the instrument
 table it is checked against is C1's.
+
+### Instruments as parameter bundles (presets.cpp, presets.hpp)
+
+A preset is not a sample or a mode table: it is a bundle of parameter values.
+The two loading parameters decide which instrument the same solver sounds like,
+and the rest shape the stroke. Index 0 is the default the instrument starts on.
+`preset_index_for_loading` maps a loading back to the nearest preset (in radius
+and log density) so the selector highlights correctly after a hand edit; an
+unloaded head is ambiguous, so Timpani wins that tie deliberately.
+
+Mathematics: M06 is the loaded-head eigenvalue problem, C1 checks the pitches,
+and RESEARCH.md lists the measured tabla sources (Raman, Ramakrishna and Sondhi,
+the eigenspectra paper). The values are physically motivated, not fitted to
+recordings (LIMITATIONS.md 2.7). The per-instrument acoustic notes are tabulated
+in SPEC.md 4.1 rather than beside each row.
 
 <<presets>>= file: src/core/presets.cpp
 #include "core/presets.hpp"
@@ -1532,81 +1393,51 @@ table it is checked against is C1's.
 namespace bassel::core {
 namespace {
 
-// Order matters: index 0 is the default the instrument starts on.
 const Preset kPresets[] = {
-    // --- Indian -------------------------------------------------------------
-    // Tabla dayan: the syahi sits dead centre and is very heavy relative to the
-    // skin, which is what pulls the low partials onto a harmonic ladder. Short,
-    // bright, with a strong stick transient because the stroke is a snap of the
-    // finger and the resonance is short.
     {"Tabla Dayan", "Indian",
      "concentric syahi, partials near 1:2:3:4, sharp pitched stroke",
      146.8, 1.20, 0.62, 0.62, 1.5, 0.30, 0.375, 60.0, -4.0, 0.0, 0.0},
 
-    // Tabla bayan: the bass drum of the pair. Larger, thinner patch relative to
-    // the head, much longer decay, and the pitch drop represents the heel of the
-    // hand gliding the tension down after the stroke.
     {"Tabla Bayan", "Indian",
      "bass drum of the pair, eccentric-weighted, deep and gliding",
      73.4, 2.60, 0.45, 0.40, 5.0, 0.42, 0.52, 22.0, -3.0, 0.0, 0.0},
 
-    // Mridangam: same loading family as the dayan but a much heavier shell, so
-    // the sustain is long and the tone rounder. The straw in the rim gap gives it
-    // a slight buzz, represented by a touch more beater noise.
     {"Mridangam", "Indian",
      "heavy shell, long sustain, concentric loading, round tone",
      130.8, 3.20, 0.38, 0.52, 2.0, 0.34, 0.42, 40.0, -4.0, 0.25, 0.0},
 
-    // Ghatam: a clay pot, struck on the belly and the neck. The membrane model is
-    // an approximation here (the real body is a Helmholtz-ish cavity), so it is
-    // tuned for the bright, ringing character rather than exact modes.
     {"Ghatam", "Indian",
      "clay pot, bright and ringing, short pitched body",
      196.0, 1.60, 0.55, 0.66, 1.0, 0.45, 0.22, 12.0, -6.0, 0.0, 0.0},
 
-    // Dholak: two heads, no paste on the treble side, a pasted centre on the bass
-    // side. This preset is the treble-ish middle ground: some harmonicity, but a
-    // loose, slappy skin.
     {"Dholak", "Indian",
      "loose slappy skin, little loading, mid pitch",
      110.0, 0.90, 0.70, 0.72, 2.5, 0.38, 0.18, 18.0, -4.0, 0.20, 0.0},
 
-    // Dhol: large, loud, largely inharmonic with a big boom and a hard slap.
     {"Dhol", "Indian",
      "large barrel drum, minimal loading, boom and slap",
      65.4, 1.40, 0.72, 0.80, 3.5, 0.45, 0.10, 8.0, -2.0, 0.10, 0.0},
 
-    // Kanjira: a small frame drum with a single snare-like jingle. Very short,
-    // very bright, minimal loading.
     {"Kanjira", "Indian",
      "small frame drum, very short and bright",
      261.6, 0.45, 0.80, 0.85, 1.0, 0.40, 0.0, 1.0, -6.0, 0.35, 0.0},
 
-    // Thavil: a barrel drum from Tamil Nadu, played with a stick on one side and
-    // the bare hand on the other. Loud, hard attack, moderate loading.
     {"Thavil", "Indian",
      "Tamil barrel drum, hard stick attack, moderate loading",
      98.0, 1.10, 0.68, 0.78, 2.0, 0.40, 0.28, 20.0, -3.0, 0.0, 0.0},
 
-    // --- Western and other traditions ---------------------------------------
-    // Timpani: no paste at all. The pitch comes from the kettle's air coupling,
-    // which this model does not simulate, so the preset leans on a long decay and
-    // a soft mallet to get the character.
     {"Timpani", "Western",
      "no loading, coupled kettle, long soft boom",
      73.4, 4.50, 0.30, 0.22, 1.5, 0.30, 0.0, 1.0, -2.0, 0.0, 0.55},
 
-    // Bass drum: unloaded, deep, heavily damped.
     {"Bass Drum", "Western",
      "unloaded, deep and damped",
      43.7, 1.80, 0.60, 0.55, 3.0, 0.35, 0.0, 1.0, -2.0, 0.0, 0.20},
 
-    // Snare-ish: very short, very bright, maximum beater noise for the wires.
     {"Snare Drum", "Western",
      "very short, bright, wire-like noise",
      196.0, 0.28, 0.88, 0.95, 0.5, 0.45, 0.0, 1.0, -6.0, 0.9, 0.0},
 
-    // Frame drum / bodhran: no loading, mid pitch, loose skin.
     {"Frame Drum", "Folk",
      "unloaded, loose mid-pitch skin",
      98.0, 1.20, 0.66, 0.60, 2.0, 0.36, 0.0, 1.0, -4.0, 0.0, 0.0},
@@ -1614,7 +1445,7 @@ const Preset kPresets[] = {
 
 constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
 
-} // namespace
+}
 
 const Preset *presets() { return kPresets; }
 
@@ -1630,17 +1461,11 @@ const Preset *preset_by_name(const char *name)
 
 int preset_index_for_loading(const Loading &loading)
 {
-    // Unloaded heads are ambiguous: several presets have no patch, and matching on
-    // (radius, density) alone would pick whichever comes first, which reported
-    // "Kanjira" for a brand-new instrument. Timpani is the sensible default for an
-    // unloaded head, so it wins that tie explicitly.
     if (!(loading.load_radius > 0.0) || !(loading.density_ratio > 1.0)) {
         for (int i = 0; i < kPresetCount; ++i)
             if (std::strcmp(kPresets[i].name, "Timpani") == 0) return i;
     }
 
-    // Nearest by (radius, log density), because density spans two decades and a
-    // linear distance would be dominated by it.
     int best = -1;
     double best_d = 1e9;
     for (int i = 0; i < kPresetCount; ++i) {
@@ -1668,27 +1493,10 @@ Loading loading_from_params(const double *params)
     return l;
 }
 
-} // namespace bassel::core
+}
 >>
 
 <<presets-2>>= file: src/core/presets.hpp
-// Instrument presets: named parameter sets for the drum family this model covers.
-//
-// The unifying idea is that a circular membrane covers a huge range of percussion
-// once you allow the head to be LOADED with a heavier patch. That single property
-// is what turns an unpitched drum into a pitched one, and it is the reason tabla,
-// mridangam, dholak, timpani and a plain bass drum can all be the same synth.
-//
-// The presets are physically motivated rather than sampled:
-//
-//   - no patch            -> inharmonic partials (1 : 1.59 : 2.14), no clear pitch
-//   - concentric patch    -> partials collapse to roughly 1 : 2 : 3 : 4 (Raman)
-//   - small dense patch   -> some harmonicity, keeps a skin-like slap
-//
-// Values come from the published measurements where they exist (tabla syahi is
-// about eight times the skin density and covers roughly a quarter of the area),
-// then tuned against the solver so the resulting ratios land where the acoustics
-// literature says they should.
 #pragma once
 
 #include "core/params.hpp"
@@ -1697,12 +1505,10 @@ Loading loading_from_params(const double *params)
 namespace bassel::core {
 
 struct Preset {
-    const char *name;      // short instrument name for the GUI
-    const char *family;    // e.g. "Indian", "Western", "Folk"
-    const char *notes;     // one line on what this loading does acoustically
+    const char *name;
+    const char *family;
+    const char *notes;
 
-    // The values it applies. Any parameter left as NaN keeps its current value,
-    // so a preset can adjust only what defines the instrument.
     double tune_hz;
     double decay_s;
     double damping;
@@ -1712,24 +1518,20 @@ struct Preset {
     double load_radius;
     double load_density;
     double gain_db;
-    double wires;  // snare-wire buzz amount, 0 = no wires
-    double kettle; // air-spring coupling to the kettle, 0 = no kettle
+    double wires;
+    double kettle;
 };
 
-// The preset table. Always non-null; count() gives the length.
 const Preset *presets();
 int preset_count();
 
-// Looks a preset up by name (case-sensitive). Returns null if not found.
 const Preset *preset_by_name(const char *name);
 
-// Index of the preset matching the given loading most closely, or -1.
 int preset_index_for_loading(const Loading &loading);
 
-// Fills `out` with a Loading built from the two loading parameters.
 Loading loading_from_params(const double *params);
 
-} // namespace bassel::core
+}
 >>
 
 Each of the 24 modes is a complex phasor. Every sample it is multiplied by
@@ -1740,6 +1542,31 @@ the damping tilt across partials is the one-pole loss picture of M07 and M14,
 the initial amplitudes are M13's impact excitation, and the whole bank is the
 modal method that M16 compares with a waveguide mesh. The seqlock is
 concurrency, not mathematics.
+
+### The modal engine (synth.cpp, synth.hpp)
+
+Every mode is a complex phasor `z = y1 + i y2`. One sample is
+
+    z <- r * e^(i w) * z
+
+with `w = 2 pi f / fs` and `r` the per-sample magnitude decay. Multiplying by
+`e^(i w)` rotates the mode at its frequency; multiplying by `r` shrinks it. The
+sum of the real parts is the head displacement. That is the whole synthesiser:
+M02 for the complex multiply, M03 for geometric decay and T60, M07 and M14 for
+the damping tilt, M13 for the strike amplitudes, M06 for the mode shapes behind
+them, and M16 for why the modal method is the right one here.
+
+Two extra banks share the same step: a second (resonant) head driven only by
+coupling, and a small inharmonic vessel-body bank. The kettle adds an air spring
+on the axially symmetric modes plus a one-way Helmholtz resonance. The noise
+state persists across calls so a beater burst does not restart every block.
+
+Threading is not mathematics: the audio thread owns this state, and the GUI reads
+display state through a seqlock, documented in SPEC.md 3.3. The seqlock's memory
+ordering is deliberate: the writer marks the sequence odd with a release fence
+before touching the payload and even after, and the reader retries if the
+sequence moved. If the retry budget runs out it shows the last coherent frame
+rather than a torn one.
 
 <<synth>>= file: src/core/synth.cpp
 #include "core/synth.hpp"
@@ -1756,43 +1583,32 @@ namespace bassel::core {
 namespace {
 
 constexpr double kTwoPi = 6.283185307179586476925;
-constexpr double kLn1000 = 6.9077552789821370521; // T60 -> per-sample magnitude decay
-constexpr int kSubBlock = 32;                     // frequency-update granularity
+constexpr double kLn1000 = 6.9077552789821370521;
+constexpr int kSubBlock = 32;
 
-// Inharmonic ratios of the vessel-body resonators, relative to the fundamental.
-// A pot or shell is not a membrane, so these are deliberately not whole numbers.
 constexpr double kBodyRatio[kBodyN] = {1.37, 2.09, 2.74, 3.51};
 
-// xorshift32: deterministic, allocation-free noise for the beater transient.
 struct Rng {
     std::uint32_t s = 0x9E3779B9u;
     std::uint32_t next()
     {
-        // Kept as multiply/divide rather than shifts on purpose: goweb's chunk
-        // parser treats a double-less-than followed by a double-greater-than as
-        // a chunk reference, even across lines, so a literal shift here would
-        // corrupt bassel.md. For an unsigned 32-bit xorshift, multiplying by
-        // 2^n and dividing by 2^n are bit-identical to left/right shifting
-        // (multiplication wraps modulo 2^32).
-        s ^= s * 8192u;   // left shift 13
-        s ^= s / 131072u; // right shift 17
-        s ^= s * 32u;     // left shift 5
+        s ^= s * 8192u;
+        s ^= s / 131072u;
+        s ^= s * 32u;
         return s;
     }
-    // Uniform in [-1, 1).
     double uniform() { return static_cast<double>(next()) * (2.0 / 4294967296.0) - 1.0; }
 };
 
 double db_to_lin(double db) { return std::pow(10.0, db / 20.0); }
 
-// Magnitude decay per sample for a -60 dB decay over `seconds`.
 double t60_coeff(double seconds, double sample_rate)
 {
     if (!(seconds > 0.0)) return 0.0;
     return std::exp(-kLn1000 / (seconds * sample_rate));
 }
 
-} // namespace
+}
 
 Synth::Synth()
 {
@@ -1802,15 +1618,11 @@ Synth::Synth()
     }
     tuning_hz_ = params_[static_cast<int>(ParamId::Tune)];
 
-    // Start from the unloaded Bessel table. recalc_modes() replaces it with the
-    // loaded solution, but if that solve ever fails the instrument keeps a valid
-    // ascending mode list instead of zeroed frequencies (which would be silence).
     const ModeTable &table = mode_table();
     for (int i = 0; i < kModeN; ++i) ratios_[i] = table.modes[i].ratio;
 
     load_radius_.store(params_[static_cast<int>(ParamId::LoadRadius)], std::memory_order_relaxed);
     load_density_.store(params_[static_cast<int>(ParamId::LoadDensity)], std::memory_order_relaxed);
-    // Construction runs on a non-audio thread, so the default loading is solved now.
     solve_loading();
     adopt_ratios();
 
@@ -1823,7 +1635,6 @@ void Synth::set_sample_rate(double sr)
     if (!(sr > 0.0)) return;
     sample_rate_ = sr;
     inv_sample_rate_ = 1.0 / sr;
-    // A 25 ms beater burst is what a hard stick contact sounds like.
     beater_decay_ = t60_coeff(0.030, sr);
     choke_coeff_ = 1.0 - std::exp(-1.0 / (0.012 * sr));
     bend_coeff_ = 1.0 - std::exp(-1.0 / (0.045 * sr));
@@ -1864,39 +1675,21 @@ void Synth::recalc_modes()
     const double decay = params_[static_cast<int>(ParamId::Decay)];
     const double damping = params_[static_cast<int>(ParamId::Damping)];
 
-    // The loaded-membrane solve does NOT happen here. It runs on a non-audio
-    // thread in solve_loading() and publishes ratios_; the audio thread only
-    // copies that table in adopt_ratios(). Recalc is therefore cheap and safe
-    // to call from process().
 
-    // The synth's modes keep their (n, m) identities for the renderer and the
-    // Bessel tab, but their frequencies come from the loaded solver. That is what
-    // makes the patch change the sound: same shapes, new partial ratios.
     for (int i = 0; i < kModeN; ++i) {
         const Mode &md = table.modes[i];
         shapes_[i] = md;
 
         freq_[i] = tuning_hz_ * ratios_[i];
 
-        // Higher modes decay faster. damping = 0 makes every mode ring for the
-        // full decay time; damping = 1 makes the third partial roughly eight
-        // times shorter, which is about right for a real head.
-        //
-        // The tilt uses ratios_[i], the ratio the mode actually sounds at, not
-        // md.ratio, the unloaded Bessel ratio. On a loaded head those differ
-        // substantially and using the wrong one gives every Indian preset the
-        // wrong spectral decay.
         const double ratio = ratios_[i] > 0.0 ? ratios_[i] : md.ratio;
         const double exponent = damping * 2.0;
         const double t60 = std::max(decay * std::pow(ratio, -exponent), 0.005);
         decay_[i] = t60_coeff(t60, sample_rate_);
 
-        // Radiated weight: higher partials carry markedly less energy.
         weight_[i] = std::pow(ratio, -(0.35 + 0.9 * damping));
     }
 
-    // Second head: same mode set and decay, tuned by the offset. The coupling is
-    // a symmetric exchange, stable for a coefficient below 0.5.
     const double head2_ratio =
         std::pow(2.0, params_[static_cast<int>(ParamId::Head2Pitch)] / 12.0);
     coupling_ = 0.25 * params_[static_cast<int>(ParamId::Coupling)];
@@ -1905,10 +1698,6 @@ void Synth::recalc_modes()
         decay_b_[i] = decay_[i];
     }
 
-    // Kettle air spring: cavity pressure is proportional to the net volume the
-    // head displaces, and pushes back on the modes that displace it. Only
-    // n = 0 modes have a non-zero volume integral, because the angular part of
-    // any n > 0 mode integrates to zero over the head.
     double vol_max = 0.0;
     for (int i = 0; i < kModeN; ++i) {
         const Mode &md = table.modes[i];
@@ -1916,7 +1705,6 @@ void Synth::recalc_modes()
             kettle_vol_[i] = 0.0;
             continue;
         }
-        // Integral of J0(j rho) rho drho over the unit disc is J1(j) / j.
         const double j = md.bessel_zero;
         kettle_vol_[i] = bessel_j(1, j) / j;
         vol_max = std::max(vol_max, std::fabs(kettle_vol_[i]));
@@ -1924,18 +1712,12 @@ void Synth::recalc_modes()
     if (!(vol_max > 0.0)) vol_max = 1.0;
     const double kettle = params_[static_cast<int>(ParamId::Kettle)];
     const double w0 = kTwoPi * tuning_hz_;
-    // Scaled so kettle = 1 gives a large but stable stiffness shift.
     kettle_k_ = kettle * 0.2 * w0 * w0 / (vol_max * vol_max);
 
-    // Air resonance of the cavity: a damped oscillator above the fundamental.
-    // It is driven by the head one way for now, so it colours the boom without
-    // pulling the head's partials (the two-way half is recorded as open).
     kettle_amt_ = kettle;
     kettle_w_ = w0 * 1.5;
     kettle_gamma_ = kTwoPi * 3.0;
 
-    // Vessel-body resonators: fixed inharmonic partials with short decays. They
-    // are not a membrane, so they do not follow the loaded ratio table.
     for (int i = 0; i < kBodyN; ++i) {
         const double w = kTwoPi * tuning_hz_ * kBodyRatio[i] * inv_sample_rate_;
         body_cos_[i] = std::cos(w);
@@ -1951,7 +1733,6 @@ bool Synth::solve_loading()
     const double radius = load_radius_.load(std::memory_order_acquire);
     const double density = load_density_.load(std::memory_order_acquire);
 
-    // Only clear the request if no newer change arrived while solving.
     const auto clear_request = [&] {
         if (load_radius_.load(std::memory_order_acquire) == radius &&
             load_density_.load(std::memory_order_acquire) == density)
@@ -1971,12 +1752,10 @@ bool Synth::solve_loading()
     int count = 0;
     loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count);
     if (count < kModeN) {
-        // Keep the previous table rather than shipping a scrambled instrument.
         clear_request();
         return false;
     }
 
-    // Seqlock publish: odd while writing.
     ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
     for (int i = 0; i < kModeN; ++i) published_ratios_[i] = ratios[i];
@@ -1998,7 +1777,7 @@ void Synth::adopt_ratios()
     double ratios[kModeN];
     for (int i = 0; i < kModeN; ++i) ratios[i] = published_ratios_[i];
     std::atomic_thread_fence(std::memory_order_acquire);
-    if (ratio_seq_.load(std::memory_order_relaxed) != s0) return; // writer moved: retry next block
+    if (ratio_seq_.load(std::memory_order_relaxed) != s0) return;
 
     for (int i = 0; i < kModeN; ++i) ratios_[i] = ratios[i];
     adopted_seq_ = s0;
@@ -2032,9 +1811,6 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::Wires, p->wires);
     set_param(ParamId::Kettle, p->kettle);
 
-    // Presets change tuning and loading at once. This is a non-real-time entry
-    // point (tests, offline tools, and the standalone's own setup), so solve
-    // here and adopt immediately rather than waiting for a UI frame.
     solve_loading();
     adopt_ratios();
     recalc_modes();
@@ -2048,13 +1824,11 @@ void Synth::strike(double velocity)
     adopt_ratios();
     if (modes_dirty_) recalc_modes();
 
-    // The resonant head is driven only by coupling, never by the strike.
     for (int i = 0; i < kModeN; ++i) {
         y1b_[i] = 0.0;
         y2b_[i] = 0.0;
     }
 
-    // Vessel body: struck directly, short and inharmonic.
     const double body = params_[static_cast<int>(ParamId::Body)];
     for (int i = 0; i < kBodyN; ++i) {
         body_y1_[i] = body * velocity / (1.0 + static_cast<double>(i));
@@ -2066,50 +1840,55 @@ void Synth::strike(double velocity)
     const double beater = params_[static_cast<int>(ParamId::Beater)];
     const double drop_st = params_[static_cast<int>(ParamId::PitchDrop)];
 
-    // The strike azimuth comes from the stick's angle parameter, so where the
-    // head is hit (and therefore which lobes light up) is directly controlled by
-    // the user rather than drifting on its own.
     const double azimuth_deg = params_[static_cast<int>(ParamId::StickAzimuth)];
     strike_phi_ = azimuth_deg * (kTwoPi / 360.0);
     if (strike_phi_ >= kTwoPi) strike_phi_ -= kTwoPi;
     if (strike_phi_ < 0.0) strike_phi_ = 0.0;
 
+    const double stick2_level = params_[static_cast<int>(ParamId::Stick2Level)];
+    const double stick2_radius = params_[static_cast<int>(ParamId::Stick2Radius)];
+    const double stick2_phi =
+        params_[static_cast<int>(ParamId::Stick2Azimuth)] * (kTwoPi / 360.0);
+    const double stick2_vel = params_[static_cast<int>(ParamId::Stick2Velocity)];
+
     double total_weight = 0.0;
     for (int i = 0; i < kModeN; ++i) {
         const Mode &md = table.modes[i];
-        // SIGNED excitation. This was `fabs()`, which threw away the sign of
-        // J_n(j_nm rho_s) and made every mode start in phase. That is not just a
-        // visual problem: adjacent radial modes of a real head start in opposite
-        // phase where the strike point sits between two of their zeros, and
-        // discarding that sign collapses the modal sum into a featureless dome.
-        const double exc = strike_excitation(md.n, md.m, radius);
+        double exc = strike_excitation(md.n, md.m, radius);
+        mode_angle_[i] = md.n * strike_phi_;
+        if (stick2_level > 0.0) {
+            const double exc2 =
+                stick2_level * stick2_vel * strike_excitation(md.n, md.m, stick2_radius);
+            if (exc2 > 0.0) {
+                const double a =
+                    exc * std::cos(md.n * strike_phi_) + exc2 * std::cos(md.n * stick2_phi);
+                const double b =
+                    exc * std::sin(md.n * strike_phi_) + exc2 * std::sin(md.n * stick2_phi);
+                exc = std::sqrt(a * a + b * b);
+                mode_angle_[i] = std::atan2(b, a);
+            }
+        }
         const double w = exc * weight_[i];
         amp_[i] = std::isfinite(w) ? w : 0.0;
         total_weight += std::fabs(amp_[i]);
     }
     if (!(total_weight > 0.0)) total_weight = 1.0;
 
-    // Normalise so the modes sum to `velocity` at the instant of the strike: the
-    // head starts displaced, not ringing at a random level. The normaliser is the
-    // sum of magnitudes, so signs survive.
     const double scale = velocity / total_weight;
     for (int i = 0; i < kModeN; ++i) {
-        y1_[i] = amp_[i] * scale; // real part: displacement
-        y2_[i] = 0.0;             // imaginary part: velocity contribution
+        y1_[i] = amp_[i] * scale;
+        y2_[i] = 0.0;
         amp_[i] *= scale;
     }
 
-    // Attack pitch bend: begin sharp and relax to the tuned pitch.
     bend_ = std::pow(2.0, drop_st / 12.0);
 
-    // Beater transient: a short noise burst on top of the modal body.
     beater_env_ = beater * velocity;
     beater_lp_ = 0.0;
 
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
     ++strike_count_;
-    // Fresh noise per stroke, carried into process() rather than reseeded there.
     noise_state_ = 0x9E3779B9u ^ (strike_count_ * 2654435761u);
     active_ = true;
 }
@@ -2148,8 +1927,6 @@ void Synth::process(float *out, std::uint32_t frames)
     if (modes_dirty_) recalc_modes();
 
     const double gain = db_to_lin(params_[static_cast<int>(ParamId::Gain)]);
-    // Continue the noise sequence instead of restarting it every callback: a
-    // beater burst can span blocks, and reseeding made it repeat audibly.
     Rng rng;
     rng.s = noise_state_;
 
@@ -2157,9 +1934,6 @@ void Synth::process(float *out, std::uint32_t frames)
     while (done < frames) {
         const std::uint32_t chunk = std::min<std::uint32_t>(kSubBlock, frames - done);
 
-        // Smooth the pitch bend toward unity, once per sub-block. The phasor
-        // phase is preserved, so only the slope of the frequency changes and no
-        // discontinuity is introduced.
         const double bend_smooth = 1.0 - std::pow(1.0 - bend_coeff_, static_cast<double>(chunk));
         bend_ += (1.0 - bend_) * bend_smooth;
 
@@ -2180,8 +1954,6 @@ void Synth::process(float *out, std::uint32_t frames)
             sinwb[i] = std::sin(wb);
         }
 
-        // Per-sample velocity kick from the kettle air spring, pre-scaled by
-        // 1/omega so the force is applied as a velocity change.
         double kettle_kick[kModeN];
         for (int i = 0; i < kModeN; ++i) {
             const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
@@ -2191,7 +1963,6 @@ void Synth::process(float *out, std::uint32_t frames)
         for (std::uint32_t s = 0; s < chunk; ++s) {
             double mix = 0.0;
 
-            // Net volume displaced by both heads, for the kettle spring.
             double volume = 0.0;
             if (kettle_k_ > 0.0)
                 for (int i = 0; i < kModeN; ++i)
@@ -2201,12 +1972,9 @@ void Synth::process(float *out, std::uint32_t frames)
                 const double re = y1_[i];
                 const double im = y2_[i];
                 const double r = mag[i];
-                // Complex multiply by r * (cos w + i sin w): decay plus rotate.
                 y1_[i] = r * (re * cosw[i] - im * sinw[i]);
                 y2_[i] = r * (re * sinw[i] + im * cosw[i]);
 
-                // The second head runs at its own frequency, then the two are
-                // pulled towards each other by a symmetric exchange.
                 const double reb = y1b_[i];
                 const double imb = y2b_[i];
                 const double rb = decay_b_[i];
@@ -2221,13 +1989,10 @@ void Synth::process(float *out, std::uint32_t frames)
                     y2_[i] -= coupling_ * d2;
                     y2b_[i] += coupling_ * d2;
                 }
-                // Air-spring force pushes back against the displaced volume.
                 if (kettle_k_ > 0.0) y2_[i] -= kettle_kick[i] * volume;
                 mix += y1_[i] + y1b_[i];
             }
 
-            // Vessel-body resonators: same rotation-plus-decay step as the head,
-            // with fixed inharmonic frequencies.
             for (int i = 0; i < kBodyN; ++i) {
                 const double re = body_y1_[i];
                 const double im = body_y2_[i];
@@ -2236,10 +2001,6 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += body_y1_[i] * 0.5;
             }
 
-            // Kettle Helmholtz resonance: driven by the head's volume velocity.
-            // A damped oscillator, so it colours the output but cannot
-            // destabilise the modal bank. The drive gain is empirical: it puts
-            // the resonance at the same order as the membrane's own output.
             double kettle_out = 0.0;
             if (kettle_amt_ > 0.0) {
                 double volume_dot = 0.0;
@@ -2252,11 +2013,9 @@ void Synth::process(float *out, std::uint32_t frames)
                 kettle_out = kettle_p_ * kettle_amt_;
             }
 
-            // Choke fades the bank without disturbing the phasors.
             if (choke_gain_ != choke_target_)
                 choke_gain_ += (choke_target_ - choke_gain_) * choke_coeff_;
 
-            // Beater noise: lowpassed white noise with a short exponential tail.
             double beater = 0.0;
             if (beater_env_ > 1e-5) {
                 const double n = rng.uniform();
@@ -2267,9 +2026,6 @@ void Synth::process(float *out, std::uint32_t frames)
                 beater_env_ = 0.0;
             }
 
-            // Snare wires: band-passed noise gated by the head's envelope. At
-            // zero the whole path is skipped, so the output is bit-identical to
-            // an instrument without wires.
             double wires = 0.0;
             const double wire_amt = params_[static_cast<int>(ParamId::Wires)];
             if (wire_amt > 0.0) {
@@ -2279,14 +2035,11 @@ void Synth::process(float *out, std::uint32_t frames)
                 wr.s = wire_state_;
                 const double noise = wr.uniform();
                 wire_state_ = wr.s;
-                // Two one-poles: a slow high-pass and a slower low-pass, whose
-                // difference is a broad band around the wire rattle.
                 wire_hp_ += (noise - wire_hp_) * 0.5;
                 wire_bp_ += (wire_hp_ - wire_bp_) * 0.35;
                 wires = (wire_hp_ - wire_bp_) * wire_env_ * wire_amt * 6.0;
             }
 
-            // DC blocker.
             const double x = mix * choke_gain_ + beater + wires + kettle_out;
             const double y = x - dc_x1_ + 0.995 * dc_y1_;
             dc_x1_ = x;
@@ -2299,22 +2052,16 @@ void Synth::process(float *out, std::uint32_t frames)
     }
     noise_state_ = rng.s;
 
-    // Publish display state at block rate.
     Snapshot staging;
     double energy_sq = 0.0;
     for (int i = 0; i < kModeN; ++i) {
-        // Displacement is the real part; the envelope is the phasor magnitude,
-        // which decays monotonically and is therefore the honest energy readout.
-        // Both heads are summed: the display shows the whole drum.
         const double re_sum = y1_[i] + y1b_[i];
         const double im_sum = y2_[i] + y2b_[i];
         staging.amplitude[i] = static_cast<float>(re_sum);
         staging.envelope[i] =
             static_cast<float>(std::sqrt(re_sum * re_sum + im_sum * im_sum));
-        // The sign of the mode's initial amplitude, which is fixed for the life of
-        // the note. Derived from amp_ (set at the strike and only ever scaled), not
-        // from y1_ (which rotates).
         staging.phase_sign[i] = (amp_[i] < 0.0f) ? -1.0f : 1.0f;
+        staging.mode_angle[i] = static_cast<float>(mode_angle_[i]);
         energy_sq += y1_[i] * y1_[i] + y2_[i] * y2_[i] + y1b_[i] * y1b_[i] + y2b_[i] * y2b_[i];
     }
     staging.energy = static_cast<float>(std::sqrt(energy_sq));
@@ -2329,9 +2076,6 @@ void Synth::process(float *out, std::uint32_t frames)
 
 void Synth::publish_snapshot(const Snapshot &s)
 {
-    // Classic seqlock write: the odd sequence number must be visible *before*
-    // the payload is touched, otherwise a reader can finish comparing sequence
-    // numbers and then accept a half-updated payload.
     seq_.store(seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
     snap_ = s;
@@ -2343,7 +2087,7 @@ void Synth::read_snapshot(Snapshot &out) const
 {
     for (int attempt = 0; attempt < 128; ++attempt) {
         const std::uint32_t s0 = seq_.load(std::memory_order_relaxed);
-        if (s0 & 1u) continue; // write in progress
+        if (s0 & 1u) continue;
         std::atomic_thread_fence(std::memory_order_acquire);
         Snapshot copy = snap_;
         std::atomic_thread_fence(std::memory_order_acquire);
@@ -2353,21 +2097,13 @@ void Synth::read_snapshot(Snapshot &out) const
             return;
         }
     }
-    // Give up on this attempt, but keep showing the last coherent frame rather
-    // than blanking the display for one frame.
     out = last_good_;
 }
 
-} // namespace bassel::core
+}
 >>
 
 <<synth-2>>= file: src/core/synth.hpp
-// Modal synthesis of the drum head. Each head mode is a damped resonator whose
-// frequency is set by its Bessel zero ratio. A strike sets every mode's initial
-// amplitude from the strike position and then the bank is simply run forward.
-//
-// Realtime contract: strike(), set_param(), process() and reset() never
-// allocate, never lock and never log. All state is inline in the object.
 #pragma once
 
 #include "core/membrane.hpp"
@@ -2380,28 +2116,18 @@ void Synth::read_snapshot(Snapshot &out) const
 
 namespace bassel::core {
 
-// Number of fixed resonators in the vessel-body bank.
 inline constexpr int kBodyN = 4;
 
-// Snapshot published to the GUI. Written under a seqlock so the GUI can read it
-// without blocking the audio thread.
 struct Snapshot {
-    float amplitude[kModeCount]; // signed per-mode displacement, display units
-    // Per-mode envelope, i.e. the phasor magnitude. `amplitude` oscillates at the
-    // mode frequency, so anything drawing a level over time (the Bessel tab, a
-    // meter) must use this instead or it flickers at audio rate.
+    float amplitude[kModeCount];
     float envelope[kModeCount];
-    // Per-mode SIGN, fixed at the strike from the excitation. Displays must use
-    // this rather than deriving a sign from `amplitude`: the displacement's sign
-    // flips every cycle, so a pattern built from it visibly changes polarity at
-    // audio rate and the picture strobes. This is the physically meaningful sign
-    // (adjacent radial modes really do start in antiphase).
     float phase_sign[kModeCount];
-    float energy;                // total RMS energy of the head, 0..1-ish
-    float strike_phi;            // azimuth of the last strike, radians
-    float tuning_hz;             // current fundamental
-    float pitch_scale;           // current bend factor applied to frequencies
-    std::uint32_t strike_count;  // increments on every strike
+    float mode_angle[kModeCount];
+    float energy;
+    float strike_phi;
+    float tuning_hz;
+    float pitch_scale;
+    std::uint32_t strike_count;
 };
 
 class Synth {
@@ -2411,50 +2137,32 @@ public:
     void set_sample_rate(double sr);
     double sample_rate() const { return sample_rate_; }
 
-    // Applies a named instrument preset. Returns false if the name is unknown.
-    // This is the entry point the GUI's preset selector uses.
     bool apply_preset(const char *name);
 
-    // Retunes to the given fundamental. Safe to call between blocks.
     void set_tuning_hz(double hz);
     double tuning_hz() const { return tuning_hz_; }
 
-    // The current loading, derived from the two loading parameters.
     Loading loading() const;
 
-    // Solves the loaded membrane for the current loading and publishes the
-    // ratio table. Call from a NON-audio thread: process() only adopts the
-    // published table, so the solver never runs in the audio callback.
-    // Returns true when a new table was published.
     bool solve_loading();
-    // True when the loading changed and solve_loading() has work to do.
     bool solve_needed() const { return solve_needed_.load(std::memory_order_acquire); }
 
-    // Sets a parameter by id from its physical value.
     void set_param(ParamId id, double value);
     double param(ParamId id) const { return params_[static_cast<int>(id)]; }
 
-    // Strikes the head. velocity in [0,1]. retrigger: kill the current tail
-    // instead of adding to it.
     void strike(double velocity);
-    // Releases (damping by hand). Starts a fast decay.
     void choke();
 
-    // Renders `frames` mono samples.
     void process(float *out, std::uint32_t frames);
 
     void reset();
 
-    // Copies the current display state for the GUI. Wait-free for the writer.
     void read_snapshot(Snapshot &out) const;
 
-    // True while anything is still ringing.
     bool active() const { return active_; }
 
 private:
     void recalc_modes();
-    // Audio-thread side of solve_loading(): copies a published table if one is
-    // newer, and marks the cheap mode recompute dirty. Never solves.
     void adopt_ratios();
     void publish();
 
@@ -2463,40 +2171,26 @@ private:
     double sample_rate_ = 48000.0;
     double inv_sample_rate_ = 1.0 / 48000.0;
 
-    // Resonator state. Each mode is a complex phasor rotated and shrunk by one
-    // multiply per sample; `re` is the audible displacement.
     double y1_[kModeN] = {};
     double y2_[kModeN] = {};
-    double decay_[kModeN] = {};  // per-sample magnitude decay
-    double weight_[kModeN] = {}; // radiated weight of the mode
-    double amp_[kModeN] = {};    // initial amplitude from the last strike
+    double decay_[kModeN] = {};
+    double weight_[kModeN] = {};
+    double amp_[kModeN] = {};
+    double mode_angle_[kModeN] = {};
     double freq_[kModeN] = {};
 
-    // Second (resonant) head. It is excited only through coupling_, so at zero
-    // coupling it stays silent and the output is identical to a one-headed drum.
     double y1b_[kModeN] = {};
     double y2b_[kModeN] = {};
     double freq_b_[kModeN] = {};
     double decay_b_[kModeN] = {};
 
-    // Mode layout for the current loading. `ratios_` are the partial ratios the
-    // loaded membrane actually produces, replacing the plain Bessel-zero ratios;
-    // `shapes_` is the matching (n, m) pair for the renderer and the Bessel tab.
-    //
-    // Recomputed only when the loading parameters change. The solve runs on a
-    // non-audio thread and publishes here; the audio thread copies the table and
-    // never waits for the solver.
     double ratios_[kModeN] = {};
     Mode shapes_[kModeN] = {};
 
-    // Loading parameters as atomics, so the solver thread can read a coherent
-    // pair while the audio thread applies a change.
     std::atomic<double> load_radius_{0.0};
     std::atomic<double> load_density_{1.0};
     std::atomic<bool> solve_needed_{false};
 
-    // Published ratio table, guarded by a seqlock. The solver thread is the
-    // only writer; the audio thread copies once per generation.
     std::atomic<std::uint32_t> ratio_seq_{0};
     double published_ratios_[kModeN] = {};
     std::uint32_t adopted_seq_ = 0;
@@ -2506,31 +2200,23 @@ private:
     double params_[kParamCount] = {};
 
     double tuning_hz_ = 55.0;
-    double bend_ = 1.0;        // current pitch-bend factor, 1.0 = none
-    double coupling_ = 0.0;    // per-sample exchange coefficient between the heads
+    double bend_ = 1.0;
+    double coupling_ = 0.0;
 
-    // Kettle air-spring coupling. Only modes that move net air volume (n = 0)
-    // interact with a uniform cavity pressure.
     double kettle_k_ = 0.0;
     double kettle_vol_[kModeN] = {};
-    // Helmholtz air resonance of the cavity, driven by the head's volume
-    // velocity and radiated on top of the membrane.
     double kettle_amt_ = 0.0;
     double kettle_w_ = 0.0;
     double kettle_gamma_ = 0.0;
     double kettle_p_ = 0.0;
     double kettle_pv_ = 0.0;
 
-    // Vessel body: a small fixed bank of inharmonic resonators excited by the
-    // strike, so a pot drum gets its clang on top of the membrane.
     double body_y1_[kBodyN] = {};
     double body_y2_[kBodyN] = {};
     double body_cos_[kBodyN] = {};
     double body_sin_[kBodyN] = {};
     double body_decay_[kBodyN] = {};
     double bend_coeff_ = 0.0;
-    // Choke target: 1 = ringing freely, 0 = hand-damped. Smoothing toward the
-    // target is what turns a choke into a fast fade rather than a click.
     double choke_gain_ = 1.0;
     double choke_target_ = 1.0;
     double choke_coeff_ = 0.0;
@@ -2538,12 +2224,8 @@ private:
     double beater_env_ = 0.0;
     double beater_decay_ = 0.0;
     double beater_lp_ = 0.0;
-    // Persistent xorshift state: the beater noise must continue across process()
-    // calls, not restart from a fixed seed every block.
     std::uint32_t noise_state_ = 0x9E3779B9u;
 
-    // Snare-wire buzz: band-passed noise gated by the head's own envelope, so
-    // the wires ring only while the head does.
     std::uint32_t wire_state_ = 0x2545F491u;
     double wire_env_ = 0.0;
     double wire_hp_ = 0.0;
@@ -2552,11 +2234,8 @@ private:
     double dc_x1_ = 0.0;
     double dc_y1_ = 0.0;
 
-    // Snapshot published to the GUI through a seqlock. `seq_` must be the last
-    // member touched by the writer and the first read by the reader.
     mutable std::atomic<std::uint32_t> seq_{0};
     Snapshot snap_{};
-    // Last frame the reader saw complete; returned if the retry budget runs out.
     mutable Snapshot last_good_{};
 
     std::uint32_t strike_count_ = 0;
@@ -2568,30 +2247,36 @@ private:
     void publish_snapshot(const Snapshot &s);
 };
 
-} // namespace bassel::core
+}
 >>
 
 ## GUI, rendering and input
 
 <<capture>>= file: src/gui/capture.cpp
-// raylib-only translation unit for tools. Kept separate because raylib.h and
-// windows.h cannot coexist (see docs/probes.md).
 #include <raylib.h>
 
-// Captures the current framebuffer to a PNG. TakeScreenshot is broken in this
-// raylib build, so read the framebuffer and export it explicitly.
 int bassel_capture_frame_png(const char *path)
 {
     if (!path || !IsWindowReady()) return 0;
     Image img = LoadImageFromScreen();
     if (!img.data) return 0;
-    // LoadImageFromScreen already returns rows top-down, which is what PNG
-    // wants, so no flip is needed here (probe P0.4 confirmed the orientation).
     const int ok = ExportImage(img, path);
     UnloadImage(img);
     return ok;
 }
 >>
+
+### Idle/live crossfade (display.cpp, display.hpp)
+
+The head is drawn flat at rest, so there is no decorative idle pattern to
+crossfade to: the blend only decides how strongly the live displacement is
+shown. Energy above a high threshold is fully live, below a low threshold is
+rest, and the band between is a smooth ramp. A one-pole with a 180 ms time
+constant then fades the result, so the surface neither pops when a note starts
+nor vanishes when the ring decays past the threshold.
+
+It has no mathematics of its own: it is a one-pole envelope follower (M07)
+applied to the snapshot energy, which is a sum of phasor magnitudes (M02).
 
 <<display>>= file: src/gui/display.cpp
 #include "gui/display.hpp"
@@ -2607,45 +2292,32 @@ void DisplayBlend::update(float energy, float dt_seconds)
     if (energy >= kLiveEnergyHigh) {
         target = 1.0f;
     } else if (energy > kLiveEnergyLow) {
-        // Smooth ramp across the band rather than a step, so a note fading out
-        // dissolves into the idle pattern instead of cutting to it.
         target = (energy - kLiveEnergyLow) / (kLiveEnergyHigh - kLiveEnergyLow);
     }
 
-    // One-pole smoothing, ~180 ms.
     const float coeff = 1.0f - std::exp(-std::max(dt_seconds, 0.0f) / 0.18f);
     live += (target - live) * coeff;
     live = std::clamp(live, 0.0f, 1.0f);
 }
 
-} // namespace bassel::gui
+}
 >>
 
 <<display-2>>= file: src/gui/display.hpp
-// Visibility of the live displacement in the 3D view.
-//
-// The head is drawn flat when it is at rest, so there is no decorative pattern
-// to crossfade to any more. The blend still exists because the surface should
-// not pop the instant the first sample of a note arrives, nor vanish the moment
-// the ring decays below a threshold: it fades the live relief in and out.
 #pragma once
 
 namespace bassel::gui {
 
 struct DisplayBlend {
-    float live = 0.0f; // 0 = flat rest, 1 = full live displacement
+    float live = 0.0f;
 
-    // Advances the blend toward the target implied by `energy`, using a short
-    // time constant so it fades rather than pops.
     void update(float energy, float dt_seconds);
 };
 
-// Energy at or above this is treated as fully live; below the low threshold the
-// head is treated as at rest. The gap is the crossfade band.
 inline constexpr float kLiveEnergyHigh = 0.02f;
 inline constexpr float kLiveEnergyLow = 0.004f;
 
-} // namespace bassel::gui
+}
 >>
 
 <<font>>= file: src/gui/font.cpp
@@ -2656,19 +2328,16 @@ inline constexpr float kLiveEnergyLow = 0.004f;
 #include <cmath>
 #include <cstddef>
 
-// Definitions live in the generated translation units (tools/embed_font.cmake).
 namespace bassel::gui::font_data {
 extern const unsigned char jetbrains_mono_regular[];
 extern const std::size_t jetbrains_mono_regular_len;
 extern const unsigned char jetbrains_mono_bold[];
 extern const std::size_t jetbrains_mono_bold_len;
-} // namespace bassel::gui::font_data
+}
 
 namespace bassel::gui {
 namespace {
 
-// Rasterise at a generous size and scale down with bilinear filtering. raylib
-// builds one atlas per face at this size; the UI draws between 9 and 18 px.
 constexpr int kFontBaseSize = 48;
 constexpr float kFontSpacing = 0.0f;
 
@@ -2689,13 +2358,11 @@ Font load_face(const unsigned char *data, std::size_t len, const char *name)
         core::log::error("font: failed to load %s", name);
         return Font{};
     }
-    // The atlas is rendered at 48 px and sampled at UI sizes; bilinear avoids
-    // the hard edges a point filter gives when scaling a large glyph down.
     SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
     return f;
 }
 
-} // namespace
+}
 
 bool font_load()
 {
@@ -2746,45 +2413,45 @@ float measure_text(const char *s, float size, FontStyle style)
     return MeasureTextEx(face(style), s, size, kFontSpacing).x;
 }
 
-} // namespace bassel::gui
+}
 >>
 
 <<font-2>>= file: src/gui/font.hpp
-// JetBrains Mono text helpers for the GUI.
-//
-// raylib's DrawText/MeasureText always use its built-in pixel font. There is no
-// SetFontDefault(), so every text call in the GUI goes through these wrappers
-// instead. The typeface is embedded in the binary (see tools/embed_font.cmake)
-// and loaded from memory, which keeps the CLAP plugin self-contained.
 #pragma once
 
 #include <raylib.h>
 
 namespace bassel::gui {
 
-// Which embedded face to draw with. Only two weights are vendored.
 enum class FontStyle { Regular = 0, Bold = 1 };
 
-// Loads both faces from the embedded arrays. Call after InitWindow() and before
-// the first frame. Returns false if the faces failed to load; the wrappers then
-// fall back to raylib's default font so the GUI stays usable.
 bool font_load();
 
-// Releases both faces. Must be called while the GL context is still current,
-// i.e. before CloseWindow().
 void font_unload();
 
-// Draws `s` with JetBrains Mono. Coordinates follow raylib's DrawTextEx: x/y is
-// the top-left of the text, and `size` is the requested pixel height.
 void draw_text(const char *s, float x, float y, float size, Color colour,
                FontStyle style = FontStyle::Regular);
 
-// Width of `s` at `size`, in pixels, using the same face and tracking as
-// draw_text(). Useful for centring labels.
 float measure_text(const char *s, float size, FontStyle style = FontStyle::Regular);
 
-} // namespace bassel::gui
+}
 >>
+
+### The GUI shell (gui.cpp, gui.hpp)
+
+The GUI is the only object that touches raylib's process-global state: window,
+GL context, font, shader and input. It lays out the plot, the parameter panel,
+the preset selector and the piano, then renders one frame per call. The plugin's
+host timer calls `render_frame`; the standalone drives the same call from its own
+loop. Frames are paced by the caller, never by raylib's `SetTargetFPS`: sleeping
+inside `EndDrawing` would stall the host's UI thread.
+
+The drawing is a view of the modal sum: the membrane surface and the Bessel tab
+both evaluate the mode shapes of M06 (the tab's zeros are its still rings). The
+rest is systems code - input, hit testing, layout - documented in SPEC.md
+section 5. Nothing here changes the sound; stick height and tilt are deliberately
+presentation-only, and every displayed value goes through the parameter's
+normalised-to-physical mapping.
 
 <<gui>>= file: src/gui/gui.cpp
 #include "gui/gui.hpp"
@@ -2806,10 +2473,6 @@ float measure_text(const char *s, float size, FontStyle style = FontStyle::Regul
 namespace bassel::gui {
 namespace {
 
-// One raylib context per process. raylib keeps window, GL batch, font and
-// shader state in file-scope statics, so a second GUI would silently take over
-// the first one's context. The guard is also what stops two plugin instances
-// from fighting over the window.
 std::mutex g_gui_mutex;
 bool g_gui_open = false;
 
@@ -2838,14 +2501,9 @@ void draw_round_outline(Rectangle r, float roundness, float thickness, Color col
     DrawRectangleRoundedLinesEx(r, roundness, 8, thickness, color);
 }
 
-// A vertical slider: track, filled portion, and a handle. Drawn as the primary
-// control because the parameter count is small and vertical travel gives fine
-// resolution.
 void draw_slider(const UiRect &slot, float normalised, bool hovered, bool active, float scale,
                  float top_margin, float bottom_margin)
 {
-    // The caller passes the room its label and value text need, so the same
-    // widget works in a one- or two-row panel.
     const Rectangle track{slot.x + slot.w * 0.5f - 3.0f, slot.y + top_margin, 6.0f,
                           std::max(6.0f, slot.h - top_margin - bottom_margin)};
     draw_round_rect(track, 1.0f, kTrack);
@@ -2859,7 +2517,7 @@ void draw_slider(const UiRect &slot, float normalised, bool hovered, bool active
                (active ? 8.0f : 6.5f) * scale, kInk);
 }
 
-} // namespace
+}
 
 Gui::Gui() = default;
 
@@ -2882,8 +2540,6 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
     width_ = std::max(width, kMinWidth);
     height_ = std::max(height, kMinHeight);
 
-    // The raylib window is always created hidden; in embedded mode it becomes a
-    // child of the DAW's window, otherwise it is shown as a top-level window.
     SetTraceLogCallback(nullptr);
     SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_WINDOW_HIDDEN | FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
@@ -2895,10 +2551,7 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
     }
 
     raylib_window_ = GetWindowHandle();
-    SetExitKey(KEY_NULL); // Escape must not close the plugin window
-    // No SetTargetFPS: in the plugin the host timer paces frames, and sleeping
-    // inside EndDrawing would stall the host's UI thread. The standalone paces
-    // its own loop.
+    SetExitKey(KEY_NULL);
 
     if (parent_hwnd) {
         host_ = platform::adopt_parent(parent_hwnd);
@@ -2908,7 +2561,6 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
             host_ = nullptr;
         } else {
             embedded_ = true;
-            // Match the GL framebuffer to the space the host gave us.
             int cw = 0, ch = 0;
             platform::client_size(host_, &cw, &ch);
             if (cw > 0 && ch > 0) set_size(cw, ch);
@@ -2934,8 +2586,6 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
         platform::set_child_rect(raylib_window_, 0, 0, width_, height_);
     }
 
-    // Load the embedded typeface while the new GL context is current. A failure
-    // is not fatal: draw_text()/measure_text() fall back to raylib's font.
     font_load();
 
     created_ = true;
@@ -2951,13 +2601,7 @@ void Gui::destroy()
 
     std::lock_guard<std::mutex> lock(g_gui_mutex);
 
-    // Order matters: release every GPU resource while the context is still
-    // current, then detach the child from the host while raylib still owns a
-    // valid HWND, then tear down the GL context, then the host window.
-    // Skipping the first step is not just a leak: unloading a shader or mesh
-    // after CloseWindow() touches a dead context and corrupts the heap.
     renderer_.release_gpu();
-    // The font atlas is a GPU texture too, so it must go before CloseWindow().
     font_unload();
 
     if (raylib_window_) {
@@ -2980,10 +2624,8 @@ void Gui::destroy()
 bool Gui::attach_to_parent(void *parent_hwnd)
 {
     if (!created_ || !raylib_window_) return false;
-    if (embedded_ && host_) return true; // already there
+    if (embedded_ && host_) return true;
 
-    // A floating GUI owns a top-level window; adopting the host's window means
-    // dropping our own frame and becoming a child.
     if (host_) {
         platform::destroy(host_);
         host_ = nullptr;
@@ -3009,7 +2651,6 @@ void Gui::set_visible(bool visible)
 {
     if (!created_) return;
     if (embedded_) {
-        // The host controls our placement inside its window; just render or stop.
         return;
     }
     platform::set_visible(raylib_window_, visible);
@@ -3043,8 +2684,6 @@ void Gui::render_frame()
 {
     if (!created_) return;
 
-    // A closed host window means the DAW hid us; skip drawing but keep the
-    // context alive for a reopen.
     if (embedded_ && host_ && !platform::host_alive(host_)) return;
 
     platform::pump_messages();
@@ -3061,12 +2700,8 @@ void Gui::render_frame()
 
     if (cb_.snapshot_get) cb_.snapshot_get(cb_.user, snap_);
 
-    // Camera input: left-drag orbits, shift+left-drag pans, wheel zooms. Only
-    // when the pointer is over the plot, so slider drags do not spin the view.
     const Vector2 mouse = GetMousePosition();
     const bool over_plot = ui_.plot.contains(mouse.x, mouse.y);
-    // Orbiting only makes sense on the 3D tab; on the Bessel tab the plot is a
-    // flat chart and dragging it should do nothing.
     const bool can_orbit = over_plot && tab_ == Tab::Membrane;
 
     if (can_orbit && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -3100,16 +2735,15 @@ void Gui::render_frame()
     BeginDrawing();
     ClearBackground(kBg);
 
-    // --- 3D plot -----------------------------------------------------------
     last_frame_time_ = GetFrameTime();
     const StickPlacement stick = stick_placement();
+    const StickPlacement stick2 = stick_placement2();
     renderer_.update(snap_, last_frame_time_, stick);
 
     if (tab_ == Tab::Membrane) {
         const unsigned int plot_tex = renderer_.draw_to_target(
-            static_cast<int>(ui_.plot.w), static_cast<int>(ui_.plot.h), view_, stick);
+            static_cast<int>(ui_.plot.w), static_cast<int>(ui_.plot.h), view_, stick, stick2);
         if (plot_tex != 0) {
-            // Render textures are stored flipped, hence the negative source height.
             Rectangle src{0.0f, 0.0f, static_cast<float>(ui_.plot.w),
                           -static_cast<float>(ui_.plot.h)};
             Rectangle dst{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h};
@@ -3118,7 +2752,6 @@ void Gui::render_frame()
                            src, dst, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
         }
     } else {
-        // The Bessel tab is 2D only, so it needs no render target.
         DrawRectangleRec(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h},
                          Color{252, 252, 254, 255});
         draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_,
@@ -3138,16 +2771,31 @@ StickPlacement Gui::stick_placement() const
     StickPlacement s;
     if (!cb_.param_get) return s;
 
-    // param_get yields the NORMALISED value in [0,1], not the physical value.
-    // Assigning it directly meant the stick's angles were always 0..1 degrees,
-    // i.e. effectively no tilt and no azimuth: the slider moved but the geometry
-    // never did. Every field must go through param_from_normalised.
     const auto physical = [this](core::ParamId id) {
         return core::param_from_normalised(id, cb_.param_get(cb_.user, id));
     };
 
     s.radius = static_cast<float>(physical(core::ParamId::StrikeRadius));
     s.azimuth_deg = static_cast<float>(physical(core::ParamId::StickAzimuth));
+    s.height = static_cast<float>(physical(core::ParamId::StickHeight));
+    s.tilt_deg = static_cast<float>(physical(core::ParamId::StickTilt));
+    s.load_radius = static_cast<float>(physical(core::ParamId::LoadRadius));
+    return s;
+}
+
+StickPlacement Gui::stick_placement2() const
+{
+    StickPlacement s;
+    s.level = 0.0f;
+    if (!cb_.param_get) return s;
+
+    const auto physical = [this](core::ParamId id) {
+        return core::param_from_normalised(id, cb_.param_get(cb_.user, id));
+    };
+
+    s.level = static_cast<float>(physical(core::ParamId::Stick2Level));
+    s.radius = static_cast<float>(physical(core::ParamId::Stick2Radius));
+    s.azimuth_deg = static_cast<float>(physical(core::ParamId::Stick2Azimuth));
     s.height = static_cast<float>(physical(core::ParamId::StickHeight));
     s.tilt_deg = static_cast<float>(physical(core::ParamId::StickTilt));
     s.load_radius = static_cast<float>(physical(core::ParamId::LoadRadius));
@@ -3161,12 +2809,10 @@ void Gui::draw_ui()
 
     draw_tabs();
 
-    // Plot frame.
     draw_round_outline(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h}, 0.02f, 1.0f,
                        rgba(210, 214, 224, 255));
 
     if (tab_ == Tab::Membrane) {
-        // Name the loudest mode actually ringing, not a fixed one.
         const core::ModeTable &table = core::mode_table();
         int strongest = 0;
         for (int i = 1; i < core::kModeCount; ++i)
@@ -3178,7 +2824,6 @@ void Gui::draw_ui()
         draw_text(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 10.0f),
                  static_cast<int>(15.0f * s), kInkDim);
 
-        // Camera reset button.
         const bool hot = ui_.reset_view.contains(mouse.x, mouse.y);
         draw_round_rect(Rectangle{ui_.reset_view.x, ui_.reset_view.y, ui_.reset_view.w,
                                   ui_.reset_view.h},
@@ -3194,10 +2839,7 @@ void Gui::draw_ui()
         draw_scale_toggle();
     }
 
-    // Instrument selector is drawn at the end of draw_ui so its open list paints
-    // above the plot, the panel and the keybed.
 
-    // Control panel.
     draw_round_rect(Rectangle{ui_.panel.x, ui_.panel.y, ui_.panel.w, ui_.panel.h}, 0.06f, kPanel);
     draw_round_outline(Rectangle{ui_.panel.x, ui_.panel.y, ui_.panel.w, ui_.panel.h}, 0.06f, 1.0f,
                        rgba(222, 226, 236, 255));
@@ -3217,7 +2859,6 @@ void Gui::draw_ui()
         const bool is_hover = (hover == i);
         const bool is_active = (ui_state_.active_slot == i);
 
-        // Begin a drag on press.
         if (is_hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             ui_state_.active_slot = i;
             ui_state_.drag_start_norm = norm;
@@ -3228,14 +2869,10 @@ void Gui::draw_ui()
         if (is_active) {
             const double next = ui_drag_to_normalised(ui_state_.drag_start_norm, ui_state_.drag_start_y,
                                                       mouse.y, slot.h);
-            // Only report real changes: firing every frame spams the host's
-            // parameter events with identical values.
             if (cb_.param_changed && std::fabs(next - norm) > 1e-9)
                 cb_.param_changed(cb_.user, id, next);
         }
 
-        // The text metrics come first so the slider leaves exactly the room the
-        // label and value need; that is what makes it work in two rows.
         const int label_size = std::max(8, static_cast<int>(12.0f * s));
         const int value_size = std::max(8, static_cast<int>(13.0f * s));
         const float top = static_cast<float>(label_size) + 2.0f;
@@ -3243,7 +2880,6 @@ void Gui::draw_ui()
 
         draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s, top, bottom);
 
-        // Label above, value below.
         const int label_w = measure_text(info->name, label_size);
         draw_text(info->name, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
                  static_cast<int>(slot.y), label_size, kInkDim);
@@ -3256,14 +2892,12 @@ void Gui::draw_ui()
                  kInk);
     }
 
-    // Release the drag anywhere outside the panel.
     if (ui_state_.active_slot >= 0 && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
         const core::ParamId id = static_cast<core::ParamId>(ui_state_.active_slot);
         if (cb_.gesture_end) cb_.gesture_end(cb_.user, id);
         ui_state_.active_slot = -1;
     }
 
-    // Footer hint. Only meaningful on the membrane tab, where the camera exists.
     if (tab_ == Tab::Membrane) {
         const char *hint =
             "drag: orbit   shift+drag: pan   wheel: zoom   keyboard: A W S E D F T G Y H U J K";
@@ -3274,15 +2908,9 @@ void Gui::draw_ui()
 
     draw_keybed();
 
-    // Instrument selector last: its open list is a floating menu over the plot
-    // and the panel, so it must paint on top of both. Drawing it earlier left the
-    // panel covering 10 of its 12 rows.
     draw_presets();
 }
 
-// Draws the instrument dropdown. The closed field always shows the current
-// instrument; clicking it opens a list above, because the bar sits directly above
-// the piano and a downward list would be clipped by the window edge.
 void Gui::draw_presets()
 {
     const float s = ui_.scale;
@@ -3297,7 +2925,6 @@ void Gui::draw_presets()
 
     ui_layout_presets(ui_, names, n, kPresetCapacity, preset_open_);
 
-    // --- closed field -------------------------------------------------------
     const UiRect &f = ui_.preset_field;
     const bool field_hot = ui_preset_field_at(ui_, mouse.x, mouse.y);
 
@@ -3311,7 +2938,6 @@ void Gui::draw_presets()
     draw_text(label, static_cast<int>(f.x + 8.0f), static_cast<int>(f.y + (f.h - label_size) * 0.5f),
              label_size, rgba(140, 144, 156, 255));
 
-    // Current instrument name, and the chevron.
     const char *shown = (current >= 0 && current < n) ? names[current] : "Custom";
     const int name_size = static_cast<int>(12.5f * s);
     draw_text(shown, static_cast<int>(f.x + 76.0f * s),
@@ -3320,7 +2946,6 @@ void Gui::draw_presets()
     const float cx = f.x + f.w - 14.0f;
     const float cy = f.y + f.h * 0.5f;
     const float arm = 4.0f;
-    // Chevron points up when open, down when closed.
     if (preset_open_) {
         DrawTriangle(Vector2{cx - arm, cy + arm * 0.6f}, Vector2{cx + arm, cy + arm * 0.6f},
                      Vector2{cx, cy - arm * 0.6f}, kInkDim);
@@ -3331,13 +2956,10 @@ void Gui::draw_presets()
 
     if (field_hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) preset_open_ = !preset_open_;
 
-    // --- open list ----------------------------------------------------------
     if (!preset_open_ || ui_.preset_list.h <= 0.0f) return;
 
     const int hover = ui_preset_at(ui_, n, mouse.x, mouse.y);
 
-    // Panel behind the rows, plus an outline, so the list reads as a floating menu
-    // over the plot.
     DrawRectangleRec(Rectangle{ui_.preset_list.x - 1.0f, ui_.preset_list.y - 1.0f,
                                ui_.preset_list.w + 2.0f, ui_.preset_list.h + 2.0f},
                      Color{255, 255, 255, 245});
@@ -3356,7 +2978,6 @@ void Gui::draw_presets()
             DrawRectangleRec(Rectangle{r.x, r.y, r.w, r.h}, rgba(242, 245, 252, 255));
         }
 
-        // Text baseline, clamped so a short row does not push the label out.
         const int ty = static_cast<int>(r.y + (r.h - item_size) * 0.5f);
         draw_text(names[i], static_cast<int>(r.x + 8.0f), ty, item_size,
                  (i == current) ? kAccent : kInk);
@@ -3367,15 +2988,11 @@ void Gui::draw_presets()
         preset_open_ = false;
     }
 
-    // Clicking anywhere else closes the list, which is the behaviour a menu is
-    // expected to have.
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && hover < 0 && !field_hot) preset_open_ = false;
 
-    // Escape closes it too.
     if (IsKeyPressed(KEY_ESCAPE)) preset_open_ = false;
 }
 
-// Draw glyph button for the Bessel tab's disc mode. Returns true if clicked.
 bool Gui::draw_disc_toggle()
 {
     const float s = ui_.scale;
@@ -3400,7 +3017,6 @@ bool Gui::draw_disc_toggle()
     return false;
 }
 
-// Second toggle on the Bessel tab: how the radial curves are sized.
 bool Gui::draw_scale_toggle()
 {
     const float s = ui_.scale;
@@ -3436,8 +3052,6 @@ void Gui::draw_tabs()
         const bool selected = (static_cast<int>(tab_) == i);
         const bool hot = (hover == i);
 
-        // The selected tab reads as connected to the panel below: filled white
-        // with the bottom edge removed, which is the standard tab affordance.
         const Color fill = selected ? kPanel : (hot ? rgba(238, 241, 248, 255) : rgba(246, 247, 250, 255));
         draw_round_rect(Rectangle{r.x, r.y, r.w, r.h}, 0.28f, fill);
         draw_round_outline(Rectangle{r.x, r.y, r.w, r.h}, 0.28f, 1.0f,
@@ -3458,8 +3072,6 @@ void Gui::draw_keybed()
     const float s = ui_.scale;
     const Vector2 mouse = GetMousePosition();
 
-    // Keybed backing, so the piano reads as one instrument rather than loose
-    // rectangles on the background.
     draw_round_rect(Rectangle{ui_.keybed.x, ui_.keybed.y, ui_.keybed.w, ui_.keybed.h}, 0.05f,
                     rgba(238, 240, 246, 255));
 
@@ -3473,21 +3085,17 @@ void Gui::draw_keybed()
     const Color black_down{64, 110, 220, 255};
     const Color edge{196, 200, 212, 255};
 
-    // White keys first, then black keys on top.
     for (int i = 0; i < kWhiteKeyCount; ++i) {
         const int note = ui_white_key_note(i);
         const UiRect &r = ui_.white_key[i];
         const bool down = (held_mouse_note_ == note) || (held_computer_note_ == note) ||
                           (note >= 0 && note < 128 && held_key_[note]);
-        // The hover highlight is suppressed while a key is down so the pressed
-        // colour is unambiguous.
         const bool hot = !down && ui_state_.hover_key == note;
 
         const Color fill = down ? white_down : (hot ? white_hot : white);
         DrawRectangleRec(Rectangle{r.x + 1.0f, r.y, r.w - 2.0f, r.h}, fill);
         DrawRectangleLinesEx(Rectangle{r.x + 1.0f, r.y, r.w - 2.0f, r.h}, 1.0f, edge);
 
-        // Label the C keys, which is what players navigate by.
         if (note % 12 == 0) {
             char label[8];
             std::snprintf(label, sizeof(label), "C%d", note / 12 - 1);
@@ -3510,12 +3118,10 @@ void Gui::draw_keybed()
 
         const Color fill = down ? black_down : (hot ? black_hot : black);
         DrawRectangleRec(Rectangle{r.x, r.y, r.w, r.h}, fill);
-        // A subtle top highlight reads as a bevel and makes the key look physical.
         DrawRectangle(static_cast<int>(r.x), static_cast<int>(r.y), static_cast<int>(r.w),
                       static_cast<int>(2.0f * s), rgba(96, 100, 112, 255));
     }
 
-    // Pluck the key under the pointer, and let a drag glide between notes.
     if (ui_state_.hover_key >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         held_mouse_note_ = ui_state_.hover_key;
         if (cb_.note_on) cb_.note_on(cb_.user, held_mouse_note_, 1.0f);
@@ -3534,8 +3140,6 @@ void Gui::draw_keybed()
 
 void Gui::handle_keyboard()
 {
-    // One computer key at a time is enough for playable testing, but track all
-    // held keys so chords still release correctly.
     for (int code = 32; code < 128; ++code) {
         const int offset = computer_key_offset(code);
         if (offset < 0) continue;
@@ -3552,13 +3156,9 @@ void Gui::handle_keyboard()
         }
     }
 
-    // Z and X transpose the computer keyboard by an octave, so the whole
-    // instrument range is reachable without a MIDI controller.
     if (IsKeyPressed(KEY_Z)) computer_base_note_ = std::max(kLowestNote, computer_base_note_ - 12);
     if (IsKeyPressed(KEY_X)) computer_base_note_ = std::min(108, computer_base_note_ + 12);
 
-    // Space chokes the head, like a hand on the drum. note_off only releases
-    // the keys; the choke is separate because a struck drum rings on.
     if (IsKeyPressed(KEY_SPACE)) {
         for (int n = 0; n < 128; ++n)
             if (held_key_[n]) {
@@ -3581,13 +3181,10 @@ void Gui::release_all_notes()
     held_computer_note_ = -1;
 }
 
-} // namespace bassel::gui
+}
 >>
 
 <<gui-2>>= file: src/gui/gui.hpp
-// GUI shell: owns the raylib window/context, the renderer, the parameter
-// widgets and the per-frame loop. This is the only object that touches raylib's
-// global state, and it enforces the one-GUI-per-process rule.
 #pragma once
 
 #include "core/params.hpp"
@@ -3599,37 +3196,21 @@ void Gui::release_all_notes()
 
 namespace bassel::gui {
 
-// Hooks the GUI needs into the plugin. Implemented by the plugin layer so the
-// GUI never links against CLAP.
 struct HostCallbacks {
     void *user = nullptr;
-    // Called when the user moves a control. `normalised` is in [0,1].
     void (*param_changed)(void *user, core::ParamId id, double normalised) = nullptr;
-    // Reads the current value of a parameter, normalised.
     double (*param_get)(void *user, core::ParamId id) = nullptr;
-    // Current display data.
     void (*snapshot_get)(void *user, core::Snapshot &out) = nullptr;
-    // Begins/ends a gesture so the host can coalesce undo and automation.
     void (*gesture_begin)(void *user, core::ParamId id) = nullptr;
     void (*gesture_end)(void *user, core::ParamId id) = nullptr;
-    // Called when the GUI closes itself.
     void (*closed)(void *user) = nullptr;
-    // A note was struck from the on-screen or computer keyboard.
     void (*note_on)(void *user, int midi_note, float velocity) = nullptr;
     void (*note_off)(void *user, int midi_note) = nullptr;
-    // Explicit hand mute (space bar). note_off only ends the gesture: a struck
-    // head rings on.
     void (*choke)(void *user) = nullptr;
-    // Selects a tab programmatically (0 = Membrane, 1 = Bessel).
     void (*select_tab)(void *user, int tab) = nullptr;
-    // Bessel tab: false shows the summed surface, true isolates one mode.
     void (*set_disc_sum)(void *user, bool summed) = nullptr;
-    // Applies an instrument preset by index. The GUI's preset selector calls this.
     void (*apply_preset)(void *user, int index) = nullptr;
-    // Index of the currently active preset, or -1 if the parameters were edited
-    // by hand away from any preset.
     int (*preset_index)(void *user) = nullptr;
-    // Human-readable name of the current instrument.
     const char *(*instrument_name)(void *user) = nullptr;
 };
 
@@ -3641,35 +3222,22 @@ public:
     Gui(const Gui &) = delete;
     Gui &operator=(const Gui &) = delete;
 
-    // Creates the window and GL context. `parent_hwnd` may be null, in which case
-    // the GUI opens its own top-level window (standalone / unhosted).
-    // Returns false on failure; last_error() explains why.
     bool create(void *parent_hwnd, int width, int height, const HostCallbacks &cb);
 
-    // Embeds an already-created floating window into a host window. This is the
-    // path a CLAP host takes: create() runs first, then set_parent().
     bool attach_to_parent(void *parent_hwnd);
 
-    // Shows or hides the window without destroying the GL context.
     void set_visible(bool visible);
 
-    // Selects a view tab. 0 = Membrane, 1 = Bessel.
     void select_tab(int tab);
 
-    // Bessel tab disc composition: true sums all modes, false isolates the
-    // strongest. Exposed so the standalone can capture either state headlessly.
     void set_disc_sum(bool summed) { bessel_show_loudest_ = !summed; }
 
-    // Opens or closes the instrument list. For headless capture of the menu.
     void set_preset_menu_open(bool open) { preset_open_ = open; }
 
     void destroy();
 
-    // Renders exactly one frame. The plugin's timer callback calls this; the
-    // standalone tool calls it in a loop.
     void render_frame();
 
-    // Handles a host resize request.
     void set_size(int width, int height);
 
     bool created() const { return created_; }
@@ -3678,12 +3246,9 @@ public:
     int height() const { return height_; }
     const char *last_error() const { return error_; }
 
-    // True if some other instance already owns the process-wide GL context.
     static bool context_taken();
 
 private:
-    // Which view is showing. The control panel and piano stay visible either
-    // way, so the instrument is playable from both tabs.
     enum class Tab { Membrane = 0, Bessel = 1 };
     Tab tab_ = Tab::Membrane;
 
@@ -3697,8 +3262,8 @@ private:
     void handle_keyboard();
     void release_all_notes();
 
-    // Builds the stick placement from the current stick parameters.
     StickPlacement stick_placement() const;
+    StickPlacement stick_placement2() const;
 
     bool created_ = false;
     bool embedded_ = false;
@@ -3721,83 +3286,62 @@ private:
     float last_mouse_x_ = 0.0f;
     float last_mouse_y_ = 0.0f;
 
-    // Notes currently held, so a key is only released once.
     bool held_key_[128]{};
-    int held_mouse_note_ = -1;     // note being played by dragging on the piano
-    int held_computer_note_ = -1;  // note being played from the computer keyboard
+    int held_mouse_note_ = -1;
+    int held_computer_note_ = -1;
     float last_frame_time_ = 1.0f / 60.0f;
-    bool preset_open_ = false;     // instrument dropdown state
-    bool bessel_show_loudest_ = true; // Bessel tab: isolate one mode, not the sum
-    // Bessel tab: true = every curve at full height (shapes), false = sized by
-    // amplitude (levels). Defaults to shapes because that is what the tab is for.
+    bool preset_open_ = false;
+    bool bessel_show_loudest_ = true;
     bool bessel_normalise_curves_ = true;
 
-    // Base note of the computer keyboard, transposable with Z and X.
-    int computer_base_note_ = 48; // C3
+    int computer_base_note_ = 48;
 };
 
-// Computer keyboard layout: the note offset relative to the base note for a
-// raylib key code, or -1 when the key is not part of the layout. Passed as an
-// integer so this header does not have to include raylib.
 int computer_key_offset(int key_code);
 
-} // namespace bassel::gui
+}
 >>
 
 <<platform>>= file: src/gui/platform.hpp
-// Opaque boundary between the Win32 world and the raylib world.
-//
-// raylib.h and windows.h cannot be included in the same translation unit: both
-// declare Rectangle, CloseWindow and ShowCursor, and DrawText collides with
-// DrawTextA. Every function here therefore deals only in void* and plain
-// integers, and the implementations live in separate .cpp files.
 #pragma once
 
 namespace bassel::gui::platform {
 
-// A native window we can parent a raylib window into.
 struct HostWindow;
 
-// Adopts an existing HWND (owned by the DAW) as our embedding target.
-// Does not take ownership: destroy() will not close the parent.
 HostWindow *adopt_parent(void *hwnd);
 
-// Creates our own top-level window for floating mode / the standalone tool.
-// We own it and destroy() closes it.
 HostWindow *create_top_level(const char *title, int width, int height);
 
-// Turns a raylib window handle into a borderless child of `parent` and shows it.
 bool embed_child(HostWindow *parent, void *raylib_window, int x, int y, int w, int h);
 
-// Repositions the embedded child (or resizes a top-level window).
 void set_child_rect(void *raylib_window, int x, int y, int w, int h);
 
-// Client size of the host area, so the GUI can lay itself out.
 void client_size(HostWindow *w, int *out_w, int *out_h);
 
-// Pumps the Win32 message queue for our own windows. The DAW pumps its own
-// messages; a floating window needs this to stay responsive.
 void pump_messages();
 
-// True while the host window still exists. The GUI stops drawing when the DAW
-// has closed the plugin window.
 bool host_alive(HostWindow *w);
 
-// Releases a HostWindow. Destroys the window only if we created it.
 void destroy(HostWindow *w);
 
-// Drag-resize notification for floating mode.
 void set_resizable(void *raylib_window, bool resizable);
 
-// Shows or hides a top-level window without touching its GL context.
 void set_visible(void *raylib_window, bool visible);
 
-} // namespace bassel::gui::platform
+}
 >>
 
-The Bessel tab samples the radial basis across the head. Each curve's zeros are
-its still rings (nodal circles), and its colour family is the angular order `n`.
-That is the picture M06 describes, and C1 shows how those zeros become pitches.
+The Bessel tab samples the radial basis across the head and draws two views: the
+radial curves, one per mode, and a top-down disc that sums them with their
+angular parts. Each curve's zeros are its still rings (nodal circles), and its
+colour family is the angular order `n`. Heights come from the phasor envelope
+(the honest level), while the sign comes from the fixed strike phase, so curves
+breathe instead of shimmering at audio rate. The disc fills contour bands and
+then outlines where the band index changes, which is what makes the lobes
+countable; the radial shapes are cached in a lookup table per frame. That is the
+picture M06 describes, and C1 shows how those zeros become pitches. The drawing
+helpers here are raylib code, not mathematics.
 
 <<plot2d>>= file: src/gui/plot2d.cpp
 #include "gui/plot2d.hpp"
@@ -3810,19 +3354,17 @@ That is the picture M06 describes, and C1 shows how those zeros become pitches.
 namespace bassel::gui {
 namespace {
 
-// One colour per angular family, cycling if there are more families than
-// colours. Chosen to stay distinguishable against white and against each other.
 constexpr unsigned int kFamilyColours[] = {
-    0x1f77b4ffu, // blue    n=0
-    0xff7f0effu, // orange  n=1
-    0x2ca02cffu, // green   n=2
-    0xd62728ffu, // red     n=3
-    0x9467bdffu, // purple  n=4
-    0x8c564bffu, // brown   n=5
+    0x1f77b4ffu,
+    0xff7f0effu,
+    0x2ca02cffu,
+    0xd62728ffu,
+    0x9467bdffu,
+    0x8c564bffu,
 };
 constexpr int kFamilyColourCount = static_cast<int>(sizeof(kFamilyColours) / sizeof(kFamilyColours[0]));
 
-} // namespace
+}
 
 unsigned int mode_colour(int n)
 {
@@ -3848,13 +3390,6 @@ int sample_mode_ghost(int n, int m, int count, float *out)
 
 float display_gain(float amplitude, float envelope)
 {
-    // Magnitude comes from the envelope, which decays smoothly; only the sign is
-    // taken from the instantaneous displacement. Using |amplitude| here was a bug
-    // that made the curves shimmer: the real part crosses zero at the mode
-    // frequency, so the gain jumped between full and zero every cycle.
-    //
-    // The divisor is a constant, not the frame peak. Dividing by the peak made
-    // the plot scale-invariant, so the entire note's decay was invisible.
     const float g = envelope / kDisplayReference;
     const float sign = (amplitude < 0.0f) ? -1.0f : 1.0f;
     return std::clamp(g, 0.0f, 1.0f) * sign;
@@ -3869,20 +3404,10 @@ const char *bessel_tab_caption()
            "divide the head into.";
 }
 
-} // namespace bassel::gui
+}
 >>
 
 <<plot2d-2>>= file: src/gui/plot2d.hpp
-// 2D curve plotting for the Bessel tab.
-//
-// The tab shows the head's actual radial mode shapes, live. Every mode (n, m) is
-// a curve J_n(j_nm * rho) over normalised radius rho in [0,1]; its height is
-// scaled by that mode's current amplitude, so hitting a note makes the curves
-// swell and then decay as the partials die. Plotting the static J_n(x) chart was
-// truthful but inert: it did not tell you anything about what you were hearing.
-//
-// Sampling and axis mapping live here and are raylib-free so they can be unit
-// tested; drawing is in plot2d_draw.cpp.
 #pragma once
 
 #include "core/membrane.hpp"
@@ -3892,47 +3417,27 @@ const char *bessel_tab_caption()
 
 namespace bassel::gui {
 
-// x axis is normalised radius; y is scaled displacement.
 inline constexpr double kPlotXMin = 0.0;
 inline constexpr double kPlotXMax = 1.0;
 inline constexpr double kPlotYMin = -1.0;
 inline constexpr double kPlotYMax = 1.0;
 
-// Colour for a mode, keyed by its angular order n. Modes with the same n are the
-// same family (same number of nodal diameters) and share a colour.
 unsigned int mode_colour(int n);
 
-// Fills `out` with the radial shape J_n(j_nm rho) over rho in [0,1], scaled by
-// `gain`. `out` must hold `count` floats.
 int sample_mode_shape(int n, int m, double gain, int count, float *out);
 
-// The full-amplitude shape, used as a ghost so motion is visible: the real curve
-// moves away from this ghost as the mode rings down.
 int sample_mode_ghost(int n, int m, int count, float *out);
 
-// Maps a data value to plot-normalised coordinates in [0,1] (y up).
 inline double plot_normalise_y(double y) { return (y - kPlotYMin) / (kPlotYMax - kPlotYMin); }
 inline double plot_normalise_x(double x) { return (x - kPlotXMin) / (kPlotXMax - kPlotXMin); }
 
-// Reference envelope that maps to full plot height.
-//
-// This is deliberately a *constant*, not the frame's peak. Normalising by the
-// frame peak made the plot scale-invariant: every curve stayed the same height
-// for the whole note, so the tab looked frozen. With a fixed reference a hard
-// strike fills the plot and the curves visibly shrink as the partials die, which
-// is the whole point of the tab being live.
 inline constexpr float kDisplayReference = 0.45f;
 
-// Display gain for one mode: the phasor envelope against the fixed reference.
-// The sign is carried through from the displacement so a mode whose displacement
-// is negative draws inverted, which is physically meaningful, while the magnitude
-// comes from the envelope and therefore does not flicker at the mode frequency.
 float display_gain(float amplitude, float envelope);
 
-// Human-readable explanation shown under the plot.
 const char *bessel_tab_caption();
 
-} // namespace bassel::gui
+}
 >>
 
 <<plot2d_draw>>= file: src/gui/plot2d_draw.cpp
@@ -3952,7 +3457,7 @@ namespace bassel::gui {
 namespace {
 
 constexpr int kSamples = 360;
-constexpr int kDiscResolution = 44; // cells across the top-down disc
+constexpr int kDiscResolution = 44;
 
 Color unpack(unsigned int rgba)
 {
@@ -3968,7 +3473,6 @@ Color with_alpha(Color c, unsigned char a)
     return c;
 }
 
-// Maps a data point to screen space inside the plot rect.
 Vector2 to_screen(const UiRect &plot, double x, double y)
 {
     const float px = plot.x + static_cast<float>(plot_normalise_x(x)) * plot.w;
@@ -3976,7 +3480,6 @@ Vector2 to_screen(const UiRect &plot, double x, double y)
     return Vector2{px, py};
 }
 
-// --- left panel: radial profiles -------------------------------------------
 
 void draw_radial_grid(const UiRect &plot, float s)
 {
@@ -4028,38 +3531,25 @@ void draw_polyline(const UiRect &plot, const float *ys, int count, Color colour,
     }
 }
 
-// --- right panel: the real 2D surface, seen from above ----------------------
 
-// Colormap for the top-down view, quantised into bands.
-//
-// A smooth gradient looks pretty and communicates nothing: you cannot tell where
-// one lobe ends and the next begins, so the mode structure is invisible. Quantising
-// to a fixed number of levels turns the disc into a contour map, where each band
-// boundary is a level set and the lobe count becomes countable at a glance.
-//
-// t in [-1, 1]; returns the band colour plus the band index and level so the caller
-// can detect boundaries.
 struct Band {
     Color colour;
-    int index;   // -kBands..+kBands
-    float level; // signed value of that band's centre
+    int index;
+    float level;
 };
 
 inline constexpr int kContourBands = 5;
 
 Color band_colour(int index)
 {
-    // index -5..+5. Blue for negative, white at 0, pink for positive.
     if (index == 0) return Color{252, 252, 254, 255};
 
     const float a = static_cast<float>(std::abs(index)) / static_cast<float>(kContourBands);
     if (index < 0) {
-        // blue end
         return Color{static_cast<unsigned char>(238.0f - 190.0f * a),
                      static_cast<unsigned char>(244.0f - 150.0f * a),
                      static_cast<unsigned char>(252.0f - 8.0f * a), 255};
     }
-    // pink end
     return Color{static_cast<unsigned char>(252.0f - 6.0f * a),
                  static_cast<unsigned char>(240.0f - 158.0f * a),
                  static_cast<unsigned char>(244.0f - 92.0f * a), 255};
@@ -4068,80 +3558,45 @@ Color band_colour(int index)
 Band band_for(float t)
 {
     t = std::clamp(t, -1.0f, 1.0f);
-    // Quantise to 2*kContourBands+1 bands, so index 0 is the rest band.
     int idx = static_cast<int>(std::lround(t * static_cast<float>(kContourBands)));
     idx = std::clamp(idx, -kContourBands, kContourBands);
     return Band{band_colour(idx), idx, static_cast<float>(idx) / static_cast<float>(kContourBands)};
 }
 
-// How the top-down disc is composed.
 enum class DiscMode {
-    Sum,        // the true superposition, as the head actually sounds
-    Loudest,    // only the single strongest mode, so its own shape is visible
+    Sum,
+    Loudest,
 };
 
-// Draws the composite displacement field of the head as a filled disc.
-//
-// Sum mode plots sum_i gain_i * J_n(k rho) * cos(n (phi - strike_phi)): the real
-// surface, including the angular part the radial profile cannot show.
-//
-// It is worth knowing why Sum mode usually looks like a plain dome: right after a
-// strike the axially symmetric fundamental genuinely dominates (measured at 2x the
-// strongest angular mode), and that IS what the head is doing. Loudest mode exists
-// because a dome tells you nothing about the mode structure; isolating one mode
-// makes its nodal diameters visible.
 void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, DiscMode mode)
 {
     const core::ModeTable &table = core::mode_table();
 
-    // The disc is square and centred in the panel.
     const float radius = std::min(plot.w, plot.h) * 0.46f;
     const float cx = plot.x + plot.w * 0.5f;
     const float cy = plot.y + plot.h * 0.5f;
 
-    // What is the largest display gain on this frame? Used to normalise the colour so
-// the picture stays readable as the note decays.
-    //
-    // The surface is built from the mode ENVELOPES with the displacement only
-    // supplying the sign, for the same reason the radial curves do: the raw
-    // amplitude oscillates at the mode frequency, so summing it cancels across
-    // modes and the disc visibly flickers to nothing between frames.
     float peak = 0.0f;
     float gain[core::kModeCount];
     for (int i = 0; i < core::kModeCount; ++i) {
-        // Envelope for magnitude, phase_sign for the sign. NOT amplitude: its sign
-        // rotates at the mode frequency, which made this disc strobe between
-        // polarity states every frame -- exactly what the user reported as
-        // "constantly changing colours".
         gain[i] = snap.envelope[i] * snap.phase_sign[i];
         peak = std::max(peak, std::fabs(gain[i]));
     }
 
-    // In Loudest mode, keep only the strongest mode. Its index is chosen by
-    // envelope, not by signed amplitude, so the choice does not flicker as a mode
-    // swings through zero.
     int strongest = 0;
     for (int i = 1; i < core::kModeCount; ++i)
         if (snap.envelope[i] > snap.envelope[strongest]) strongest = i;
 
     if (mode == DiscMode::Loudest) {
         for (int i = 0; i < core::kModeCount; ++i) gain[i] = 0.0f;
-        // Show the strongest mode at full height, with its fixed sign.
         gain[strongest] = snap.phase_sign[strongest];
         peak = 1.0f;
     }
 
     const float cell = (2.0f * radius) / static_cast<float>(kDiscResolution);
 
-    // Two passes over the same field. The first fills contour bands; the second
-    // draws the outline wherever the band index changes, which is a level set.
-    // Filling alone was tried and is exactly what the user reported as
-    // "just colourful" -- bands without boundaries read as a smear, not a shape.
     static int band_index[kDiscResolution * kDiscResolution];
 
-    // Radial lookup table. The disc is only 44 cells across, so a 256-entry
-    // table is far finer than one cell; it turns tens of thousands of Bessel
-    // evaluations per frame into a few thousand.
     constexpr int kRadialLut = 256;
     float radial_lut[core::kModeCount][kRadialLut];
     for (int k = 0; k < core::kModeCount; ++k)
@@ -4179,7 +3634,7 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
                 const float radial = radial_lut[k][q];
                 const float angular =
                     (md.n == 0) ? 1.0f
-                                : std::cos(static_cast<float>(md.n) * (phi - snap.strike_phi));
+                                : std::cos(static_cast<float>(md.n) * phi - snap.mode_angle[k]);
                 h += a * radial * angular;
             }
 
@@ -4194,9 +3649,6 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
         }
     }
 
-    // Boundary pass: darken every cell whose neighbour is in a different band.
-    // This is what turns the fill into something you can read, and it makes the
-    // lobe structure countable.
     const Color contour{80, 86, 100, 255};
     for (int j = 0; j < kDiscResolution; ++j) {
         for (int i = 0; i < kDiscResolution; ++i) {
@@ -4221,9 +3673,6 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
         }
     }
 
-    // Nodal lines: where the displacement crosses zero. For a single mode these are
-    // exactly the nodal circles and diameters, which is the whole point of the
-    // panel, so they are drawn solid black on top of everything.
     for (int j = 0; j < kDiscResolution; ++j) {
         for (int i = 0; i < kDiscResolution; ++i) {
             const int cell_i = j * kDiscResolution + i;
@@ -4245,7 +3694,6 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
         }
     }
 
-    // Colour key, so the bands mean something without a manual.
     {
         const float key_w = 10.0f * s;
         const float key_h = radius * 1.2f;
@@ -4268,12 +3716,9 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
                  Color{110, 114, 126, 255});
     }
 
-    // Rim, so the disc reads as a head rather than a smear.
     DrawRing(Vector2{cx, cy}, radius - 1.0f, radius + 1.0f, 0.0f, 360.0f, 72,
              Color{90, 96, 110, 255});
 
-    // Label so the panel is self-explanatory, and names the strongest mode in
-    // Loudest mode so the reader knows which family they are looking at.
     const int size = static_cast<int>(10.5f * s);
     char caption[96];
     if (mode == DiscMode::Loudest) {
@@ -4287,7 +3732,6 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
              size, Color{110, 114, 126, 255});
 }
 
-// --- shared ----------------------------------------------------------------
 
 void draw_wrapped_caption(float x, float y, float max_width, float s, const char *text,
                           int max_lines)
@@ -4329,7 +3773,6 @@ void draw_wrapped_caption(float x, float y, float max_width, float s, const char
         draw_text(line, static_cast<int>(x), static_cast<int>(y), size, colour);
 }
 
-// Legend: one row per angular family, matching the colours of both panels.
 void draw_legend(const UiRect &plot, float s)
 {
     const int size = static_cast<int>(10.5f * s);
@@ -4362,7 +3805,7 @@ void draw_legend(const UiRect &plot, float s)
     }
 }
 
-} // namespace
+}
 
 void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, float,
                       bool loudest_only, CurveScale curve_scale)
@@ -4371,7 +3814,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     const float axis_label_h = 20.0f * s;
     const float caption_h = 3.0f * 15.0f * s;
 
-    // The right panel needs roughly square space; the left takes the remainder.
     const float usable_h = std::max(40.0f, area.h - margin_top - axis_label_h - caption_h - 6.0f * s);
     const float right_w = std::min(area.w * 0.34f, usable_h * 1.05f);
     const float gap = 16.0f * s;
@@ -4379,7 +3821,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     const UiRect radial_area{area.x, area.y + margin_top, area.w - right_w - gap, usable_h};
     const UiRect disc_area{area.x + area.w - right_w, area.y + margin_top, right_w, usable_h};
 
-    // --- left: radial profiles ---------------------------------------------
     const float margin_left = 48.0f * s;
     const UiRect plot{radial_area.x + margin_left, radial_area.y,
                       std::max(30.0f, radial_area.w - margin_left - 8.0f * s), usable_h};
@@ -4389,8 +3830,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
 
     static float samples[kSamples];
 
-    // Ghosts for the first two radial orders, so the live curves are visibly a
-    // scaled version of something rather than appearing from nowhere.
     const core::ModeTable &table = core::mode_table();
     constexpr float kGhostGain = 0.55f;
     for (int i = 0; i < core::kModeCount; ++i) {
@@ -4400,14 +3839,11 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
         draw_polyline(plot, samples, kSamples, with_alpha(unpack(mode_colour(md.n)), 26), 1.0f);
     }
 
-    // Live curves, faintest first so the loudest ends up on top.
     int order[core::kModeCount];
     for (int i = 0; i < core::kModeCount; ++i) order[i] = i;
     std::sort(order, order + core::kModeCount,
               [&](int a, int b) { return snap.envelope[a] < snap.envelope[b]; });
 
-    // The loudest envelope on this frame, used only for the amplitude mode's
-    // relative sizing.
     float loudest_env = 0.0f;
     for (int i = 0; i < core::kModeCount; ++i)
         loudest_env = std::max(loudest_env, snap.envelope[i]);
@@ -4416,30 +3852,20 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
         const int i = order[k];
         const core::Mode &md = table.modes[i];
 
-        // Level, in [0,1], independent of how the curve is sized. Drives opacity
-        // and thickness so a quiet mode is still visible but visibly quiet.
         const float level = (loudest_env > 1e-9f) ? (snap.envelope[i] / loudest_env) : 0.0f;
 
         float height_gain = 0.0f;
         if (curve_scale == CurveScale::Normalised) {
-            // Every mode draws at full height: the question here is "what shape is
-            // this", and answering that is what makes the families comparable. The
-            // sign is the mode's fixed strike phase, not the rotating displacement.
             height_gain = snap.phase_sign[i];
         } else {
-            // Level mode: magnitude from the envelope, fixed sign.
             height_gain = snap.envelope[i] * snap.phase_sign[i];
         }
 
-        // Skip only what is genuinely silent. In normalised mode a mode still
-        // draws while it is audible, however far down the decay it is.
         if (level < 0.002f) continue;
         if (curve_scale == CurveScale::Amplitude && std::fabs(height_gain) < 0.004f) continue;
 
         sample_mode_shape(md.n, md.m, height_gain, kSamples, samples);
 
-        // Opacity ramps with sqrt(level) so quiet modes stay legible rather than
-        // fading out entirely.
         const float a = std::sqrt(std::clamp(level, 0.0f, 1.0f));
         const unsigned char alpha = static_cast<unsigned char>(70.0f + 175.0f * a);
         const float thickness = 1.2f + 1.5f * a;
@@ -4450,8 +3876,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     DrawRectangleLinesEx(Rectangle{plot.x, plot.y, plot.w, plot.h}, 1.0f,
                          Color{150, 156, 168, 255});
 
-    // Panel titles sit on their own row ABOVE the plot rect, so they cannot collide
-    // with the toggles that float in the top-right corner.
     {
         const int size = static_cast<int>(11.0f * s);
         draw_text("radial profile  J_n(k r)", static_cast<int>(plot.x),
@@ -4459,7 +3883,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
                  Color{96, 100, 112, 255});
     }
 
-    // --- right: the actual surface, top-down -------------------------------
     DrawRectangleRec(Rectangle{disc_area.x, disc_area.y, disc_area.w, disc_area.h},
                      Color{252, 252, 254, 255});
     DrawRectangleLinesEx(Rectangle{disc_area.x, disc_area.y, disc_area.w, disc_area.h}, 1.0f,
@@ -4480,28 +3903,10 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
                          bessel_tab_caption(), 3);
 }
 
-} // namespace bassel::gui
+}
 >>
 
 <<plot2d_draw-2>>= file: src/gui/plot2d_draw.hpp
-// Drawing for the Bessel tab: the head's live mode shapes.
-//
-// Two panels, because a membrane mode is a function of TWO coordinates and the
-// previous single-panel version plotted only the radial half:
-//
-//   left  - the radial profile J_n(j_nm rho) for each mode, scaled by its current
-//           amplitude. This is where the zeros are visible, and the zeros are the
-//           mode frequencies.
-//   right - a top-down view of the composite surface, i.e. the actual thing the
-//           ear hears: the same modes summed with their angular parts
-//           cos(n(phi - strike_phi)). This is what shows that n is the number of
-//           nodal diameters and why a centre strike excites only n = 0.
-//
-// Plotting the radial part alone was misleading rather than merely incomplete: the
-// curves carry no angular information, so modes that sound completely different
-// looked like the same family of squiggles.
-//
-// raylib-facing, so it must not include windows.h.
 #pragma once
 
 #include "core/synth.hpp"
@@ -4509,27 +3914,15 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
 
 namespace bassel::gui {
 
-// How the radial panel scales its curves.
-//
-// Mixing "what shape is this mode" with "how loud is it right now" made the panel
-// unreadable: at any moment 18 of the 24 curves were under 15% of the tallest, so
-// they sat visually flat on the axis and the tab looked like it was showing five
-// curves. The shape and the level are separate questions, so they get separate
-// controls.
 enum class CurveScale {
-    Normalised, // every curve at full height, shapes only (level is in the opacity)
-    Amplitude,  // height proportional to the current envelope
+    Normalised,
+    Amplitude,
 };
 
-// Draws the live mode-shape view inside `area`.
-// `loudest_only` isolates the strongest mode in the top-down panel instead of
-// summing them all, because the true sum is usually dominated by the axial
-// fundamental and reads as a featureless dome.
-// `scale` selects how the radial curves are sized.
 void draw_bessel_plot(const UiRect &area, float scale, const core::Snapshot &snap,
                       float dt_seconds, bool loudest_only, CurveScale curve_scale);
 
-} // namespace bassel::gui
+}
 >>
 
 <<prop_shader>>= file: src/gui/prop_shader.cpp
@@ -4542,8 +3935,6 @@ void draw_bessel_plot(const UiRect &area, float scale, const core::Snapshot &sna
 namespace bassel::gui {
 namespace {
 
-// Blinn-Phong, one directional light. Deliberately tiny: no shadows, no PBR, no
-// textures. Vertex normals come from raylib's generated primitives.
 const char *kVertexShader = R"(
 #version 330
 
@@ -4585,15 +3976,10 @@ void main()
     vec3 n = normalize(fragNormal);
     vec3 l = normalize(lightDir);
 
-    // Two-sided: a back face should still catch some light rather than going
-    // black, which keeps thin props like the shaft readable.
     float ndl = dot(n, l);
     if (!gl_FrontFacing) ndl = -ndl;
     ndl = max(ndl, 0.0);
 
-    // Blinn-Phong specular from a fixed eye direction. The camera does not move
-    // enough during normal use for the difference to be visible, and a fixed
-    // half-vector avoids needing a camera uniform.
     vec3 viewDir = normalize(vec3(0.0, 1.0, 0.6));
     vec3 halfVec = normalize(l + viewDir);
     float spec = pow(max(dot(n, halfVec), 0.0), 28.0) * 0.30;
@@ -4604,25 +3990,17 @@ void main()
 }
 )";
 
-} // namespace
+}
 
 PropShader::PropShader() = default;
 
 PropShader::~PropShader()
 {
-    // Deliberately does nothing but free CPU memory. The GL objects have to be
-    // released while the context is current, which the destructor cannot
-    // guarantee, so destroy() does that and the owner calls it. Leaking here is
-    // better than unloading a dead context.
 }
 
 void PropShader::destroy()
 {
     if (material_) {
-        // Do NOT call UnloadMaterial here. The material came from
-        // LoadMaterialDefault, so its map points at the shared default white
-        // texture owned by raylib; unloading it frees memory still in use by
-        // every other material and corrupts the heap.
         delete static_cast<Material *>(material_);
         material_ = nullptr;
     }
@@ -4692,28 +4070,14 @@ void PropShader::end()
     EndShaderMode();
 }
 
-} // namespace bassel::gui
+}
 >>
 
 <<prop_shader-2>>= file: src/gui/prop_shader.hpp
-// A small lit shader used for the beater and other solid props.
-//
-// Why this exists: raylib's built-in material shader is unlit. It passes the
-// vertex colour straight to fragColor, so a DrawSphereEx or DrawCylinderEx call
-// renders as a flat silhouette of a single colour. The membrane surface gets
-// away with it because its colours encode height (that is the point of the plot),
-// but a mallet has to look solid, and a flat silhouette read as a paper cutout.
-// Faking lighting by stacking offset primitives does not work either: the depth
-// test hides every shell inside the first.
-//
-// So: one Blinn-Phong shader driven by vertex normals. raylib's generated
-// primitives already supply normals, which is what makes this cheap.
 #pragma once
 
 namespace bassel::gui {
 
-// Owns the shader and its uniform locations. Create once, after the GL context
-// exists; destroy before the context goes away.
 class PropShader {
 public:
     PropShader();
@@ -4722,54 +4086,46 @@ public:
     PropShader(const PropShader &) = delete;
     PropShader &operator=(const PropShader &) = delete;
 
-    // Compiles the program. Returns false if the driver rejected it, in which
-    // case material() stays null and callers fall back to the default material.
     bool create();
 
-    // Unloads the GL objects. Must be called while the context is current; the
-    // destructor cannot do it because by then the window (and its context) may
-    // already be gone, which is a crash rather than a leak. Idempotent.
-    //
-    // Note: this unloads the *shader* only. The Material wrapper is plain CPU
-    // memory; calling UnloadMaterial on a material produced by
-    // LoadMaterialDefault frees the default white texture, which raylib owns and
-    // every other material shares, and that is an immediate double free.
     void destroy();
 
-    // The material to hand to DrawMesh / BeginShaderMode. Null before create()
-    // or if compilation failed.
     void *material() const { return material_; }
 
-    // True when the shader is usable.
     bool ready() const { return material_ != nullptr; }
 
-    // Light direction in world space, pointing toward the light. Kept as a
-    // setter so the GUI can match the camera's mood if it ever wants to.
     void set_light(float x, float y, float z);
     void set_ambient(float a);
 
-    // Applies the current uniforms. raylib requires this per frame because the
-    // shader is bound through the material, whose uniforms are re-uploaded.
     void begin();
     void end();
 
 private:
-    void *material_ = nullptr; // raylib Material*
-    void *shader_ = nullptr;   // raylib Shader*
+    void *material_ = nullptr;
+    void *shader_ = nullptr;
     int loc_light_ = -1;
     int loc_ambient_ = -1;
     float light_[3] = {-0.35f, 0.86f, 0.37f};
     float ambient_ = 0.45f;
 };
 
-} // namespace bassel::gui
+}
 >>
 
 The renderer evaluates the same modal sum as the synth, but on a 65x33 polar
 grid, then colours the result and rebuilds normals from the height field. There
-is no new physics here: the shapes are M06's Bessel patterns and the angular
-factor is `cos(n(phi - phi_strike))`. The camera and the colormap are display
-choices, not mathematics.
+is no new physics here: the shapes are M06's Bessel patterns and each mode's
+angular factor is `cos(n*phi - mode_angle)`. The camera and the colormap are
+display choices, not mathematics.
+
+Details worth knowing when reading it: the 3D view draws into a render target
+sampled with a point filter (bilinear pulled in the clear colour as a halo at the
+edge); the wireframe is every third ring and every eighth radial line, with the
+rim always drawn because the grid does not divide evenly; the mallet is a felt
+ball, a tapered shaft starting at the top of the ball, and a grip band, lit with
+Blinn-Phong because raylib's default material is unlit; the syahi disc is drawn
+just above the surface at the centre height; and the mesh arrays are raylib
+allocations (freed by `UnloadMesh`) while only the scratch height field is ours.
 
 <<render>>= file: src/gui/render.cpp
 #include "gui/render.hpp"
@@ -4789,8 +4145,8 @@ namespace bassel::gui {
 namespace {
 
 constexpr float kPiF = 3.14159265358979323846f;
-constexpr float kRadius = 10.0f;      // world radius of the head, matches the reference axes
-constexpr float kHeightGain = 1.0f;   // vertical exaggeration of the surface
+constexpr float kRadius = 10.0f;
+constexpr float kHeightGain = 1.0f;
 constexpr int kMaxU = 128;
 constexpr int kMaxV = 64;
 
@@ -4803,8 +4159,6 @@ Rgb lerp_rgb(Rgb a, Rgb b, float t)
     return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
 }
 
-// Diverging map matching the reference image: deep blue below the rest plane,
-// white at rest, pink above.
 Color diverging_colormap(float t)
 {
     static const Rgb white{1.00f, 1.00f, 1.00f};
@@ -4841,8 +4195,6 @@ Camera3D make_camera(const ViewState &view)
     return cam;
 }
 
-// Immediate-mode line so the wireframe and the axes box do not need their own
-// mesh plumbing.
 void line3(Vector3 a, Vector3 b, Color c)
 {
     rlSetTexture(0);
@@ -4853,7 +4205,7 @@ void line3(Vector3 a, Vector3 b, Color c)
     rlEnd();
 }
 
-} // namespace
+}
 
 MembraneRenderer::MembraneRenderer()
 {
@@ -4866,9 +4218,6 @@ void MembraneRenderer::release_gpu()
     if (released_) return;
     released_ = true;
 
-    // Order matters. UploadMesh hands the arrays to raylib, which keeps the
-    // pointers and frees them in UnloadMesh, so the arrays must NOT be deleted
-    // here or it is a double free.
     if (mesh_) {
         Mesh *m = static_cast<Mesh *>(mesh_);
         UnloadMesh(*m);
@@ -4880,9 +4229,6 @@ void MembraneRenderer::release_gpu()
         mesh_ = nullptr;
     }
     if (material_) {
-        // Same trap as PropShader: the material came from LoadMaterialDefault,
-        // so UnloadMaterial would free raylib's shared default texture. Only the
-        // CPU-side struct is ours to delete.
         delete static_cast<Material *>(material_);
         material_ = nullptr;
     }
@@ -4897,24 +4243,18 @@ void MembraneRenderer::release_gpu()
 
 MembraneRenderer::~MembraneRenderer()
 {
-    // If the owner did not call release_gpu() while the context was current we
-    // must not try to unload anything now: the context is gone and touching it
-    // corrupts the heap. Only plain CPU memory is freed here.
     delete[] heights_;
     heights_ = nullptr;
 }
 
 void MembraneRenderer::build_geometry()
 {
-    grid_u_ = kMaxU / 2; // 64 around
-    grid_v_ = 32;        // 32 rings
+    grid_u_ = kMaxU / 2;
+    grid_v_ = 32;
 
     vertex_count_ = static_cast<std::uint32_t>((grid_u_ + 1) * (grid_v_ + 1));
     index_count_ = static_cast<std::uint32_t>(grid_u_ * grid_v_ * 6);
 
-    // raylib takes ownership of these arrays on UploadMesh and frees them with
-    // its own allocator, so they must come from MemAlloc, not new[]. Our own
-    // scratch buffers (heights_) are plain new[] and freed by us.
     positions_ = static_cast<float *>(MemAlloc(vertex_count_ * 3 * sizeof(float)));
     normals_ = static_cast<float *>(MemAlloc(vertex_count_ * 3 * sizeof(float)));
     colors_ = static_cast<unsigned char *>(MemAlloc(vertex_count_ * 4));
@@ -4931,8 +4271,6 @@ void MembraneRenderer::build_geometry()
             const unsigned short i1 = static_cast<unsigned short>(i0 + 1);
             const unsigned short i2 = static_cast<unsigned short>(i0 + grid_u_ + 1);
             const unsigned short i3 = static_cast<unsigned short>(i2 + 1);
-            // Counter-clockwise seen from above, so the default backface culling
-            // keeps the top surface.
             indices_[k++] = i0;
             indices_[k++] = i1;
             indices_[k++] = i2;
@@ -4942,7 +4280,6 @@ void MembraneRenderer::build_geometry()
         }
     }
 
-    // Colour the whole disc as the rest state until the first update.
     for (std::uint32_t i = 0; i < vertex_count_; ++i) {
         colors_[i * 4 + 0] = 255;
         colors_[i * 4 + 1] = 255;
@@ -4960,24 +4297,17 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
 
     blend_.update(snap.energy, dt_seconds);
 
-    // The strike pulse is driven by the snapshot's strike counter, which the
-    // renderer sees change when a note lands. It decays over ~120 ms so the
-    // stick visibly jabs the head on impact instead of teleporting there.
     if (snap.strike_count != last_strike_count_) {
         last_strike_count_ = snap.strike_count;
         strike_pulse_ = 1.0f;
     }
     strike_pulse_ = std::max(0.0f, strike_pulse_ - dt_seconds / 0.12f);
 
-    // Normalise the display by the snapshot energy so a hard hit does not throw
-    // the surface off screen, while soft hits stay visible.
     float norm = 1.0f;
     if (snap.energy > 1e-4f) norm = 1.0f / std::max(0.35f, snap.energy);
 
     float peak = 0.0f;
 
-    // Radial basis for this frame: one row per ring, one column per mode. Without
-    // it every vertex re-evaluates J_n, which is thousands of redundant calls.
     float radial[kMaxV + 1][core::kModeCount];
     for (int v = 0; v <= grid_v_; ++v) {
         const float rho = static_cast<float>(v) / static_cast<float>(grid_v_);
@@ -4998,13 +4328,10 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
                 if (a == 0.0f) continue;
                 const float angular =
                     (md.n == 0) ? 1.0f
-                                : std::cos(static_cast<float>(md.n) * (phi - snap.strike_phi));
+                                : std::cos(static_cast<float>(md.n) * phi - snap.mode_angle[i]);
                 h += a * radial[v][i] * angular;
             }
 
-            // The head is flat at rest: the live displacement is scaled by the
-            // blend, so silence collapses the disc to a plane with no decorative
-            // pattern of its own.
             const int idx = v * (grid_u_ + 1) + u;
             heights_[idx] = h * norm * blend_.live;
             peak = std::max(peak, std::fabs(heights_[idx]));
@@ -5017,10 +4344,6 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
     }
     last_peak_ = peak;
 
-    // Colours from the height, mapped symmetrically about zero so both the positive
-// and negative lobes are visible. A fully raised region is pink and a fully
-// depressed one is blue, with white at the flat rest plane, matching the
-// diverging colormap of the reference plot.
     const float colour_scale = (peak > 1e-5f) ? 1.0f / peak : 0.0f;
     for (std::uint32_t i = 0; i < vertex_count_; ++i) {
         const float t = std::clamp(heights_[i] * colour_scale, -1.0f, 1.0f);
@@ -5031,8 +4354,6 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
         colors_[i * 4 + 3] = 255;
     }
 
-    // Normals by central differences of the height field in cylindrical
-    // coordinates. Cheaper than cross products per triangle and smooth.
     for (int v = 0; v <= grid_v_; ++v) {
         const int va = (v == 0) ? 0 : v - 1;
         const int vb = (v == grid_v_) ? v : v + 1;
@@ -5051,7 +4372,6 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
             const float rho = static_cast<float>(v) / static_cast<float>(grid_v_);
             const float r = std::max(rho * kRadius, 0.02f);
 
-            // d/du and d/dv tangents, including the height components.
             const Vector3 tu{-r * std::sin(phi) * dphi, dh_du * kHeightGain,
                              r * std::cos(phi) * dphi};
             const Vector3 tv{drho * kRadius * std::cos(phi), dh_dv * kHeightGain,
@@ -5082,7 +4402,7 @@ void MembraneRenderer::upload_vertices()
         m->indices = indices_;
         mesh_ = m;
 
-        UploadMesh(m, true); // dynamic: we rewrite the arrays every frame
+        UploadMesh(m, true);
 
         Material *mat = new Material{};
         *mat = LoadMaterialDefault();
@@ -5092,16 +4412,14 @@ void MembraneRenderer::upload_vertices()
     }
 
     Mesh *m = static_cast<Mesh *>(mesh_);
-    // Copy the fresh arrays into the GPU buffers. UpdateMeshBuffer uploads a
-    // range; uploading the whole attribute each frame is what a CPU-driven
-    // surface plot costs.
     UpdateMeshBuffer(*m, 0, positions_, static_cast<int>(vertex_count_ * 3 * sizeof(float)), 0);
     UpdateMeshBuffer(*m, 1, normals_, static_cast<int>(vertex_count_ * 3 * sizeof(float)), 0);
     UpdateMeshBuffer(*m, 2, colors_, static_cast<int>(vertex_count_ * 4 * sizeof(unsigned char)), 0);
 }
 
 unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewState &view,
-                                             const StickPlacement &stick)
+                                             const StickPlacement &stick,
+                                             const StickPlacement &stick2)
 {
     if (!mesh_ || !uploaded_) return 0;
 
@@ -5120,10 +4438,6 @@ unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewS
             delete rt;
             return 0;
         }
-        // The 3D pass is rendered into a texture and then composited. Bilinear sampling
-// at the very edge pulls in the clear colour from outside the render target,
-// which showed as a white halo around the disc, so the target is sampled with a
-// point filter and the composite rect is inset by half a pixel.
         SetTextureFilter(rt->texture, TEXTURE_FILTER_POINT);
         target_ = rt;
         target_w_ = width;
@@ -5142,9 +4456,6 @@ unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewS
     Material *mat = static_cast<Material *>(material_);
     DrawMesh(*m, *mat, MatrixIdentity());
 
-    // Wireframe: every 3rd radial ring and every 8th angular line. The reference
-    // plot looks like a coarse net over a smooth surface, so the lines must be
-    // far enough apart to read as structure rather than as shading.
     const Color wire{24, 24, 28, 190};
     const float lift = 0.015f;
     for (int v = 0; v <= grid_v_; v += 3) {
@@ -5156,8 +4467,6 @@ unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewS
                   wire);
         }
     }
-    // The rim must always be drawn: grid_v_ = 32 is not a multiple of 3, so the
-    // stepped loop above can stop one ring short of the outer edge.
     {
         const int v = grid_v_;
         for (int u = 0; u < grid_u_; ++u) {
@@ -5180,6 +4489,7 @@ unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewS
 
     draw_loading(view, stick);
     draw_stick(view, stick);
+    if (stick2.level > 0.0f) draw_stick(view, stick2);
     draw_axes(view, kRadius);
     EndMode3D();
     EndTextureMode();
@@ -5187,27 +4497,12 @@ unsigned int MembraneRenderer::draw_to_target(int width, int height, const ViewS
     return rt->texture.id;
 }
 
-// Draws the beater: a felt-headed mallet whose tip sits at the strike point on
-// the head, angled by the tilt parameter. The stick's contact point is derived
-// from the same radius and azimuth the synth uses, so what you see is where the
-// head was actually hit.
-//
-// Geometry notes, because the first version looked wrong for three reasons:
-//  - the shaft started at the skin and passed straight through the head, so the
-//    head and shaft read as separate objects instead of one mallet;
-//  - the shaft was a thin 0.13-radius rod, which looks like a pencil;
-//  - the head was a flat white ball with no felt texture.
-// The head is now built first, the shaft starts at the top of the head, and the
-// proportions are a real timpani mallet: a wound felt ball on a tapered wooden
-// shaft with a grip band.
 void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &stick)
 {
     const float angle = stick.azimuth_deg * (kPiF / 180.0f);
     const float rho = std::clamp(stick.radius, 0.0f, 1.0f);
     const float tip_r = rho * kRadius;
 
-    // The head surface height at the strike point, so the mallet meets the skin
-    // rather than floating above or sinking through it.
     const int u_idx = static_cast<int>((angle / (2.0f * kPiF)) * grid_u_ + 0.5f) % grid_u_;
     const int v_idx = std::clamp(static_cast<int>(rho * grid_v_ + 0.5f), 0, grid_v_);
     const int idx = v_idx * (grid_u_ + 1) + u_idx;
@@ -5215,30 +4510,16 @@ void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &s
 
     const Vector3 tip{tip_r * std::cos(angle), surface_y, tip_r * std::sin(angle)};
 
-    // Raised position: height 0 rests the mallet on the skin, 1 lifts it clear.
-    // The total reach stays under the axes box height so it stays in frame.
     const float hover = stick.height * 2.4f;
 
-    // On impact the mallet jabs downward, which is what the strike pulse is for.
     const float jab = strike_pulse_ * 0.40f;
     const float lift = std::max(0.0f, hover - jab);
 
-    // Shaft direction: up from the tip, leaning by the tilt. The lean is applied in
-    // the TANGENTIAL direction, i.e. across the head rather than along the radius.
-    //
-    // This matters for legibility, not just taste. The lean was originally radial,
-    // which at the default azimuth points almost exactly along the camera's view
-    // axis, so a 58-degree tilt still rendered as a vertical stick: the lean was
-    // there but pointing away from the viewer. Leaning across the head puts the
-    // angle in the screen plane, so it reads as an angled stick, and it is also
-    // how a player actually holds a mallet across a drum.
     const float tilt = stick.tilt_deg * (kPiF / 180.0f);
     const float shaft_len = 4.6f;
     const Vector3 tangent{-std::sin(angle), 0.0f, std::cos(angle)};
     const Vector3 lean{tangent.x * std::sin(tilt), std::cos(tilt), tangent.z * std::sin(tilt)};
 
-    // Mallet head: a felt ball sitting on the skin. The shaft starts at the top
-    // of this ball, so the two parts join instead of overlapping.
     const float head_radius = 0.52f;
     const Vector3 contact{tip.x, tip.y + lift, tip.z};
     const Vector3 head_centre{contact.x + lean.x * head_radius, contact.y + lean.y * head_radius,
@@ -5255,14 +4536,9 @@ void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &s
     const Color grip_col{74, 62, 50, 255};
     const Color contact_mark{150, 156, 170, 140};
 
-    // Contact marker on the head, so the strike point is unambiguous even when
-    // the mallet is raised high. Drawn before the lit props, unlit, because it is
-    // a flat annotation on the surface rather than an object.
     DrawCylinderEx(Vector3{tip.x, tip.y + 0.01f, tip.z}, Vector3{tip.x, tip.y + 0.02f, tip.z}, 0.32f,
                    0.32f, 20, contact_mark);
 
-    // The beater is drawn with a Blinn-Phong shader: raylib's default material is
-    // unlit, so without it the mallet collapses to a flat silhouette.
     if (!shader_attempted_) {
         prop_shader_.create();
         shader_attempted_ = true;
@@ -5270,13 +4546,10 @@ void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &s
     const bool lit = prop_shader_.ready();
     if (lit) prop_shader_.begin();
 
-    // Felt head.
     DrawSphereEx(head_centre, head_radius, 14, 18, head_col);
 
-    // Shaft: tapered wood from the top of the head upward.
     DrawCylinderEx(base, top, 0.19f, 0.12f, 14, shaft_col);
 
-    // Grip band near the top, where a player's hand would be on a real mallet.
     const Vector3 grip_a{top.x - lean.x * 0.55f, top.y - lean.y * 0.55f, top.z - lean.z * 0.55f};
     const Vector3 grip_b{top.x - lean.x * 0.28f, top.y - lean.y * 0.28f, top.z - lean.z * 0.28f};
     DrawCylinderEx(grip_a, grip_b, 0.205f, 0.20f, 14, grip_col);
@@ -5286,23 +4559,15 @@ void MembraneRenderer::draw_stick(const ViewState &view, const StickPlacement &s
     (void)view;
 }
 
-// Disc of the loaded patch, drawn just above the skin so it reads as material on
-// the head rather than as a shading artefact. The syahi is what makes a tabla
-// pitched, so showing it is the visual counterpart of the sound.
 void MembraneRenderer::draw_loading(const ViewState &view, const StickPlacement &stick)
 {
     (void)view;
     if (!(stick.load_radius > 0.002f)) return;
 
     const float r = std::clamp(stick.load_radius, 0.0f, 0.98f) * kRadius;
-    // Opaque and dark: the syahi is a black paste, and a translucent disc was
-    // invisible against the wireframe.
     const Color patch{48, 38, 33, 255};
     const Color rim{78, 64, 55, 255};
 
-    // The patch follows the displaced head, so it must be drawn at the height of
-    // the surface under it rather than at a fixed plane, or it floats above the
-    // skin when the head moves.
     const float lift = heights_[0] * kHeightGain + 0.02f;
 
     DrawCylinderEx(Vector3{0.0f, lift, 0.0f}, Vector3{0.0f, lift + 0.014f, 0.0f}, r, r, 56, rim);
@@ -5317,16 +4582,12 @@ void MembraneRenderer::draw_axes(const ViewState &view, float radius)
     const float h = 6.0f;
     const float r = radius;
 
-    // The MATLAB-style back walls: a floor square plus a vertical box, open
-    // toward the camera.
     const Vector3 corners[4] = {
         {-r, -h, -r}, {r, -h, -r}, {r, -h, r}, {-r, -h, r},
     };
     for (int i = 0; i < 4; ++i) line3(corners[i], corners[(i + 1) % 4], box);
     for (int i = 0; i < 4; ++i) line3(corners[i], Vector3{corners[i].x, h, corners[i].z}, box);
 
-    // Ticks along the two ground axes, spaced like the 10 / 0 / -10 in the
-    // reference image.
     for (int i = -1; i <= 1; ++i) {
         const float x = static_cast<float>(i) * r * 0.6f;
         line3(Vector3{x, -h, -r}, Vector3{x, -h, -r + 0.5f}, box);
@@ -5334,7 +4595,6 @@ void MembraneRenderer::draw_axes(const ViewState &view, float radius)
         line3(Vector3{-r, -h, x}, Vector3{-r + 0.5f, -h, x}, box);
         line3(Vector3{r, -h, x}, Vector3{r - 0.5f, -h, x}, box);
     }
-    // Vertical ticks on the back corner.
     for (int i = -1; i <= 1; ++i) {
         const float y = static_cast<float>(i) * h * 0.55f;
         line3(Vector3{-r, y, -r}, Vector3{-r + 0.4f, y, -r}, box);
@@ -5342,17 +4602,10 @@ void MembraneRenderer::draw_axes(const ViewState &view, float radius)
     }
 }
 
-} // namespace bassel::gui
+}
 >>
 
 <<render-2>>= file: src/gui/render.hpp
-// The 3D membrane surface. Builds a triangle mesh from the mode amplitudes and
-// draws it with the MATLAB-style look of the reference image: a diverging
-// blue -> white -> pink colormap, a black wireframe over the surface, and a
-// thin axes box with ticks.
-//
-// This is the only layer that knows about raylib's 3D calls; the header stays
-// raylib-free so callers never collide with windows.h.
 #pragma once
 
 #include "core/synth.hpp"
@@ -5363,32 +4616,27 @@ void MembraneRenderer::draw_axes(const ViewState &view, float radius)
 
 namespace bassel::gui {
 
-// Camera framing, controlled by mouse drag / wheel / shift-drag.
 struct ViewState {
-    float yaw = -0.62f;       // radians, rotation about the vertical axis
-    float pitch = 0.44f;      // radians, elevation above the head plane
-    float zoom = 1.0f;        // >1 = closer
+    float yaw = -0.62f;
+    float pitch = 0.44f;
+    float zoom = 1.0f;
     float pan_x = 0.0f;
     float pan_y = 0.0f;
-    float height_gain = 1.0f; // displacement exaggeration
+    float height_gain = 1.0f;
 
     void reset() { *this = ViewState{}; }
 };
 
-// Where the beater sits, in head coordinates. Derived from the stick parameters
-// and passed straight to the renderer so the drawing and the sound cannot drift
-// apart: the synth strikes at (radius, azimuth) and the stick is drawn there.
 struct StickPlacement {
-    float radius = 0.32f;        // 0 = centre, 1 = rim
-    float azimuth_deg = 90.0f;   // degrees around the head
-    float height = 0.55f;        // 0 = resting on the head, 1 = raised
-    float tilt_deg = 22.0f;      // lean away from vertical
-    float strike_pulse = 0.0f;   // 0..1, animates the stick down on impact
-    float load_radius = 0.0f;    // size of the loaded patch, 0 = unloaded head
+    float radius = 0.32f;
+    float azimuth_deg = 90.0f;
+    float height = 0.55f;
+    float tilt_deg = 22.0f;
+    float strike_pulse = 0.0f;
+    float load_radius = 0.0f;
+    float level = 1.0f;
 };
 
-// Builds the mesh once; the grid and mode table never change, only the heights
-// and colours per frame.
 class MembraneRenderer {
 public:
     MembraneRenderer();
@@ -5397,22 +4645,11 @@ public:
     MembraneRenderer(const MembraneRenderer &) = delete;
     MembraneRenderer &operator=(const MembraneRenderer &) = delete;
 
-    // Recomputes vertex heights, normals and colours from the snapshot.
-    // `dt_seconds` drives the strike animation and the live/idle crossfade.
-    // Must be called with a current GL context (i.e. inside begin/end frame).
     void update(const core::Snapshot &snap, float dt_seconds, const StickPlacement &stick);
 
-    // Renders the shaded surface, the beater, the wireframe and axes into an
-    // offscreen target of the given size, then returns it so the caller can
-    // composite it into the plot rectangle. Returns 0 if the target could not be
-    // created.
     unsigned int draw_to_target(int width, int height, const ViewState &view,
-                                const StickPlacement &stick);
+                                const StickPlacement &stick, const StickPlacement &stick2);
 
-    // Releases every GPU resource (mesh, material, shader, render target).
-    // MUST be called while the GL context is still current: destroying these
-    // from the destructor is a use-after-free, which crashed with heap corruption
-    // because the context had already been closed by then. Safe to call twice.
     void release_gpu();
 
     bool valid() const { return valid_; }
@@ -5423,7 +4660,6 @@ public:
     int vertex_count() const { return static_cast<int>(vertex_count_); }
     int triangle_count() const { return static_cast<int>(index_count_ / 3); }
 
-    // Peak |height| of the last update; used by the GUI for the axis labels.
     float last_peak_height() const { return last_peak_; }
 
 private:
@@ -5436,46 +4672,49 @@ private:
     bool valid_ = false;
     const char *error_ = "";
 
-    int grid_u_ = 96; // around the circumference
-    int grid_v_ = 40; // from centre to rim
+    int grid_u_ = 96;
+    int grid_v_ = 40;
 
     std::uint32_t vertex_count_ = 0;
     std::uint32_t index_count_ = 0;
 
-    // Interleaved copies are unnecessary: raylib wants the classic per-attribute
-    // arrays, which we write directly each frame.
-    float *positions_ = nullptr; // 3 per vertex
-    float *normals_ = nullptr;   // 3 per vertex
-    unsigned char *colors_ = nullptr; // 4 per vertex
-    unsigned short *indices_ = nullptr; // 3 per triangle
+    float *positions_ = nullptr;
+    float *normals_ = nullptr;
+    unsigned char *colors_ = nullptr;
+    unsigned short *indices_ = nullptr;
 
-    float *heights_ = nullptr; // scalar field, 1 per vertex
+    float *heights_ = nullptr;
 
-    void *mesh_ = nullptr;     // raylib Mesh*, hidden to keep this header clean
-    void *material_ = nullptr; // raylib Material*
-    void *target_ = nullptr;   // raylib RenderTexture*
+    void *mesh_ = nullptr;
+    void *material_ = nullptr;
+    void *target_ = nullptr;
     int target_w_ = 0;
     int target_h_ = 0;
     bool uploaded_ = false;
 
     float last_peak_ = 0.0f;
 
-    // Live/idle crossfade. The head is flat at rest, so the blend only decides
-    // how strongly the live displacement is drawn; there is no decorative
-    // pattern any more.
     DisplayBlend blend_{};
-    float strike_pulse_ = 0.0f; // 0..1, drives the stick's downward jab
-    std::uint32_t last_strike_count_ = 0; // detects a new strike in the snapshot
+    float strike_pulse_ = 0.0f;
+    std::uint32_t last_strike_count_ = 0;
 
-    // Lit shader for the beater. raylib's default material is unlit, so without
-    // this the mallet renders as a flat silhouette.
     PropShader prop_shader_;
     bool shader_attempted_ = false;
     bool released_ = false;
 };
 
-} // namespace bassel::gui
+}
 >>
+
+### Layout and hit testing (ui.cpp, ui.hpp)
+
+This file is pure geometry: where the plot, panel, tabs, preset list, piano keys
+and parameter slots go for a given window size, and which of them the pointer is
+over. It holds no raylib state, which is why it is unit-tested without a window.
+The layout stacks fixed bands (tabs, plot, panel, preset bar, keybed) and gives
+the plot the remaining space; the parameter slots wrap to two rows when there
+are more than twelve. No mathematics lives here - the shapes it positions are
+drawn from M06 elsewhere - and SPEC.md section 5 is the rendering contract.
 
 <<ui>>= file: src/gui/ui.cpp
 #include "gui/ui.hpp"
@@ -5486,19 +4725,13 @@ private:
 namespace bassel::gui {
 namespace {
 
-// Semitone offsets of the white keys within an octave.
 constexpr int kWhiteSemitones[7] = {0, 2, 4, 5, 7, 9, 11};
-// For each white key in an octave, the semitone of the black key to its right,
-// or -1 when there is none (E and B).
 constexpr int kSharpAfter[7] = {1, 3, -1, 6, 8, 10, -1};
 
-} // namespace
+}
 
 void UiLayout::compute(float width, float height)
 {
-    // Stacked bands from the bottom up: keybed, preset bar, control panel, plot.
-    // The plot absorbs all remaining space so the instrument stays playable at any
-    // window size.
     const float margin = 10.0f;
     const float keybed_h = std::clamp(height * 0.15f, 58.0f, 96.0f);
     const float panel_h = std::clamp(height * 0.17f, 84.0f, 120.0f);
@@ -5508,7 +4741,6 @@ void UiLayout::compute(float width, float height)
     preset_bar = UiRect{margin, keybed.y - preset_h - margin, width - 2.0f * margin, preset_h};
     panel = UiRect{margin, preset_bar.y - panel_h - margin, width - 2.0f * margin, panel_h};
 
-    // Tab strip above the plot.
     const float tab_h = 26.0f;
     tabs = UiRect{margin, margin, width - 2.0f * margin, tab_h};
     plot = UiRect{margin, tabs.y + tabs.h + 6.0f, width - 2.0f * margin,
@@ -5521,8 +4753,6 @@ void UiLayout::compute(float width, float height)
         tab_x += w + 4.0f;
     }
 
-    // Parameter slots. Up to a dozen fit in one row; more are split into two
-    // rows so the labels stay readable at the minimum window width.
     const float pad = 6.0f;
     const int rows = (kSlots > 12) ? 2 : 1;
     const int per_row = (kSlots + rows - 1) / rows;
@@ -5539,13 +4769,9 @@ void UiLayout::compute(float width, float height)
 
     reset_view = UiRect{plot.x + plot.w - 92.0f, plot.y + 10.0f, 82.0f, 26.0f};
 
-    // Toggle for the top-down panel, pinned to the top-right of the plot area.
     disc_toggle = UiRect{plot.x + plot.w - 150.0f, plot.y + 4.0f, 140.0f, 20.0f};
-    // Second toggle, beside the first.
     scale_toggle = UiRect{plot.x + plot.w - 292.0f, plot.y + 4.0f, 138.0f, 20.0f};
 
-    // Piano: white keys split the keybed evenly, black keys overlap their
-    // neighbours and sit on top.
     const float white_w = keybed.w / static_cast<float>(kWhiteKeyCount);
     for (int i = 0; i < kWhiteKeyCount; ++i)
         white_key[i] = UiRect{keybed.x + white_w * static_cast<float>(i), keybed.y, white_w,
@@ -5570,7 +4796,6 @@ int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int
     if (count <= 0 || capacity <= 0) return 0;
     const int n = std::min(count, capacity);
 
-    // Closed state: one field spanning a sensible width on the left of the bar.
     constexpr float kPad = 3.0f;
     const float field_w = std::clamp(layout.preset_bar.w * 0.32f, 150.0f, 280.0f);
 
@@ -5583,14 +4808,11 @@ int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int
     layout.preset_rows = n;
 
     if (!open) {
-        // Zero-height list so hit tests and drawing both treat it as closed.
         layout.preset_list = UiRect{layout.preset_field.x, layout.preset_field.y, field_w, 0.0f};
         for (int i = 0; i < capacity; ++i) layout.preset_item[i] = UiRect{};
         return 0;
     }
 
-    // Open: a column of rows anchored above the field, growing upward so it stays
-    // inside the plot area rather than running off the bottom of the window.
     const float list_h = layout.preset_row_h * static_cast<float>(n);
     const float list_y = layout.preset_field.y - list_h - 2.0f;
     layout.preset_list = UiRect{layout.preset_field.x, std::max(layout.plot.y, list_y), field_w,
@@ -5669,8 +4891,6 @@ int ui_key_at(const UiLayout &layout, float x, float y)
 
 int computer_key_offset(int key_code)
 {
-    // raylib key codes for the physical keys, mapped like a piano:
-    //   A W S E D F T G Y H U J K O L P  ->  C C# D D# E F F# G G# A A# B C D E
     switch (key_code) {
     case 65: return 0;
     case 87: return 1;
@@ -5692,12 +4912,10 @@ int computer_key_offset(int key_code)
     }
 }
 
-} // namespace bassel::gui
+}
 >>
 
 <<ui-2>>= file: src/gui/ui.hpp
-// Immediate-mode widget geometry and hit testing. Kept raylib-free so it can be
-// unit tested with synthetic input rather than a real window.
 #pragma once
 
 #include "core/params.hpp"
@@ -5716,105 +4934,78 @@ struct UiRect {
     }
 };
 
-// A dropdown for the instrument presets. Replaces the button row: twelve buttons
-// were cramped and clipped the long names, and the list will grow as more drums
-// are modelled.
 inline constexpr int kPresetCapacity = 32;
 
-// On-screen piano. Two octaves starting at the drum's lowest useful note.
-inline constexpr int kWhiteKeyCount = 15;  // C .. C over two octaves
+inline constexpr int kWhiteKeyCount = 15;
 inline constexpr int kOctavesShown = 2;
-inline constexpr int kLowestNote = 24;     // C1
+inline constexpr int kLowestNote = 24;
 
-// Layout geometry for the whole editor, computed from the window size. Kept
-// separate from drawing so hit tests and visuals cannot drift apart.
 struct UiLayout {
     static constexpr int kSlots = static_cast<int>(core::ParamId::Count);
 
-    UiRect plot;                 // the 3D viewport or 2D plot
-    UiRect tabs;                 // tab strip above the plot
-    UiRect tab_button[2];        // Membrane, Bessel
-    UiRect panel;                // control strip in the middle
-    UiRect preset_bar;           // instrument selector above the panel
-    UiRect preset_field;         // the closed dropdown (always visible)
-    UiRect preset_list;          // the open list, zero-height when closed
-    UiRect preset_item[kPresetCapacity]; // one row per preset when open
+    UiRect plot;
+    UiRect tabs;
+    UiRect tab_button[2];
+    UiRect panel;
+    UiRect preset_bar;
+    UiRect preset_field;
+    UiRect preset_list;
+    UiRect preset_item[kPresetCapacity];
     float preset_row_h = 0.0f;
     int preset_rows = 0;
-    UiRect keybed;               // the piano along the bottom
-    UiRect slot[kSlots];         // one per parameter, left to right
-    UiRect reset_view;           // small "reset camera" button
-    UiRect disc_toggle;          // "show sum / strongest mode" on the Bessel tab
-    UiRect scale_toggle;         // "full shape / real level" for the radial curves
+    UiRect keybed;
+    UiRect slot[kSlots];
+    UiRect reset_view;
+    UiRect disc_toggle;
+    UiRect scale_toggle;
     UiRect white_key[kWhiteKeyCount];
-    UiRect black_key[kWhiteKeyCount]; // .w == 0 when the slot has no black key
+    UiRect black_key[kWhiteKeyCount];
     float scale = 1.0f;
 
     void compute(float width, float height);
 };
 
-// Which control is under the pointer, and whether a drag is in progress.
 struct UiState {
-    int active_slot = -1;      // parameter being dragged, or -1
+    int active_slot = -1;
     int hover_slot = -1;
     double drag_start_norm = 0.0;
     float drag_start_y = 0.0f;
     bool reset_hovered = false;
-    int hover_key = -1;       // MIDI note under the pointer, or -1
+    int hover_key = -1;
 };
 
-// Maps a vertical drag to a normalised value change. Sensitivity is in
-// normalised units per pixel; up increases. Shared by the GUI and tests.
 double ui_drag_to_normalised(double start_norm, float start_y, float current_y, float height);
 
-// Hit test: returns the slot index under (x, y), or -1.
 int ui_slot_at(const UiLayout &layout, float x, float y);
 
-// MIDI note under (x, y) on the keybed, or -1. Black keys win over white ones
-// because they are drawn on top.
 int ui_key_at(const UiLayout &layout, float x, float y);
 
-// MIDI note for the index-th white key.
 int ui_white_key_note(int index);
 
-// Semitone offset of the index-th white key from C.
 int ui_white_key_semitone(int index);
 
-// True when the index-th white-key position is followed by a black key, and the
-// semitone offset of that black key.
 bool ui_white_key_has_sharp(int index, int *sharp_semitone);
 
-// Computer-keyboard mapping: the note offset from the current base note for a
-// raylib key code, or -1 when the key is not part of the layout. The layout
-// follows a piano: A W S E D F T G Y H U J K O L P.
 int computer_key_offset(int key_code);
 
-// Number of tabs in the view area.
 inline constexpr int kTabCount = 2;
 inline constexpr const char *kTabTitles[kTabCount] = {"Membrane", "Bessel"};
 
-// Hit test for the tab strip: returns the tab index under (x, y), or -1.
 int ui_tab_at(const UiLayout &layout, float x, float y);
 
-// Lays out the preset dropdown. `open` controls whether the list has height.
-// The list opens *upward* because the field sits directly above the piano, so a
-// downward list would be clipped by the bottom of the window.
 int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int capacity,
                       bool open);
 
-// Hit test for the closed dropdown field. Returns true when (x,y) is on it.
 bool ui_preset_field_at(const UiLayout &layout, float x, float y);
 
-// Hit test for the open list: returns the preset index under (x, y), or -1.
 int ui_preset_at(const UiLayout &layout, int count, float x, float y);
 
-} // namespace bassel::gui
+}
 >>
 
 <<w32_host>>= file: src/gui/w32_host.cpp
 #include "gui/platform.hpp"
 
-// The only translation unit allowed to include windows.h in the GUI layer.
 #include <windows.h>
 
 #include <cstdio>
@@ -5828,7 +5019,6 @@ struct HostWindowImpl {
     bool owned = false;
 };
 
-// Convert the opaque handle to the real struct.
 HostWindowImpl *impl(HostWindow *w) { return reinterpret_cast<HostWindowImpl *>(w); }
 
 const char *kFloatingClass = "BasselFloatingWindow";
@@ -5837,11 +5027,10 @@ LRESULT CALLBACK floating_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_CLOSE:
-        // Hiding rather than destroying keeps the HWND valid for a reopen.
         ShowWindow(hwnd, SW_HIDE);
         return 0;
     case WM_ERASEBKGND:
-        return 1; // the GL surface paints everything
+        return 1;
     default:
         break;
     }
@@ -5864,7 +5053,7 @@ void register_floating_class()
     registered = true;
 }
 
-} // namespace
+}
 
 HostWindow *adopt_parent(void *hwnd)
 {
@@ -5973,18 +5162,12 @@ void set_visible(void *raylib_window, bool visible)
     ShowWindow(static_cast<HWND>(raylib_window), visible ? SW_SHOW : SW_HIDE);
 }
 
-} // namespace bassel::gui::platform
+}
 >>
 
 ## Platform shim
 
 <<glfw_iat_shim>>= file: src/platform/glfw_iat_shim.cpp
-// Auto-generated by tools/gen_glfw_shim.ps1 - do not edit.
-//
-// libraylib.a was built against glfw3's *import* library, so every GLFW call
-// goes through an IAT slot named __imp_glfw*. Linking the static libglfw3.a
-// cannot satisfy those slots. We define them here, pointing at the real
-// static functions, which removes the glfw3.dll runtime dependency.
 
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3.h>
@@ -6074,14 +5257,23 @@ single-producer ring and reads display state through a seqlock. No `math_dsp`
 module covers concurrency; `SPEC.md` section 3.3 is the architecture, and M01 is
 the only course touchpoint (audio is a stream of samples).
 
+### The plugin boundary (plugin.cpp)
+
+This is the CLAP surface and the only file that includes `clap/clap.h`. It is
+systems code, not mathematics: host lifecycle, parameter events, state, GUI
+negotiation, and the handoff between the host main thread and the audio thread.
+
+The rule is one-way communication in both directions. The main thread (GUI,
+parameter flush, state load) never writes the `Synth`; it pushes events into a
+single-producer/single-consumer ring that the audio thread drains at the top of
+`process()`. The audio thread publishes display state back through a seqlock.
+Parameter changes are echoed to the host as CLAP output events. Saved state is
+versioned (`BASSEL01`, `02`, `03`): parameters were only ever appended, so an
+older blob is read as a prefix of the current value list and the missing ones
+take their defaults. `SPEC.md` 3.3 documents the architecture. No `math_dsp` module covers concurrency; M01 is the
+only course touchpoint (audio is a stream of samples).
+
 <<plugin>>= file: src/plugin/plugin.cpp
-// bassel - a CLAP instrument.
-//
-// One plugin instance owns one Synth (audio thread) and at most one Gui (main
-// thread). The audio thread publishes display state through a seqlock; the GUI
-// reads it and never touches the Synth directly.
-//
-// This is the only file that includes clap/clap.h.
 #include <clap/clap.h>
 
 #include "core/log.hpp"
@@ -6122,9 +5314,6 @@ const clap_plugin_descriptor_t kDescriptor = {
                      CLAP_PLUGIN_FEATURE_STEREO, nullptr},
 };
 
-// ---------------------------------------------------------------------------
-// Per-instance state
-// ---------------------------------------------------------------------------
 
 struct Plugin {
     clap_plugin_t plugin{};
@@ -6132,25 +5321,19 @@ struct Plugin {
 
     bassel::core::Synth synth;
 
-    // GUI, main thread only.
     bassel::gui::Gui *gui = nullptr;
     bool gui_requested = false;
 
-    // Events from the GUI (main thread) to the audio thread. This is a proper
-    // single-producer/single-consumer ring: the producer advances `head`, the
-    // consumer advances `tail`, so neither can erase the other's work. The old
-    // shared counter could lose a parameter change that arrived while the audio
-    // thread was draining.
     struct PendingEvent {
         enum class Kind : int { Param, NoteOn, NoteOff, Choke, GestureBegin, GestureEnd };
         Kind kind = Kind::Param;
-        int id = 0;       // parameter id, or MIDI note for note events
-        float value = 0;  // physical parameter value, or velocity
+        int id = 0;
+        float value = 0;
     };
     struct EventQueue {
-        static constexpr int kCapacity = 256; // power of two
-        std::atomic<int> head{0};             // written only by the producer
-        std::atomic<int> tail{0};             // written only by the consumer
+        static constexpr int kCapacity = 256;
+        std::atomic<int> head{0};
+        std::atomic<int> tail{0};
         PendingEvent event[kCapacity];
     } pending;
 
@@ -6158,7 +5341,7 @@ struct Plugin {
     {
         const int head = pending.head.load(std::memory_order_relaxed);
         const int tail = pending.tail.load(std::memory_order_acquire);
-        if (head - tail >= EventQueue::kCapacity) return false; // full: drop newest
+        if (head - tail >= EventQueue::kCapacity) return false;
         pending.event[head & (EventQueue::kCapacity - 1)] = e;
         pending.head.store(head + 1, std::memory_order_release);
         return true;
@@ -6174,10 +5357,8 @@ struct Plugin {
         return true;
     }
 
-    // Latency reported to the host.
     std::uint32_t latency = 0;
 
-    // Thread checks, fetched in init().
     const clap_host_thread_check_t *host_thread_check = nullptr;
     const clap_host_log_t *host_log = nullptr;
     const clap_host_params_t *host_params = nullptr;
@@ -6190,21 +5371,14 @@ struct Plugin {
     bool gui_floating = false;
     void *gui_parent = nullptr;
 
-    // Cached normalised parameter values, so param_get can answer without
-    // touching the audio thread's Synth (which is not safe from the main thread
-    // if it is being processed). Updated by the plugin whenever a change is
-    // applied, which keeps the GUI in step.
     std::atomic<float> norm_values[kParamCount]{};
 
-    // True once activate() has run.
     bool activated = false;
     double sample_rate = 48000.0;
 };
 
 Plugin *self(const clap_plugin_t *p) { return static_cast<Plugin *>(p->plugin_data); }
 
-// Applies a parameter on the audio thread (or before audio starts). This is the
-// only place that writes the Synth's parameter array.
 void apply_param(Plugin *pl, ParamId id, double value)
 {
     const int i = static_cast<int>(id);
@@ -6215,15 +5389,10 @@ void apply_param(Plugin *pl, ParamId id, double value)
         static_cast<float>(bassel::core::param_to_normalised(id, value)),
         std::memory_order_relaxed);
 
-    // A loading change needs the (non-real-time) solver, so ask the host for a
-    // main-thread callback. The audio thread must never run the solve itself.
     if ((id == ParamId::LoadRadius || id == ParamId::LoadDensity) && pl->host)
         pl->host->request_callback(pl->host);
 }
 
-// Records a parameter change made on the main thread. The mirror is updated
-// immediately, because the widget must follow the pointer, but the audio thread
-// owns the actual Synth write.
 void queue_param(Plugin *pl, ParamId id, double value)
 {
     const int i = static_cast<int>(id);
@@ -6240,9 +5409,6 @@ void queue_param(Plugin *pl, ParamId id, double value)
     pl->push_event(e);
 }
 
-// ---------------------------------------------------------------------------
-// Audio ports: no input, one stereo output.
-// ---------------------------------------------------------------------------
 
 std::uint32_t audio_ports_count(const clap_plugin_t *, bool is_input) { return is_input ? 0 : 1; }
 
@@ -6261,9 +5427,6 @@ bool audio_ports_get(const clap_plugin_t *, std::uint32_t index, bool is_input,
 
 const clap_plugin_audio_ports_t kAudioPorts = {audio_ports_count, audio_ports_get};
 
-// ---------------------------------------------------------------------------
-// Note ports: one note input, CLAP dialect.
-// ---------------------------------------------------------------------------
 
 std::uint32_t note_ports_count(const clap_plugin_t *, bool is_input) { return is_input ? 1 : 0; }
 
@@ -6281,9 +5444,6 @@ bool note_ports_get(const clap_plugin_t *, std::uint32_t index, bool is_input,
 
 const clap_plugin_note_ports_t kNotePorts = {note_ports_count, note_ports_get};
 
-// ---------------------------------------------------------------------------
-// Params
-// ---------------------------------------------------------------------------
 
 std::uint32_t params_count(const clap_plugin_t *) { return static_cast<std::uint32_t>(kParamCount); }
 
@@ -6345,7 +5505,6 @@ void params_flush(const clap_plugin_t *plugin, const clap_input_events_t *in,
         if (!hdr || hdr->space_id != CLAP_CORE_EVENT_SPACE_ID) continue;
         if (hdr->type == CLAP_EVENT_PARAM_VALUE) {
             const auto *ev = reinterpret_cast<const clap_event_param_value_t *>(hdr);
-            // flush runs on the main thread, so the Synth write must be queued.
             queue_param(pl, static_cast<ParamId>(ev->param_id), ev->value);
         }
     }
@@ -6356,12 +5515,7 @@ const clap_plugin_params_t kParams = {params_count,         params_get_info,
                                       params_get_value,     params_value_to_text,
                                       params_text_to_value, params_flush};
 
-// ---------------------------------------------------------------------------
-// State: a small versioned blob of parameter values.
-// ---------------------------------------------------------------------------
 
-// Version 2 appended Wires; version 3 appended H2 Pitch and Coupling. Older
-// blobs are still accepted: a parameter missing from one takes its default.
 constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '3'};
 constexpr char kStateMagicV2[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '2'};
 constexpr char kStateMagicV1[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '1'};
@@ -6399,15 +5553,12 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
 
     std::uint32_t count = 0;
     std::memcpy(&count, header + 8, 4);
-    // v1 had 12 parameters, v2 had 13, v3 has kParamCount. Parameters were only
-    // ever appended, so an older blob is a prefix of the current value list.
     const std::uint32_t expected =
         v1 ? static_cast<std::uint32_t>(kParamCount - 3)
            : (v2 ? static_cast<std::uint32_t>(kParamCount - 2)
                  : static_cast<std::uint32_t>(kParamCount));
     if (count != expected) return false;
 
-    // Defaults first: an older blob has no values for the appended parameters.
     double values[kParamCount];
     for (int i = 0; i < kParamCount; ++i) {
         const ParamInfo *info = param_info(static_cast<ParamId>(i));
@@ -6425,17 +5576,11 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
 
 const clap_plugin_state_t kState = {state_save, state_load};
 
-// ---------------------------------------------------------------------------
-// Latency
-// ---------------------------------------------------------------------------
 
 std::uint32_t latency_get(const clap_plugin_t *plugin) { return self(plugin)->latency; }
 
 const clap_plugin_latency_t kLatency = {latency_get};
 
-// ---------------------------------------------------------------------------
-// GUI
-// ---------------------------------------------------------------------------
 
 double gui_param_get(void *user, ParamId id)
 {
@@ -6451,8 +5596,6 @@ void gui_param_changed(void *user, ParamId id, double normalised)
     const int i = static_cast<int>(id);
     if (i < 0 || i >= kParamCount) return;
 
-    // The mirror updates immediately so the widget follows the pointer; the
-    // audio thread applies the value and reports it back to the host.
     const double value = bassel::core::param_from_normalised(id, normalised);
     pl->norm_values[i].store(static_cast<float>(normalised), std::memory_order_relaxed);
 
@@ -6492,9 +5635,6 @@ void gui_closed(void *user)
     (void)user;
 }
 
-// A note struck from the GUI's piano. Queued exactly like a host note, because
-// strike() rewrites every modal state: calling it from the main thread while the
-// audio thread is inside process() is a data race, not a rare torn read.
 void gui_note_on(void *user, int midi_note, float velocity)
 {
     auto *pl = static_cast<Plugin *>(user);
@@ -6512,8 +5652,6 @@ void gui_note_on(void *user, int midi_note, float velocity)
 
 void gui_note_off(void *user, int)
 {
-    // A struck head rings on; the release only matters for the on-screen key
-    // colour. Choking is the explicit gesture, queued like any other event.
     (void)user;
 }
 
@@ -6525,8 +5663,6 @@ void gui_choke(void *user)
     pl->push_event(e);
 }
 
-// Loading shown by the selector, derived from the parameter mirror rather than
-// from the Synth, which the main thread must not touch while audio runs.
 bassel::core::Loading gui_loading(Plugin *pl)
 {
     bassel::core::Loading l;
@@ -6541,9 +5677,6 @@ bassel::core::Loading gui_loading(Plugin *pl)
     return l;
 }
 
-// Applies a preset from the GUI's instrument selector. Presets are parameter
-// bundles, so every value goes through the same queue as a slider move; the
-// audio thread owns the Synth.
 void gui_apply_preset(void *user, int index)
 {
     auto *pl = static_cast<Plugin *>(user);
@@ -6594,8 +5727,6 @@ bool gui_create(const clap_plugin_t *plugin, const char *, bool is_floating)
     Plugin *pl = self(plugin);
     if (pl->gui) return true;
 
-    // In embedded mode the host hands us its window through set_parent(); we
-    // create the GL window first and adopt the parent when it arrives.
     auto *gui = new bassel::gui::Gui();
     bassel::gui::HostCallbacks cb{};
     cb.user = pl;
@@ -6612,7 +5743,6 @@ bool gui_create(const clap_plugin_t *plugin, const char *, bool is_floating)
     cb.preset_index = gui_preset_index;
     cb.instrument_name = gui_instrument_name;
 
-    // Floating GUIs own their window, so there is no parent to adopt.
     void *parent = nullptr;
     pl->gui_floating = is_floating;
     pl->gui_parent = nullptr;
@@ -6665,8 +5795,6 @@ bool gui_get_resize_hints(const clap_plugin_t *, clap_gui_resize_hints_t *hints)
 bool gui_adjust_size(const clap_plugin_t *, std::uint32_t *w, std::uint32_t *h)
 {
     if (!w || !h) return false;
-    // The layout clamps to a minimum; report what we will actually use so the
-    // host can size the frame to match.
     if (*w < 560) *w = 560;
     if (*h < 380) *h = 380;
     return true;
@@ -6687,8 +5815,6 @@ bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *window)
     if (std::strcmp(window->api, CLAP_WINDOW_API_WIN32) != 0) return false;
 
     pl->gui_parent = window->win32;
-    // The GUI was created before the host gave us a window, so the raylib
-    // window is currently a floating one. Re-parent it in place.
     if (!pl->gui->attach_to_parent(window->win32)) {
         bassel::core::log::warn("plugin: set_parent failed");
         return false;
@@ -6707,7 +5833,6 @@ bool gui_show(const clap_plugin_t *plugin)
     pl->gui->set_visible(true);
     pl->gui_requested = true;
 
-    // Start a 60 Hz timer that renders on the main thread.
     if (pl->host_timer && pl->timer_id == CLAP_INVALID_ID) {
         if (pl->host_timer->register_timer(pl->host, 16, &pl->timer_id)) {
             pl->timer_active = true;
@@ -6740,9 +5865,6 @@ const clap_plugin_gui_t kGui = {
     gui_suggest_title,    gui_show,              gui_hide,
 };
 
-// ---------------------------------------------------------------------------
-// Timer: drives one GUI frame from the host's main-thread timer.
-// ---------------------------------------------------------------------------
 
 bool timer_on(const clap_plugin_t *plugin, std::uint32_t ms)
 {
@@ -6764,8 +5886,6 @@ void timer_off(const clap_plugin_t *plugin)
 void timer_callback(const clap_plugin_t *plugin, clap_id)
 {
     Plugin *pl = self(plugin);
-    // Loading changes are solved here, on the main thread. The audio thread
-    // only adopts the published table.
     if (pl->synth.solve_needed()) pl->synth.solve_loading();
     if (!pl->gui || !pl->gui_requested) return;
     pl->gui->render_frame();
@@ -6773,9 +5893,6 @@ void timer_callback(const clap_plugin_t *plugin, clap_id)
 
 const clap_plugin_timer_support_t kTimerSupport = {timer_callback};
 
-// ---------------------------------------------------------------------------
-// Lifecycle
-// ---------------------------------------------------------------------------
 
 bool plugin_init(const clap_plugin_t *plugin)
 {
@@ -6841,8 +5958,6 @@ void handle_event(Plugin *pl, const clap_event_header_t *hdr)
     switch (hdr->type) {
     case CLAP_EVENT_NOTE_ON: {
         const auto *ev = reinterpret_cast<const clap_event_note_t *>(hdr);
-        // A note sets the head's tuning, so the plugin plays melodies as well as
-        // single hits.
         const double hz = bassel::core::midi_note_to_hz(ev->key < 0 ? 36 : ev->key);
         pl->synth.set_tuning_hz(hz);
         pl->norm_values[static_cast<int>(ParamId::Tune)].store(
@@ -6852,12 +5967,10 @@ void handle_event(Plugin *pl, const clap_event_header_t *hdr)
     }
     case CLAP_EVENT_NOTE_OFF:
     case CLAP_EVENT_NOTE_CHOKE:
-        // The head rings freely after release; choke is the explicit hand mute.
         if (hdr->type == CLAP_EVENT_NOTE_CHOKE) pl->synth.choke();
         break;
     case CLAP_EVENT_PARAM_VALUE: {
         const auto *ev = reinterpret_cast<const clap_event_param_value_t *>(hdr);
-        // This already runs on the audio thread, so no queue is needed.
         apply_param(pl, static_cast<ParamId>(ev->param_id), ev->value);
         break;
     }
@@ -6871,9 +5984,6 @@ void handle_event(Plugin *pl, const clap_event_header_t *hdr)
     }
 }
 
-// Reports a parameter change made by the GUI back to the host. The event is
-// queued on the audio thread's output list, which is the CLAP way to keep
-// automation and the generic UI in sync without rescanning every frame.
 void emit_param_event(const clap_output_events_t *out, int id, double value)
 {
     if (!out) return;
@@ -6908,8 +6018,6 @@ clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_proce
 {
     Plugin *pl = self(plugin);
 
-    // Drain GUI events queued since the last block. The queue is SPSC, so
-    // nothing the GUI pushes during this drain can be lost.
     const clap_output_events_t *out_events = process->out_events;
     Plugin::PendingEvent ev;
     while (pl->pop_event(ev)) {
@@ -6939,7 +6047,6 @@ clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_proce
     const std::uint32_t frames = process->frames_count;
     const std::uint32_t nev = process->in_events ? process->in_events->size(process->in_events) : 0;
 
-    // Split the block at note boundaries so a strike lands on the right sample.
     std::uint32_t next_ev = 0;
     std::uint32_t ev_frame = 0;
     if (nev > 0) {
@@ -6964,7 +6071,6 @@ clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_proce
         }
     }
 
-    // Duplicate to the right channel.
     if (process->audio_outputs[0].channel_count >= 2) {
         std::memcpy(process->audio_outputs[0].data32[1], process->audio_outputs[0].data32[0],
                     sizeof(float) * frames);
@@ -6988,11 +6094,7 @@ const void *plugin_get_extension(const clap_plugin_t *, const char *id)
 void plugin_on_main_thread(const clap_plugin_t *plugin)
 {
     Plugin *pl = self(plugin);
-    // The audio thread requested this callback after a loading change, so this
-    // is where the solver runs.
     if (pl->synth.solve_needed()) pl->synth.solve_loading();
-    // Frame rendering is driven by the timer extension; this path only renders
-    // when the host has no timer support at all.
     if (pl->gui && pl->gui_requested && !pl->host_timer) pl->gui->render_frame();
 }
 
@@ -7019,9 +6121,6 @@ clap_plugin_t *create_plugin(const clap_host_t *host)
     return &pl->plugin;
 }
 
-// ---------------------------------------------------------------------------
-// Factory and entry
-// ---------------------------------------------------------------------------
 
 std::uint32_t factory_count(const clap_plugin_factory_t *) { return 1; }
 
@@ -7054,11 +6153,8 @@ const void *entry_get_factory(const char *id)
     return nullptr;
 }
 
-} // namespace bassel_plugin
+}
 
-// The single exported symbol, at global scope. `extern` is required: a
-// namespace-scope const object defaults to internal linkage in C++, which
-// dllexport rejects.
 CLAP_EXPORT extern const clap_plugin_entry_t clap_entry = {
     CLAP_VERSION_INIT,
     bassel_plugin::entry_init,
@@ -7082,7 +6178,6 @@ int main()
 {
     int fails = 0;
 
-    // Known zeros of J0..J4, m = 1..3 (Abramowitz & Stegun table 9.5).
     const double expect[5][4] = {
         /* J0 */ {2.404825557695773, 5.520078110286311, 8.653727912911013},
         /* J1 */ {3.831705970207512, 7.015586669815619, 10.173468135068677},
@@ -7102,9 +6197,6 @@ int main()
         }
     }
 
-    // J_n at sample points against closed forms / reference values.
-    // Signs verified independently: J3 is negative between j(3,1)=6.3802 and
-    // j(3,2)=9.7610, so J3(8) < 0.
     struct Ref { int n; double x; double want; } refs[] = {
         {0, 1.0, 0.765197686557967},
         {0, 10.0, -0.245935764451348},
@@ -7123,15 +6215,11 @@ int main()
                     ok ? "ok" : "FAIL");
     }
 
-    // Parity and origin behaviour.
     if (std::fabs(bessel_j(0, 0.0) - 1.0) > 0) { ++fails; std::printf("J0(0) FAIL\n"); }
     if (std::fabs(bessel_j(3, 0.0)) > 0) { ++fails; std::printf("J3(0) FAIL\n"); }
     if (std::fabs(bessel_j(1, -2.0) + bessel_j(1, 2.0)) > 1e-15) { ++fails; std::printf("odd parity FAIL\n"); }
     if (std::fabs(bessel_j(2, -2.0) - bessel_j(2, 2.0)) > 1e-15) { ++fails; std::printf("even parity FAIL\n"); }
 
-    // Every zero must actually be a root. The residual can only be driven to
-    // machine precision measured in the local slope, so scale the tolerance by
-    // |J_n'(z)|, which is O(sqrt(n)) for these orders.
     for (int n = 0; n <= 8; ++n)
         for (int m = 1; m <= 6; ++m) {
             const double z = bessel_zero(n, m);
@@ -7145,7 +6233,6 @@ int main()
             }
         }
 
-    // Zeros must be strictly increasing in m and in n.
     for (int n = 0; n <= 8; ++n)
         for (int m = 2; m <= 6; ++m)
             if (!(bessel_zero(n, m) > bessel_zero(n, m - 1))) { ++fails; std::printf("monotonic m FAIL\n"); }
@@ -7156,8 +6243,6 @@ int main()
 >>
 
 <<test_display>>= file: tests/test_display.cpp
-// Tests for the live/idle crossfade that decides whether the surface shows the
-// ringing head or the resting reference pattern.
 #include "gui/display.hpp"
 
 #include <cmath>
@@ -7177,18 +6262,16 @@ void check(bool ok, const char *what, double detail = 0.0)
     }
 }
 constexpr float kDt = 1.0f / 60.0f;
-} // namespace
+}
 
 int main()
 {
     std::printf("blend targets\n");
     {
-        // A loud head must drive the display fully live.
         DisplayBlend b;
         for (int i = 0; i < 200; ++i) b.update(0.5f, kDt);
         check(b.live > 0.99f, "loud energy is fully live", b.live);
 
-        // Silence must settle to the idle pattern.
         DisplayBlend c;
         for (int i = 0; i < 400; ++i) c.update(0.0f, kDt);
         check(c.live < 0.01f, "silence is fully idle", c.live);
@@ -7196,13 +6279,11 @@ int main()
 
     std::printf("hysteresis band\n");
     {
-        // Inside the band the blend must be partial, not snapping to either end.
         DisplayBlend b;
         const float mid = 0.5f * (kLiveEnergyHigh + kLiveEnergyLow);
         for (int i = 0; i < 400; ++i) b.update(mid, kDt);
         check(b.live > 0.2f && b.live < 0.8f, "mid-band energy is a partial blend", b.live);
 
-        // Energy just inside the top of the band should read as mostly live.
         DisplayBlend hi;
         for (int i = 0; i < 400; ++i) hi.update(kLiveEnergyHigh * 0.999f, kDt);
         check(hi.live > b.live, "higher energy blends further toward live", hi.live - b.live);
@@ -7210,13 +6291,10 @@ int main()
 
     std::printf("no snapping\n");
     {
-        // A single frame must not jump the whole way: the crossfade exists so a
-        // note dying out does not visibly cut to the idle pattern.
         DisplayBlend b;
         b.update(1.0f, kDt);
         check(b.live < 0.5f, "one frame moves only part way", b.live);
 
-        // And the transition must complete in a reasonable time (under 1 s).
         for (int i = 0; i < 60; ++i) b.update(1.0f, kDt);
         check(b.live > 0.95f, "settles within one second", b.live);
     }
@@ -7238,16 +6316,6 @@ int main()
 >>
 
 <<test_loading>>= file: tests/test_loading.cpp
-// Tests for the loaded-membrane solver.
-//
-// Only two checks actually matter, because everything else follows from them:
-//
-//  1. With no loading the solver must reduce EXACTLY to the Bessel zeros. The
-//     outer region is integrated from the inner solution, so in the unloaded case
-//     that integral is J_n(k rho) at every step and the rim value is J_n(k). If
-//     this fails, the integrator or the wave-speed relation is wrong.
-//  2. With tabla-like loading the partials must collapse towards a harmonic
-//     series. That is the documented acoustics and the entire musical point.
 #include "core/bessel.hpp"
 #include "core/loading.hpp"
 
@@ -7270,7 +6338,6 @@ void check(bool ok, const char *what, double detail = 0.0)
     }
 }
 
-// Mean relative distance of the first `count` ratios from 1,2,3,...
 double harmonic_error(const double *ratios, int count)
 {
     double err = 0.0;
@@ -7281,14 +6348,12 @@ double harmonic_error(const double *ratios, int count)
     }
     return n > 0 ? err / static_cast<double>(n) : 1e9;
 }
-} // namespace
+}
 
 int main()
 {
     std::printf("unloaded limit\n");
     {
-        // A patch of the same density as the skin is physically a no-op, so the
-        // general composite path must not change the answer either.
         Loading same;
         same.density_ratio = 1.0;
         same.load_radius = 0.5;
@@ -7298,14 +6363,12 @@ int main()
         check(na > 0 && std::fabs(a[0].k - bessel_zero(0, 1)) < 1e-8,
               "equal-density patch reproduces j(0,1)", a[0].k);
 
-        Loading none; // density_ratio 1, load_radius 0
+        Loading none;
         bool matches = true;
         int total = 0;
         for (int n = 0; n <= 4; ++n) {
             LoadedMode modes[6];
             const int got = solve_loaded_modes(n, none, 6, 20.0, modes);
-            // Higher orders have fewer zeros below k_max, so compare what was
-            // returned rather than demanding a fixed count.
             if (got <= 0) matches = false;
             for (int i = 0; i < got; ++i) {
                 total++;
@@ -7317,8 +6380,6 @@ int main()
 
     std::printf("loading lowers the pitch\n");
     {
-        // Adding mass to a membrane can only lower its frequencies. Backwards
-        // wave-speed algebra would raise them, which is the mistake to catch.
         const double j01 = bessel_zero(0, 1);
         bool all_lower = true;
         for (double sigma : {2.0, 4.0, 8.0, 16.0}) {
@@ -7364,9 +6425,6 @@ int main()
         loaded_partial_ratios(none, 4, 3, unloaded, &n_unloaded);
         check(n_unloaded >= 5, "unloaded head has partials", n_unloaded);
 
-        // Sweep the loading and keep the most harmonic result. The exact optimum
-        // is a parameter the user will dial in; the test's job is to prove the
-        // model CAN produce a harmonic set, which is what makes a tabla possible.
         double best_ratios[16];
         int best_count = 0;
         double best_error = 1e9;
@@ -7407,8 +6465,6 @@ int main()
         for (int i = 0; i < std::min(best_count, 5); ++i) std::printf("%.3f ", best_ratios[i]);
         std::printf("\n");
 
-        // The most harmonic set must actually approach 1:2:3, not merely be
-        // "less bad" than the unloaded head.
         const double second = best_ratios[1];
         std::snprintf(buf, sizeof(buf), "second partial approaches 2x (%.3f)", second);
         check(second > 1.7 && second < 2.4, buf, second);
@@ -7422,8 +6478,6 @@ int main()
 
     std::printf("continuity\n");
     {
-        // Sweeping the density must move the pitch smoothly. A solver that jumps
-        // between branches would put audible steps in the instrument.
         Loading load;
         load.load_radius = 0.5;
         double prev = 0.0;
@@ -7440,9 +6494,6 @@ int main()
 
     std::printf("parameter-space sweep\n");
     {
-        // Deterministic pseudo-random loading points across the full range.
-        // This is the property the old fixed search bound violated: every point
-        // must yield a complete, finite, strictly ascending ratio list.
         std::uint32_t seed = 0x12345678u;
         auto next01 = [&seed] {
             seed = seed * 1664525u + 1013904223u;
@@ -7499,7 +6550,6 @@ int main()
         check(nn == np && nn > 0 && std::fabs(neg[0].k - pos[0].k) < 1e-9,
               "negative order matches positive");
 
-        // A tiny patch must barely change anything.
         Loading tiny;
         tiny.density_ratio = 32.0;
         tiny.load_radius = 0.01;
@@ -7513,7 +6563,6 @@ int main()
 >>
 
 <<test_membrane>>= file: tests/test_membrane.cpp
-// Membrane geometry tests: radial basis, normalisation and excitation pattern.
 #include "core/bessel.hpp"
 #include "core/membrane.hpp"
 
@@ -7533,7 +6582,7 @@ void check(bool ok, const char *what, double detail = 0.0)
         std::printf("  ok   %s\n", what);
     }
 }
-} // namespace
+}
 
 int main()
 {
@@ -7556,7 +6605,6 @@ int main()
 
     std::printf("radial basis\n");
     {
-        // Clamped at the rim: every mode is zero there.
         for (int n = 0; n <= 4; ++n)
             for (int m = 1; m <= 3; ++m) {
                 const double v = radial_shape(n, m, 1.0);
@@ -7565,7 +6613,6 @@ int main()
                 check(std::fabs(v) < 1e-12, buf, v);
             }
 
-        // Normalised: the peak magnitude over the head is 1.
         for (int n = 0; n <= 4; ++n)
             for (int m = 1; m <= 3; ++m) {
                 double peak = 0.0;
@@ -7576,7 +6623,6 @@ int main()
                 check(std::fabs(peak - 1.0) < 1e-3, buf, peak);
             }
 
-        // The fundamental is largest at the centre and monotonic on the way out.
         bool monotonic = true;
         double prev = radial_shape(0, 1, 0.0);
         for (int i = 1; i <= 100; ++i) {
@@ -7590,7 +6636,6 @@ int main()
 
     std::printf("strike excitation\n");
     {
-        // A centre strike must excite only n = 0 modes: J_n(0) = 0 for n > 0.
         for (int n = 1; n <= 4; ++n)
             for (int m = 1; m <= 3; ++m) {
                 const double e = strike_excitation(n, m, 0.0);
@@ -7599,12 +6644,10 @@ int main()
                 check(std::fabs(e) < 1e-12, buf, e);
             }
 
-        // The n = 0, m = 1 mode is excited hardest from the centre.
         const double centre = std::fabs(strike_excitation(0, 1, 0.0));
         const double near_rim = std::fabs(strike_excitation(0, 1, 0.95));
         check(centre > near_rim, "fundamental weakest when struck at the rim", near_rim);
 
-        // A rim strike must excite angular modes.
         double angular = 0.0;
         for (int n = 1; n <= 4; ++n) angular += std::fabs(strike_excitation(n, 1, 0.85));
         check(angular > 0.1, "rim strike excites angular modes", angular);
@@ -7614,14 +6657,12 @@ int main()
     {
         const ModeTable &t = mode_table();
         double amps[kModeCount] = {};
-        amps[0] = 1.0; // fundamental only
-        // Fundamental is axisymmetric: displacement cannot depend on phi.
+        amps[0] = 1.0;
         const double a = displacement_at(t, amps, 0.5, 0.0, 0.0);
         const double b = displacement_at(t, amps, 0.5, 1.234, 0.777);
         check(std::fabs(a - b) < 1e-12, "fundamental is axisymmetric", a - b);
         check(std::fabs(displacement_at(t, amps, 1.0, 0.0, 0.0)) < 1e-12, "rim displacement is zero");
 
-        // An angular mode must rotate with the strike azimuth.
         amps[0] = 0.0;
         for (int i = 0; i < kModeCount; ++i)
             if (t.modes[i].n == 2 && t.modes[i].m == 1) amps[i] = 1.0;
@@ -7636,7 +6677,6 @@ int main()
 >>
 
 <<test_params>>= file: tests/test_params.cpp
-// Parameter model tests: range mapping, text formatting and note naming.
 #include "core/params.hpp"
 
 #include <cmath>
@@ -7657,7 +6697,7 @@ void check(bool ok, const char *what, const char *detail = "")
         std::printf("  ok   %s %s\n", what, detail);
     }
 }
-} // namespace
+}
 
 int main()
 {
@@ -7725,8 +6765,6 @@ int main()
     std::printf("cents\n");
     {
         check(std::fabs(hz_to_cents_off(440.0)) < 1e-9, "A4 is 0 cents off");
-        // Deliberately not 50 cents: that is exactly halfway between two
-        // semitones, where the nearest-note mapping is ambiguous by definition.
         const double sharp = 440.0 * std::pow(2.0, 25.0 / 1200.0);
         check(std::fabs(hz_to_cents_off(sharp) - 25.0) < 0.01, "quarter-semitone up is +25 cents");
         const double flat = 440.0 * std::pow(2.0, -25.0 / 1200.0);
@@ -7746,8 +6784,6 @@ int main()
 >>
 
 <<test_plot2d>>= file: tests/test_plot2d.cpp
-// Tests for the Bessel tab: live radial mode shapes and their amplitude
-// mapping. Drawing itself needs a GL context and is not tested here.
 #include "core/membrane.hpp"
 #include "core/synth.hpp"
 #include "gui/plot2d.hpp"
@@ -7769,14 +6805,12 @@ void check(bool ok, const char *what, double detail = 0.0)
         std::printf("  ok   %s\n", what);
     }
 }
-} // namespace
+}
 
 int main()
 {
     std::printf("family colours\n");
     {
-        // Modes sharing an angular order must share a colour, and different
-        // orders must differ, otherwise the legend is a lie.
         bool same_within = true;
         for (int n = 0; n <= bassel::core::kMaxN; ++n)
             for (int m = 1; m <= bassel::core::kMaxM; ++m)
@@ -7789,7 +6823,6 @@ int main()
                 if (mode_colour(a) == mode_colour(b)) distinct = false;
         check(distinct, "adjacent families are distinguishable");
 
-        // Out-of-range orders must not read past the table.
         const unsigned int a = mode_colour(-1);
         const unsigned int b = mode_colour(1000);
         check(a != 0 || b != 0, "extreme orders are handled without crashing");
@@ -7800,7 +6833,6 @@ int main()
         constexpr int kN = 200;
         float buf[kN];
 
-        // A real mode vanishes at the rim, and the sampled curve must too.
         for (int m = 1; m <= 3; ++m) {
             const int n = sample_mode_shape(0, m, 1.0, kN, buf);
             char label[64];
@@ -7808,15 +6840,12 @@ int main()
             check(n == kN && std::fabs(buf[kN - 1]) < 1e-6f, label, buf[kN - 1]);
         }
 
-        // The fundamental peaks at the centre with value 1.
         sample_mode_shape(0, 1, 1.0, kN, buf);
         check(std::fabs(buf[0] - 1.0f) < 1e-6f, "fundamental is 1 at the centre", buf[0]);
 
-        // An angular mode is zero at the centre.
         sample_mode_shape(2, 1, 1.0, kN, buf);
         check(std::fabs(buf[0]) < 1e-6f, "n=2 mode is 0 at the centre", buf[0]);
 
-        // Gain scales linearly, which is what the amplitude animation relies on.
         float unit[kN];
         float half[kN];
         sample_mode_shape(1, 1, 1.0, kN, unit);
@@ -7826,7 +6855,6 @@ int main()
             if (std::fabs(half[i] - unit[i] * 0.5f) > 1e-6f) linear = false;
         check(linear, "gain scales the curve linearly");
 
-        // Zero gain is silence, not a flat line of junk.
         sample_mode_shape(3, 2, 0.0, kN, buf);
         bool zeroed = true;
         for (int i = 0; i < kN; ++i)
@@ -7839,7 +6867,6 @@ int main()
 
     std::printf("ghost shapes\n");
     {
-        // The ghost is the unit-amplitude shape, so it must match gain = 1.
         constexpr int kN = 128;
         float live[kN];
         float ghost[kN];
@@ -7853,9 +6880,6 @@ int main()
 
     std::printf("display gain\n");
     {
-        // Full envelope maps to full height. The sign comes from the
-        // instantaneous displacement; the magnitude comes from the envelope, so
-        // the curve does not flicker as the displacement crosses zero.
         check(std::fabs(display_gain(1.0f, kDisplayReference) - 1.0f) < 1e-6f,
               "reference envelope is full height");
         check(std::fabs(display_gain(-1.0f, kDisplayReference) + 1.0f) < 1e-6f,
@@ -7866,8 +6890,6 @@ int main()
               "quarter envelope is quarter height");
         check(display_gain(0.0f, 0.0f) == 0.0f, "zero envelope is zero");
 
-        // The crossfade stability property: as the displacement oscillates but
-        // the envelope holds, the drawn magnitude must not change.
         bool stable = true;
         for (int i = 0; i < 32; ++i) {
             const float disp = std::sin(static_cast<float>(i) * 0.7f) * 0.5f;
@@ -7876,14 +6898,10 @@ int main()
         }
         check(stable, "gain magnitude is stable while the mode oscillates");
 
-        // The decay must be visible: a quieter envelope must draw a shorter curve.
-        // Normalising by the frame peak instead of a constant made the plot
-        // scale-invariant, which is why the tab looked frozen.
         const float loud = std::fabs(display_gain(0.0f, kDisplayReference));
         const float quiet = std::fabs(display_gain(0.0f, kDisplayReference * 0.1f));
         check(loud > quiet * 5.0f, "a decayed mode draws much shorter", loud / (quiet + 1e-9f));
 
-        // Clamped, so a mode louder than the reference cannot overflow the plot.
         check(std::fabs(display_gain(5.0f, kDisplayReference * 9.0f)) <= 1.0f,
               "gain is clamped to 1");
 
@@ -7902,9 +6920,6 @@ int main()
 
     std::printf("live data drives the curves\n");
     {
-        // End to end: strike, let it ring, and confirm the snapshot amplitudes
-        // produce non-trivial gains for several modes. This is what makes the
-        // tab animate rather than sit still.
         bassel::core::Synth synth;
         synth.set_sample_rate(48000.0);
         synth.set_param(bassel::core::ParamId::StrikeRadius, 0.5);
@@ -7926,7 +6941,6 @@ int main()
             if (std::fabs(display_gain(snap.amplitude[i], snap.envelope[i])) > 0.01f) ++visible;
         check(visible >= 5, "several modes are visible at once", visible);
 
-        // After a long decay the curves must fall back to nearly flat.
         bassel::core::Synth quiet;
         quiet.set_sample_rate(48000.0);
         quiet.set_param(bassel::core::ParamId::Decay, 0.05);
@@ -7952,9 +6966,6 @@ int main()
 >>
 
 <<test_presets>>= file: tests/test_presets.cpp
-// Tests for instrument presets: that each one is well-formed, that applying it
-// actually moves the synth onto a different acoustic regime, and that the tabla
-// family is measurably more harmonic than the unloaded drums.
 #include "core/loading.hpp"
 #include "core/params.hpp"
 #include "core/presets.hpp"
@@ -7992,7 +7003,6 @@ double harmonic_error(const double *ratios, int count)
     return n > 0 ? err / static_cast<double>(n) : 1e9;
 }
 
-// How harmonic the partials of a preset are.
 double preset_harmonicity(const Preset &p)
 {
     Loading l;
@@ -8003,7 +7013,7 @@ double preset_harmonicity(const Preset &p)
     loaded_partial_ratios(l, 4, 3, ratios, &count);
     return harmonic_error(ratios, count);
 }
-} // namespace
+}
 
 int main()
 {
@@ -8023,9 +7033,6 @@ int main()
         check(all_valid, "every preset has name, family and notes");
         check(names_unique, "preset names are unique");
 
-        // Every preset's values must be inside the parameter ranges, otherwise
-        // applying it would silently clamp and the instrument would not match its
-        // label.
         bool in_range = true;
         for (int i = 0; i < preset_count(); ++i) {
             const Preset &p = presets()[i];
@@ -8054,8 +7061,6 @@ int main()
 
     std::printf("acoustic regimes differ\n");
     {
-        // The whole point of the loading model: pitched drums must be measurably
-        // more harmonic than unloaded ones. This is what makes a tabla a tabla.
         const Preset *tabla = preset_by_name("Tabla Dayan");
         const Preset *timpani = preset_by_name("Timpani");
         check(tabla != nullptr && timpani != nullptr, "the two extremes exist");
@@ -8068,8 +7073,6 @@ int main()
                           e_tabla, e_timpani);
             check(e_tabla < e_timpani * 0.7, buf, e_tabla);
 
-            // And the tabla's second partial must approach the octave, which is
-            // the audible difference: a tabla has a pitch, a timpani does not.
             Loading l;
             l.load_radius = tabla->load_radius;
             l.density_ratio = tabla->load_density;
@@ -8091,13 +7094,10 @@ int main()
         check(std::fabs(s.param(ParamId::LoadDensity) - 60.0) < 1e-9, "loading density applied");
         check(std::fabs(s.param(ParamId::Tune) - 146.8) < 1e-6, "tuning applied");
 
-        // Unknown preset must be rejected and change nothing.
         const double before = s.param(ParamId::Tune);
         check(!s.apply_preset("Not A Drum"), "unknown preset rejected");
         check(std::fabs(s.param(ParamId::Tune) - before) < 1e-12, "rejected preset changes nothing");
 
-        // Two different presets must produce different audio, otherwise the
-        // selector is cosmetic.
         auto render_preset = [](const char *name) {
             Synth synth;
             synth.set_sample_rate(48000.0);
@@ -8122,8 +7122,6 @@ int main()
 
     std::printf("loading parameters reach the synth\n");
     {
-        // Setting the two loading parameters by hand must be equivalent to the
-        // preset that uses the same numbers, i.e. no hidden state.
         Synth a;
         a.set_sample_rate(48000.0);
         a.apply_preset("Tabla Dayan");
@@ -8138,8 +7136,6 @@ int main()
         check(std::fabs(la.load_radius - lb.load_radius) < 1e-12, "radius matches");
         check(std::fabs(la.density_ratio - lb.density_ratio) < 1e-12, "density matches");
 
-        // Unloading must restore plain membrane behaviour: the fundamental stays
-        // the same but the partial ratios go back to inharmonic.
         Synth plain;
         plain.set_sample_rate(48000.0);
         plain.set_param(ParamId::LoadRadius, 0.0);
@@ -8160,19 +7156,13 @@ int main()
             check(std::strcmp(presets()[idx].name, "Tabla Dayan") == 0, "matched the dayan",
                   idx);
 
-        Loading none; // unloaded
+        Loading none;
         const int plain = preset_index_for_loading(none);
         check(plain >= 0, "unloaded head matches an unloaded preset", plain);
     }
 
     std::printf("all presets are Bessel-derived\n");
     {
-        // Regression: the solver used a fixed search bound of k_max = 14, but the
-        // 24 modes the synth uses span k from 2.40 to 18.98. Every preset silently
-        // lost its top modes and the caller filled the gaps with unloaded Bessel
-        // ratios, which are SMALLER than the solver's, so the mode list came out
-        // of frequency order. The symptom was a scrambled inharmonic tail on the
-        // loaded presets.
         bool every_preset_complete = true;
         bool every_preset_ascending = true;
 
@@ -8196,8 +7186,6 @@ int main()
         check(every_preset_complete, "every preset yields a full mode set");
         check(every_preset_ascending, "every preset's partials ascend");
 
-        // And every preset's ratios must actually differ from the unloaded set
-        // where it claims to be loaded, i.e. the Bessel solver is doing the work.
         double plain[64];
         int plain_count = 0;
         Loading none;
@@ -8228,13 +7216,6 @@ int main()
 
     std::printf("top-down disc composition\n");
     {
-        // The Bessel tab plots two things: the radial profile (functions of rho)
-        // and a top-down disc (functions of rho AND phi). The disc needs the
-        // angular term, which the radial profiles cannot carry.
-        //
-        // These assertions pin the property that distinguishes the two disc modes:
-        // a summed surface is dominated by the axial fundamental and is nearly
-        // rotationally symmetric, while a single n>0 mode is not.
         bassel::core::Synth s;
         s.set_sample_rate(48000.0);
         s.apply_preset("Tabla Dayan");
@@ -8249,25 +7230,18 @@ int main()
 
         const bassel::core::ModeTable &table = bassel::core::mode_table();
 
-        // Which mode is strongest, by envelope?
         int strongest = 0;
         for (int i = 1; i < bassel::core::kModeCount; ++i)
             if (snap.envelope[i] > snap.envelope[strongest]) strongest = i;
 
-        // Right after a strike the axial fundamental should dominate; if it did
-        // not, the instrument would not sound like a drum.
         check(table.modes[strongest].n == 0, "the axial fundamental dominates after a strike",
               table.modes[strongest].n);
 
-        // Angular modes must still be present, otherwise "Loudest" would always
-        // show a featureless dome and the disc would be pointless.
         double angular_energy = 0.0;
         for (int i = 0; i < bassel::core::kModeCount; ++i)
             if (table.modes[i].n > 0) angular_energy += snap.envelope[i];
         check(angular_energy > 0.01, "angular modes are excited", angular_energy);
 
-        // The angular term itself must be genuinely angular: cos(n phi) at n=1
-        // must change sign across the disc. This is what makes a nodal diameter.
         const float a0 = std::cos(1.0f * 0.0f);
         const float api = std::cos(1.0f * 3.14159265f);
         check(a0 > 0.9f && api < -0.9f, "n=1 angular term has a nodal diameter");
@@ -8275,20 +7249,10 @@ int main()
 
     std::printf("strike phase signs\n");
     {
-        // Regression, and a physics bug rather than a cosmetic one: the synth used
-        // fabs(strike_excitation(...)), discarding the sign of J_n(j_nm rho_s). That
-        // made every mode start in phase, which collapses the modal sum into a
-        // featureless dome -- and meant displays that derive a sign from the
-        // oscillating displacement strobed between polarity states every frame.
-        //
-        // Two properties must hold: the signs must not all be equal, and they must be
-        // STABLE over time (phase_sign is fixed at the strike; amplitude is not).
         bassel::core::Synth s;
         s.set_sample_rate(48000.0);
         s.set_param(bassel::core::ParamId::LoadRadius, 0.0);
         s.set_param(bassel::core::ParamId::LoadDensity, 1.0);
-        // Strike between the zeros of adjacent radial modes, where the excitation
-        // really does change sign.
         s.set_param(bassel::core::ParamId::StrikeRadius, 0.75);
         s.strike(1.0);
 
@@ -8308,7 +7272,6 @@ int main()
         std::snprintf(buf2, sizeof(buf2), "signs are mixed (+%d / -%d)", pos, neg);
         check(pos > 0 && neg > 0, buf2, pos - neg);
 
-        // Stability: sign must not change as the note rings.
         bool stable = true;
         float first[bassel::core::kModeCount];
         for (int i = 0; i < bassel::core::kModeCount; ++i) first[i] = snap.phase_sign[i];
@@ -8320,8 +7283,6 @@ int main()
         }
         check(stable, "phase sign is stable for the life of the note");
 
-        // And the instantaneous amplitude sign must NOT be stable -- that is the
-        // whole reason displays cannot use it.
         bool amplitude_flips = false;
         float amp0 = snap.amplitude[0];
         for (int f = 0; f < 40; ++f) {
@@ -8334,13 +7295,6 @@ int main()
 
     std::printf("curve legibility\n");
     {
-        // The reported bug: at any instant most curves were visually flat, because
-        // height was scaled by amplitude and the fundamental dominated. Measured on
-        // Tabla Dayan, 18 of 24 curves were under 15% of the tallest -- so the tab
-        // appeared to show only a handful of curves.
-        //
-        // The fix separates "what shape is this mode" (height) from "how loud is it"
-        // (opacity). In Normalised mode every audible mode must draw at full height.
         bassel::core::Synth s;
         s.set_sample_rate(48000.0);
         s.apply_preset("Tabla Dayan");
@@ -8361,14 +7315,8 @@ int main()
             const float level = snap.envelope[i] / loudest_env;
             if (level >= 0.002f) ++audible;
         }
-        // A floor, not a target. After the loaded-ratio damping fix (LIMITATIONS
-        // 2.2) high partials decay faster and 15 of 24 modes sit within 0.2% of
-        // the loudest after 32 ms. What this protects is the normalised view not
-        // being dominated by a handful of curves.
         check(audible >= 12, "most modes are audible at once", audible);
 
-        // In amplitude mode (the old behaviour) most of them were tiny. Confirm the
-        // problem is real so the test documents why the toggle exists.
         int flat = 0;
         for (int i = 0; i < bassel::core::kModeCount; ++i) {
             const float g = std::fabs(bassel::gui::display_gain(snap.amplitude[i], snap.envelope[i]));
@@ -8379,8 +7327,6 @@ int main()
 
     std::printf("all presets render\n");
     {
-        // Every preset must produce finite, non-silent, non-clipping output. A
-        // preset that blows up would be shipped as-is otherwise.
         Synth s;
         s.set_sample_rate(48000.0);
         bool all_ok = true;
@@ -8412,7 +7358,6 @@ int main()
 >>
 
 <<test_synth>>= file: tests/test_synth.cpp
-// Synth behaviour tests: stability, tuning accuracy, decay, and strike response.
 #include "core/membrane.hpp"
 #include "core/params.hpp"
 #include "core/presets.hpp"
@@ -8441,7 +7386,6 @@ void check(bool ok, const char *what, double detail = 0.0)
     }
 }
 
-// Goertzel magnitude of `freq` in `x`.
 double goertzel(const std::vector<float> &x, double freq, double sr)
 {
     const double w = 2.0 * kPi * freq / sr;
@@ -8457,8 +7401,6 @@ double goertzel(const std::vector<float> &x, double freq, double sr)
     return std::sqrt(re * re + im * im);
 }
 
-// Fine-grained peak search around an expected frequency: returns the offset in
-// cents of the true spectral peak.
 double peak_cents_off(const std::vector<float> &x, double expected, double sr)
 {
     double best_f = expected;
@@ -8501,31 +7443,23 @@ double rms_range(const std::vector<float> &x, std::size_t from, std::size_t to)
     return std::sqrt(sum / static_cast<double>(std::max<std::size_t>(1, to - from)));
 }
 
-// Spectral baseline for one preset: 24 log-spaced Goertzel bands from 40 Hz to
-// 8 kHz, each in dB relative to that row's strongest band. Stored rather than
-// recomputed so a timbre regression fails the suite. Bands are intentionally
-// coarse: the point is to survive honest retuning and catch a wrong partial set,
-// not to pin samples.
-//
-// Regenerate after a deliberate timbre change by running the suite and pasting
-// the printed rows.
 constexpr int kBandCount = 24;
 constexpr double kFingerprint[12][kBandCount] = {
-    {-37.092, -34.238, -31.279, -27.723, -23.321, -17.195, 0.000, -18.608, -29.215, -13.027, -28.660, -16.636, -33.697, -33.195, -38.299, -32.194, -47.211, -40.514, -38.773, -41.318, -39.658, -50.994, -45.651, -35.849}, // Tabla Dayan
-    {-32.670, -31.573, -28.412, 0.000, -12.463, -24.588, -12.652, -14.474, -22.307, -20.573, -17.727, -26.359, -24.769, -33.813, -36.766, -38.314, -42.981, -52.148, -46.490, -48.529, -46.984, -58.447, -52.486, -43.853}, // Tabla Bayan
-    {-40.010, -40.237, -38.618, -32.485, -30.068, -22.035, -17.130, -30.313, 0.000, -29.785, -21.187, -32.184, -24.066, -38.860, -26.597, -30.471, -34.211, -35.630, -33.493, -36.645, -26.786, -28.893, -31.765, -63.458}, // Mridangam
-    {-49.011, -47.132, -44.746, -41.241, -37.373, -33.740, -28.028, 0.000, -27.592, -38.510, -44.928, -29.647, -31.028, -41.300, -27.981, -40.825, -44.990, -54.865, -46.846, -49.930, -46.965, -56.141, -53.359, -41.737}, // Ghatam
-    {-31.108, -28.168, -24.810, -20.466, -13.896, 0.000, -14.665, -22.838, -35.195, -19.417, -22.785, -23.736, -25.701, -35.129, -28.650, -26.350, -36.761, -32.787, -34.357, -38.262, -25.174, -26.067, -30.588, -38.906}, // Dholak
-    {-21.136, -16.520, -6.591, 0.000, -12.959, -3.580, -7.335, -18.132, -13.365, -19.671, -22.017, -22.845, -23.028, -31.109, -32.065, -27.757, -38.588, -35.605, -34.389, -38.691, -27.505, -29.338, -33.376, -33.006}, // Dhol
-    {-29.571, -30.972, -28.563, -25.730, -21.604, -19.078, -13.603, -9.300, 0.000, -6.718, -17.451, -10.600, -8.733, -13.447, -15.790, -15.515, -20.169, -14.074, -21.010, -37.605, -8.739, -12.117, -17.498, -19.362}, // Kanjira
-    {-39.324, -35.921, -32.005, -26.588, 0.000, -20.221, -29.812, -46.537, -27.269, -40.200, -33.072, -29.846, -36.000, -37.769, -45.427, -40.310, -47.302, -56.528, -48.679, -51.809, -48.699, -57.593, -55.123, -43.346}, // Thavil
-    {-16.744, -15.224, -10.247, 0.000, -17.821, -3.320, -1.835, -14.244, -14.665, -15.218, -4.599, -4.499, -18.222, -22.864, -25.716, -26.891, -30.006, -34.948, -34.451, -36.193, -36.196, -43.489, -40.793, -36.286}, // Timpani
-    {-16.540, 0.000, -13.013, -5.664, -12.165, -13.010, -16.771, -17.280, -26.181, -21.207, -20.235, -22.454, -24.974, -29.968, -32.371, -31.114, -36.317, -46.798, -38.657, -40.908, -38.942, -50.069, -44.799, -35.011}, // Bass Drum
-    {-38.124, -38.854, -36.380, -33.597, -29.630, -26.779, -18.273, 0.000, -21.857, -10.443, -28.003, -25.607, -21.451, -39.315, -21.048, -27.151, -25.796, -20.434, -30.371, -35.140, -16.162, -19.089, -25.702, -23.552}, // Snare Drum
-    {-38.330, -35.002, -31.202, -26.018, 0.000, -21.853, -12.561, -30.101, -25.918, -25.057, -32.543, -30.220, -39.040, -35.459, -40.246, -39.616, -45.201, -56.107, -47.497, -49.928, -47.718, -58.515, -53.727, -43.426}, // Frame Drum
+    {-37.092, -34.238, -31.279, -27.723, -23.321, -17.195, 0.000, -18.608, -29.215, -13.027, -28.660, -16.636, -33.697, -33.195, -38.299, -32.194, -47.211, -40.514, -38.773, -41.318, -39.658, -50.994, -45.651, -35.849},
+    {-32.670, -31.573, -28.412, 0.000, -12.463, -24.588, -12.652, -14.474, -22.307, -20.573, -17.727, -26.359, -24.769, -33.813, -36.766, -38.314, -42.981, -52.148, -46.490, -48.529, -46.984, -58.447, -52.486, -43.853},
+    {-40.010, -40.237, -38.618, -32.485, -30.068, -22.035, -17.130, -30.313, 0.000, -29.785, -21.187, -32.184, -24.066, -38.860, -26.597, -30.471, -34.211, -35.630, -33.493, -36.645, -26.786, -28.893, -31.765, -63.458},
+    {-49.011, -47.132, -44.746, -41.241, -37.373, -33.740, -28.028, 0.000, -27.592, -38.510, -44.928, -29.647, -31.028, -41.300, -27.981, -40.825, -44.990, -54.865, -46.846, -49.930, -46.965, -56.141, -53.359, -41.737},
+    {-31.108, -28.168, -24.810, -20.466, -13.896, 0.000, -14.665, -22.838, -35.195, -19.417, -22.785, -23.736, -25.701, -35.129, -28.650, -26.350, -36.761, -32.787, -34.357, -38.262, -25.174, -26.067, -30.588, -38.906},
+    {-21.136, -16.520, -6.591, 0.000, -12.959, -3.580, -7.335, -18.132, -13.365, -19.671, -22.017, -22.845, -23.028, -31.109, -32.065, -27.757, -38.588, -35.605, -34.389, -38.691, -27.505, -29.338, -33.376, -33.006},
+    {-29.571, -30.972, -28.563, -25.730, -21.604, -19.078, -13.603, -9.300, 0.000, -6.718, -17.451, -10.600, -8.733, -13.447, -15.790, -15.515, -20.169, -14.074, -21.010, -37.605, -8.739, -12.117, -17.498, -19.362},
+    {-39.324, -35.921, -32.005, -26.588, 0.000, -20.221, -29.812, -46.537, -27.269, -40.200, -33.072, -29.846, -36.000, -37.769, -45.427, -40.310, -47.302, -56.528, -48.679, -51.809, -48.699, -57.593, -55.123, -43.346},
+    {-16.744, -15.224, -10.247, 0.000, -17.821, -3.320, -1.835, -14.244, -14.665, -15.218, -4.599, -4.499, -18.222, -22.864, -25.716, -26.891, -30.006, -34.948, -34.451, -36.193, -36.196, -43.489, -40.793, -36.286},
+    {-16.540, 0.000, -13.013, -5.664, -12.165, -13.010, -16.771, -17.280, -26.181, -21.207, -20.235, -22.454, -24.974, -29.968, -32.371, -31.114, -36.317, -46.798, -38.657, -40.908, -38.942, -50.069, -44.799, -35.011},
+    {-38.124, -38.854, -36.380, -33.597, -29.630, -26.779, -18.273, 0.000, -21.857, -10.443, -28.003, -25.607, -21.451, -39.315, -21.048, -27.151, -25.796, -20.434, -30.371, -35.140, -16.162, -19.089, -25.702, -23.552},
+    {-38.330, -35.002, -31.202, -26.018, 0.000, -21.853, -12.561, -30.101, -25.918, -25.057, -32.543, -30.220, -39.040, -35.459, -40.246, -39.616, -45.201, -56.107, -47.497, -49.928, -47.718, -58.515, -53.727, -43.426},
 };
 
-} // namespace
+}
 
 int main()
 {
@@ -8535,8 +7469,6 @@ int main()
     {
         const ModeTable &t = mode_table();
         check(t.ratio_min == 1.0, "fundamental ratio is 1", t.ratio_min);
-        // The first three ratios of a circular membrane are 1, 1.593, 2.135
-        // (j11/j01, j21/j01). These are the classic inharmonic partials.
         char buf[64];
         std::snprintf(buf, sizeof(buf), "second partial ~1.593 (got %.4f)", t.modes[1].ratio);
         check(std::fabs(t.modes[1].ratio - 1.5933) < 0.01, buf, t.modes[1].ratio);
@@ -8593,7 +7525,6 @@ int main()
 
     std::printf("tuning accuracy\n");
     {
-        // With no pitch drop the fundamental must land within a few cents.
         for (double hz : {41.20, 55.0, 82.41, 110.0}) {
             Synth s;
             s.set_sample_rate(sr);
@@ -8604,7 +7535,6 @@ int main()
             s.set_param(ParamId::Damping, 0.0);
             s.strike(0.8);
             auto x = render(s, 2.0, sr);
-            // Analyse the sustain, after the attack transient has settled.
             std::vector<float> tail(x.begin() + static_cast<long>(0.5 * sr), x.end());
             const double cents = peak_cents_off(tail, hz, sr);
             char buf[96];
@@ -8625,7 +7555,6 @@ int main()
         const double quiet = peak_abs(render(s, 0.3, sr));
         check(loud > quiet * 2.0, "louder velocity gives more output", loud / quiet);
 
-        // A centre strike excites only n=0 modes; a rim strike excites others.
         Synth centre;
         centre.set_sample_rate(sr);
         centre.set_param(ParamId::StrikeRadius, 0.0);
@@ -8670,9 +7599,6 @@ int main()
 
     std::printf("stick azimuth\n");
     {
-        // The stick angle must reach the snapshot, because the renderer draws the
-        // lobes at the strike azimuth. It must NOT change the sound: rotating the
-        // pattern does not move any mode's amplitude or frequency.
         Synth a;
         a.set_sample_rate(sr);
         a.set_param(ParamId::StickAzimuth, 0.0);
@@ -8693,7 +7619,13 @@ int main()
         check(std::fabs(sb.strike_phi - 3.14159265) < 1e-5, "azimuth 180 gives phi pi",
               sb.strike_phi);
 
-        // Identical modes and energy: only the phase of the pattern differs.
+        bool angles_match = true;
+        for (int i = 0; i < kModeCount; ++i) {
+            const double want = mode_table().modes[i].n * sb.strike_phi;
+            if (std::fabs(sb.mode_angle[i] - want) > 1e-4) angles_match = false;
+        }
+        check(angles_match, "snapshot carries the per-mode angular phase");
+
         bool same_modes = true;
         for (int i = 0; i < kModeCount; ++i)
             if (std::fabs(sa.amplitude[i] - sb.amplitude[i]) > 1e-6f) same_modes = false;
@@ -8704,8 +7636,6 @@ int main()
 
     std::printf("stick height and tilt\n");
     {
-        // These are presentation-only. Changing them must leave the audio path
-        // bit-identical, otherwise a cosmetic control would alter the sound.
         auto render_with = [&](double height, double tilt) {
             Synth s;
             s.set_sample_rate(sr);
@@ -8806,7 +7736,6 @@ int main()
         check(finite, "kettle coupling stays finite");
         check(peak_abs(wet) < 4.0, "kettle coupling stays bounded", peak_abs(wet));
 
-        // The spring stiffness scales with tuning squared, so check the edges.
         for (double hz : {30.0, 400.0}) {
             Synth s;
             s.set_sample_rate(sr);
@@ -8847,6 +7776,53 @@ int main()
         check(peak_abs(wet) < 4.0, "body resonators stay bounded", peak_abs(wet));
     }
 
+    std::printf("second stick\n");
+    {
+        auto render_two = [&](double level) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Stick2Level, level);
+            s.set_param(ParamId::Stick2Radius, 0.7);
+            s.set_param(ParamId::Stick2Azimuth, 40.0);
+            s.strike(1.0);
+            return render(s, 0.3, sr);
+        };
+        const auto one = render_two(0.0);
+        const auto two = render_two(0.8);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < two.size(); ++i) {
+            if (one[i] != two[i]) different = true;
+            if (!std::isfinite(two[i])) finite = false;
+        }
+        check(different, "second stick changes the sound");
+        check(finite, "second stick stays finite");
+        check(peak_abs(two) < 4.0, "second stick stays bounded", peak_abs(two));
+
+        auto render_two_vel = [&](double velocity) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Stick2Level, 0.8);
+            s.set_param(ParamId::Stick2Velocity, velocity);
+            s.set_param(ParamId::Stick2Radius, 0.7);
+            s.set_param(ParamId::Stick2Azimuth, 40.0);
+            s.strike(1.0);
+            return render(s, 0.3, sr);
+        };
+        const auto v0 = render_two_vel(0.0);
+        const auto v1 = render_two_vel(1.0);
+        bool same_as_one = v0.size() == one.size();
+        bool vel_changes = false;
+        for (std::size_t i = 0; i < v0.size(); ++i) {
+            if (v0[i] != one[i]) same_as_one = false;
+            if (v0[i] != v1[i]) vel_changes = true;
+        }
+        check(same_as_one, "zero second-stick velocity is the one-stick sound");
+        check(vel_changes, "second-stick velocity changes the sound");
+    }
+
     std::printf("snapshot\n");
     {
         Synth s;
@@ -8860,7 +7836,6 @@ int main()
         check(snap.energy > 0.0f, "snapshot energy after strike", snap.energy);
         check(snap.strike_count == 1, "strike count tracked", snap.strike_count);
 
-        // Energy must fall monotonically over the tail.
         float prev = snap.energy;
         bool monotone = true;
         for (int i = 0; i < 20; ++i) {
@@ -8892,7 +7867,6 @@ int main()
             Synth s;
             s.set_sample_rate(sr);
             for (int i = 0; i < 11; ++i) s.set_param(ids[i], values[i]);
-            // This test is the non-audio thread, so resolve the loading here.
             s.solve_loading();
             s.strike(0.8);
             const auto x = render(s, 1.0, sr);
@@ -8907,7 +7881,6 @@ int main()
             for (int b = 0; b < kBandCount; ++b)
                 dist += std::fabs((row[b] - loudest) - kFingerprint[p][b]);
 
-            // Printed so a deliberate change can be regenerated.
             std::printf("    {");
             for (int b = 0; b < kBandCount; ++b)
                 std::printf("%.3f%s", row[b] - loudest, b + 1 < kBandCount ? ", " : "");
@@ -8927,7 +7900,7 @@ int main()
         s.set_param(ParamId::Decay, 4.0);
         s.strike(1.0);
         float block[128];
-        s.process(block, 128); // warm the mode table and the caches
+        s.process(block, 128);
 
         const int blocks = 200;
         const auto t0 = clock::now();
@@ -8940,9 +7913,6 @@ int main()
                       ms, budget);
         check(ms < budget, buf, ms);
 
-        // A loading change must not solve in the callback: the audio thread
-        // only adopts a published table. The solve is timed separately, as the
-        // non-real-time operation it is.
         s.set_param(ParamId::LoadRadius, 0.37);
         s.set_param(ParamId::LoadDensity, 60.0);
         const auto t1 = clock::now();
@@ -8958,7 +7928,7 @@ int main()
         const double solve_ms = std::chrono::duration<double, std::milli>(clock::now() - t2).count();
         std::snprintf(buf, sizeof(buf), "off-thread solve completes (%.1f ms)", solve_ms);
         check(solve_ms < 500.0, buf, solve_ms);
-        s.process(block, 128); // adopt the new table
+        s.process(block, 128);
     }
 
     std::printf("sample rates\n");
@@ -8985,8 +7955,6 @@ int main()
 >>
 
 <<test_ui>>= file: tests/test_ui.cpp
-// UI layout and drag-mapping tests. No window or GL needed: the widget maths is
-// deliberately separated from drawing so it can be tested like this.
 #include "gui/ui.hpp"
 
 #include <cmath>
@@ -9005,7 +7973,7 @@ void check(bool ok, const char *what, double detail = 0.0)
         std::printf("  ok   %s\n", what);
     }
 }
-} // namespace
+}
 
 int main()
 {
@@ -9018,14 +7986,11 @@ int main()
         check(l.panel.w > 0.0f && l.panel.h > 0.0f, "panel has area", l.panel.w * l.panel.h);
         check(l.keybed.w > 0.0f && l.keybed.h > 0.0f, "keybed has area", l.keybed.w * l.keybed.h);
 
-        // The three bands must stack without overlapping.
         const bool plot_panel = l.plot.y + l.plot.h > l.panel.y + 0.5f;
         const bool panel_keys = l.panel.y + l.panel.h > l.keybed.y + 0.5f;
         check(!plot_panel, "plot does not overlap the panel");
         check(!panel_keys, "panel does not overlap the keybed");
 
-        // Slots fill each row left-to-right and rows stack downward, all inside
-        // the panel.
         bool inside = true;
         bool ordered = true;
         for (int i = 0; i < UiLayout::kSlots; ++i) {
@@ -9035,9 +8000,9 @@ int main()
             if (i > 0) {
                 const UiRect &prev = l.slot[i - 1];
                 if (std::fabs(s.y - prev.y) < 0.5f) {
-                    if (s.x <= prev.x) ordered = false; // same row: left to right
+                    if (s.x <= prev.x) ordered = false;
                 } else if (s.y < prev.y - 0.5f) {
-                    ordered = false; // rows only stack downward
+                    ordered = false;
                 }
             }
         }
@@ -9065,7 +8030,6 @@ int main()
         UiLayout l;
         l.compute(900.0f, 700.0f);
 
-        // Both tabs have area, are ordered left to right, and sit above the plot.
         bool ordered = true;
         for (int i = 0; i < kTabCount; ++i) {
             if (l.tab_button[i].w <= 0.0f || l.tab_button[i].h <= 0.0f) ordered = false;
@@ -9075,7 +8039,6 @@ int main()
         check(ordered, "tab buttons are laid out above the plot");
         check(l.tabs.h > 0.0f, "tab strip has height", l.tabs.h);
 
-        // Hit testing returns the right index for each button's centre.
         bool hits = true;
         for (int i = 0; i < kTabCount; ++i) {
             const UiRect &r = l.tab_button[i];
@@ -9095,8 +8058,6 @@ int main()
         check(l.preset_bar.w > 0.0f && l.preset_bar.h > 0.0f, "preset bar has area",
               l.preset_bar.w * l.preset_bar.h);
 
-        // The bar must sit between the panel and the keybed without overlapping
-        // either, otherwise the field eats the sliders or the piano.
         check(l.panel.y + l.panel.h <= l.preset_bar.y + 0.5f, "bar is below the panel");
         check(l.preset_bar.y + l.preset_bar.h <= l.keybed.y + 0.5f, "bar is above the keybed");
 
@@ -9104,7 +8065,6 @@ int main()
                                  "Dholak",      "Dhol",        "Kanjira",   "Thavil",
                                  "Timpani",     "Bass Drum",   "Snare Drum", "Frame Drum"};
 
-        // --- closed: a single field, no list ---------------------------------
         UiLayout closed;
         closed.compute(980.0f, 700.0f);
         const int placed_closed = ui_layout_presets(closed, names, 12, kPresetCapacity, false);
@@ -9121,22 +8081,16 @@ int main()
                            closed.preset_field.y + 5.0f) == -1,
               "closed dropdown has no items to hit");
 
-        // --- open: one row per preset, all inside the list -------------------
         UiLayout open;
         open.compute(980.0f, 700.0f);
         const int placed_open = ui_layout_presets(open, names, 12, kPresetCapacity, true);
         check(placed_open == 12, "open dropdown lays out every preset", placed_open);
         check(open.preset_list.h > 0.0f, "open list has height", open.preset_list.h);
 
-        // The list must overlap the panel region it opens over, which is why it
-        // has to be drawn after the panel. If this ever stops overlapping, the
-        // draw order no longer matters and the comment in gui.cpp is stale.
         const bool overlaps_panel = open.preset_list.y < open.panel.y + open.panel.h &&
                                     open.preset_list.y + open.preset_list.h > open.panel.y;
         check(overlaps_panel, "open list overlaps the panel (so draw order matters)");
 
-        // The list must not overlap the fields it would obscure, and must stay on
-        // screen: it opens upward, so the top must not go above the plot.
         check(open.preset_list.y >= open.plot.y - 0.5f, "list opens inside the plot area",
               open.preset_list.y - open.plot.y);
         check(open.preset_list.y + open.preset_list.h <= open.preset_field.y + 0.5f,
@@ -9157,7 +8111,6 @@ int main()
         check(inside, "every item is inside the list");
         check(ordered, "items are ordered top to bottom");
 
-        // Hit testing returns the right index for each row.
         bool hits = true;
         for (int i = 0; i < placed_open; ++i) {
             const UiRect &r = open.preset_item[i];
@@ -9166,8 +8119,6 @@ int main()
         }
         check(hits, "dropdown hit test returns the correct index");
 
-        // A narrow window must keep the list on screen by clamping, not by
-        // spilling off the top.
         UiLayout narrow;
         narrow.compute(420.0f, 560.0f);
         const int few = ui_layout_presets(narrow, names, 12, kPresetCapacity, true);
@@ -9196,7 +8147,6 @@ int main()
         UiLayout l;
         l.compute(900.0f, 700.0f);
 
-        // White keys tile the keybed with no gaps and no overlap.
         bool tiled = true;
         for (int i = 0; i < kWhiteKeyCount; ++i) {
             const UiRect &r = l.white_key[i];
@@ -9211,20 +8161,16 @@ int main()
                         (l.keybed.x + l.keybed.w)) < 0.5f,
               "last white key reaches the right edge");
 
-        // White-key note numbers: C1 first, then a whole tone.
         check(ui_white_key_note(0) == 24, "first white key is C1", ui_white_key_note(0));
         check(ui_white_key_note(1) == 26, "second white key is D1", ui_white_key_note(1));
         check(ui_white_key_note(7) == 36, "eighth white key is C2", ui_white_key_note(7));
 
-        // E and B have no black key; C, D, F, G, A do.
         int semitone = 0;
         check(ui_white_key_has_sharp(0, &semitone) && semitone == 1, "C has C# above it");
         check(!ui_white_key_has_sharp(2, nullptr), "E has no black key above it");
         check(ui_white_key_has_sharp(3, &semitone) && semitone == 6, "F has F# above it");
         check(!ui_white_key_has_sharp(6, nullptr), "B has no black key above it");
 
-        // Clicking the centre of a black key must return that black note, not
-        // the white key underneath it.
         bool black_ok = true;
         for (int i = 0; i < kWhiteKeyCount; ++i) {
             if (l.black_key[i].w <= 0.0f) continue;
@@ -9236,7 +8182,6 @@ int main()
         }
         check(black_ok, "black keys shadow the white keys beneath them");
 
-        // Clicking a white key between the black-key gaps returns the white note.
         check(ui_key_at(l, l.white_key[0].x + l.white_key[0].w * 0.5f,
                         l.keybed.y + l.keybed.h - 2.0f) == ui_white_key_note(0),
               "white key press maps to its note");
@@ -9245,8 +8190,6 @@ int main()
 
     std::printf("computer keyboard\n");
     {
-        // The physical-key mapping must be a chromatic run with sharps between
-        // naturals, and it must be free of duplicates.
         bool seen[32] = {};
         bool ok = true;
         const int keys[] = {65, 87, 83, 69, 68, 70, 84, 71, 89, 72, 85, 74, 75, 79, 76, 80};
@@ -9266,13 +8209,6 @@ int main()
 
     std::printf("stick placement scaling\n");
     {
-        // Regression: stick_placement() used to assign the NORMALISED param value
-        // (0..1) straight into fields measured in degrees (0..360, 0..85). The
-        // sliders moved but the geometry stayed vertical, because a 0..1 "degree"
-        // tilt is indistinguishable from zero.
-        //
-        // The mapping the GUI must perform is param_from_normalised, so pin it
-        // here through the public core API.
         struct Case {
             bassel::core::ParamId id;
             double normalised;
@@ -9294,9 +8230,6 @@ int main()
             check(std::fabs(got - c.expected) < 1e-6, label, got);
         }
 
-        // The default tilt must be a visible angle, not a degree or two. A
-        // near-vertical mallet is correct physically but made the bug above
-        // invisible on screen, so the default needs to be unambiguous.
         const double default_tilt =
             bassel::core::param_from_normalised(bassel::core::ParamId::StickTilt,
                                         bassel::core::param_to_normalised(bassel::core::ParamId::StickTilt,
@@ -9307,8 +8240,6 @@ int main()
 
     std::printf("drag mapping\n");
     {
-        // Dragging up must increase the value, and a full panel-height sweep
-        // must cover the whole range.
         const double up = ui_drag_to_normalised(0.5, 100.0f, 0.0f, 100.0f);
         check(up > 0.5, "dragging up increases the value", up);
         const double down = ui_drag_to_normalised(0.5, 0.0f, 100.0f, 100.0f);
@@ -9317,7 +8248,6 @@ int main()
         check(ui_drag_to_normalised(0.5, 100.0f, 0.0f, 100.0f) <= 1.0, "cannot exceed 1");
         check(ui_drag_to_normalised(0.5, 0.0f, 100.0f, 100.0f) >= 0.0, "cannot go below 0");
 
-        // Tiny drags must be precisely proportional, not quantised.
         const double small = ui_drag_to_normalised(0.5, 50.0f, 49.0f, 100.0f);
         check(std::fabs(small - 0.51) < 1e-9, "one pixel is one percent of a 100 px panel", small);
     }
@@ -9392,7 +8322,7 @@ ${body}};
 
 extern const std::size_t ${SYMBOL}_len = ${byte_len};
 
-} // namespace bassel::gui::font_data
+}
 ")
 
 message(STATUS "embed_font: ${font_name} -> ${OUT} (${byte_len} bytes)")
@@ -9437,12 +8367,12 @@ $syms = & $Nm $RaylibLib 2>$null |
 if ($syms.Count -eq 0) { throw "no __imp_glfw* symbols found in $RaylibLib" }
 
 $sb = [System.Text.StringBuilder]::new()
-[void]$sb.AppendLine('// Auto-generated by tools/gen_glfw_shim.ps1 - do not edit.')
-[void]$sb.AppendLine('//')
-[void]$sb.AppendLine('// libraylib.a was built against glfw3''s *import* library, so every GLFW call')
-[void]$sb.AppendLine('// goes through an IAT slot named __imp_glfw*. Linking the static libglfw3.a')
-[void]$sb.AppendLine('// cannot satisfy those slots. We define them here, pointing at the real')
-[void]$sb.AppendLine('// static functions, which removes the glfw3.dll runtime dependency.')
+[void]$sb.AppendLine('
+[void]$sb.AppendLine('
+[void]$sb.AppendLine('
+[void]$sb.AppendLine('
+[void]$sb.AppendLine('
+[void]$sb.AppendLine('
 [void]$sb.AppendLine('')
 [void]$sb.AppendLine('#define GLFW_EXPOSE_NATIVE_WIN32')
 [void]$sb.AppendLine('#include <GLFW/glfw3.h>')
@@ -9463,14 +8393,6 @@ Write-Host "wrote $OutFile ($($syms.Count) GLFW IAT slots)"
 >>
 
 <<host>>= file: tools/host.cpp
-// Headless CLAP host for testing the built plugin without a DAW.
-//
-// Loads bassel.clap, enumerates plugins and parameters, activates the plugin,
-// strikes a note, renders audio and reports statistics. Also exercises state
-// save/load and the GUI extension's presence.
-//
-// This is the only tool that includes windows.h (for LoadLibrary) - it never
-// includes raylib.h.
 #include "core/log.hpp"
 
 #include <clap/clap.h>
@@ -9488,9 +8410,6 @@ namespace {
 const clap_host_t *g_host = nullptr;
 bool verbose_log = false;
 
-// ---------------------------------------------------------------------------
-// Minimal host implementation. Only the calls a plugin may make are valid.
-// ---------------------------------------------------------------------------
 
 void host_log(const clap_host_t *, clap_log_severity severity, const char *message)
 {
@@ -9503,15 +8422,10 @@ void host_log(const clap_host_t *, clap_log_severity severity, const char *messa
     case CLAP_LOG_FATAL: name = "fatal"; break;
     default: break;
     }
-    // Warnings and errors always surface: a plugin complaining about a missing
-    // extension is exactly the signal this harness exists to catch.
     if (verbose_log || severity >= CLAP_LOG_WARNING)
         std::printf("  [host %s] %s\n", name, message);
 }
 
-// The one host extension this harness provides: logging. Exposing it exercises
-// the plugin's host-log path, which is how a real host surfaces plugin
-// complaints. Everything else stays null on purpose.
 clap_host_log_t g_host_log{};
 bool g_host_log_ready = false;
 
@@ -9533,9 +8447,6 @@ void host_request_restart(const clap_host_t *) {}
 void host_request_process(const clap_host_t *) {}
 void host_request_callback(const clap_host_t *) {}
 
-// ---------------------------------------------------------------------------
-// Event list used to feed notes and parameter changes into process().
-// ---------------------------------------------------------------------------
 
 struct EventList {
     clap_input_events_t iface{};
@@ -9564,7 +8475,7 @@ EventList make_event_list()
     return el;
 }
 
-} // namespace
+}
 
 int main(int argc, char **argv)
 {
@@ -9640,14 +8551,12 @@ int main(int argc, char **argv)
     }
     std::printf("created %s\n", desc->name);
 
-    // Extensions worth knowing about.
     const char *exts[] = {CLAP_EXT_AUDIO_PORTS,  CLAP_EXT_NOTE_PORTS, CLAP_EXT_PARAMS,
                           CLAP_EXT_STATE,        CLAP_EXT_LATENCY,    CLAP_EXT_GUI,
                           CLAP_EXT_TIMER_SUPPORT};
     for (const char *e : exts)
         std::printf("  ext %-22s %s\n", e, plugin->get_extension(plugin, e) ? "yes" : "no");
 
-    // Audio ports.
     const auto *ports =
         static_cast<const clap_plugin_audio_ports_t *>(plugin->get_extension(plugin, CLAP_EXT_AUDIO_PORTS));
     if (ports) {
@@ -9659,7 +8568,6 @@ int main(int argc, char **argv)
         }
     }
 
-    // Params.
     const auto *params =
         static_cast<const clap_plugin_params_t *>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
     if (!params) {
@@ -9680,7 +8588,6 @@ int main(int argc, char **argv)
             std::printf("  %-14s def %s\n", info.name, text);
     }
 
-    // Activate and render.
     const std::uint32_t kBlock = 512;
     if (!plugin->activate(plugin, 48000.0, 1, kBlock)) {
         std::printf("activate failed\n");
@@ -9702,7 +8609,7 @@ int main(int argc, char **argv)
     note_on.note_id = -1;
     note_on.port_index = 0;
     note_on.channel = 0;
-    note_on.key = 36; // C1, a plausible timpani note
+    note_on.key = 36;
     note_on.velocity = 1.0;
 
     events.events.clear();
@@ -9758,7 +8665,6 @@ int main(int argc, char **argv)
         }
         frames_total += kBlock;
 
-        // The note event applies only to the first block.
         events.events.clear();
     }
 
@@ -9766,14 +8672,11 @@ int main(int argc, char **argv)
     std::printf("\nrender: %zu frames, peak %.4f, rms %.5f, finite=%s\n", frames_total, peak, rms,
                 all_finite ? "yes" : "NO");
 
-    // State round-trip. A memory stream is enough to prove the format works, and
-// unlike checking "the extension exists" it would catch a broken serialiser.
     const auto *state = static_cast<const clap_plugin_state_t *>(
         plugin->get_extension(plugin, CLAP_EXT_STATE));
     if (state) {
         std::printf("state extension present\n");
 
-        // Provide a memory-backed stream pair.
         struct MemStream {
             clap_ostream_t out{};
             clap_istream_t in{};
@@ -9809,7 +8712,6 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        // A truncated stream must be rejected, not silently accepted.
         mem.pos = 0;
         mem.data.resize(4);
         const bool rejected = state->load(plugin, &mem.in);
@@ -9839,8 +8741,6 @@ int main(int argc, char **argv)
 >>
 
 <<render_wav>>= file: tools/render_wav.cpp
-// Offline renderer: writes a WAV of one struck note, which is how the DSP gets
-// evaluated without a DAW.
 #include "core/log.hpp"
 #include "core/params.hpp"
 #include "core/synth.hpp"
@@ -9880,7 +8780,7 @@ bool write_wav(const char *path, const float *samples, std::size_t frames, int c
     std::fwrite("WAVE", 1, 4, f);
     std::fwrite("fmt ", 1, 4, f);
     write_u32le(f, 16);
-    write_u16le(f, 1); // PCM
+    write_u16le(f, 1);
     write_u16le(f, static_cast<std::uint16_t>(channels));
     write_u32le(f, static_cast<std::uint32_t>(sample_rate));
     write_u32le(f, static_cast<std::uint32_t>(sample_rate * channels * 2));
@@ -9902,7 +8802,7 @@ bool write_wav(const char *path, const float *samples, std::size_t frames, int c
     return true;
 }
 
-} // namespace
+}
 
 int main(int argc, char **argv)
 {
@@ -9957,7 +8857,6 @@ int main(int argc, char **argv)
         done += n;
     }
 
-    // Report peak and RMS so a silent or blown-up render is obvious.
     double peak = 0.0;
     double sumsq = 0.0;
     for (std::size_t i = 0; i < total; ++i) {
@@ -9978,22 +8877,6 @@ int main(int argc, char **argv)
 >>
 
 <<standalone>>= file: tools/standalone.cpp
-// Standalone instrument: the same GUI and synth as the plugin, in its own
-// window, playable from the computer keyboard or the on-screen piano, with real
-// audio output.
-//
-// Usage:
-//   bassel_standalone                     normal interactive run
-//   bassel_standalone --shot FILE         render, save FILE, exit
-//   bassel_standalone --frames N          frames to render before the shot
-//   bassel_standalone --tune HZ           initial tuning
-//   bassel_standalone --silent            no automatic strike
-//   bassel_standalone --no-audio          run without opening a device
-//   bassel_standalone --tab N             start on tab 0 (Membrane) or 1 (Bessel)
-//   bassel_standalone --set PARAM=VALUE   set a parameter at startup, repeatable
-//   bassel_standalone --preset NAME       start on a named instrument
-//   bassel_standalone --disc-sum          Bessel tab: show the summed surface
-//   bassel_standalone --menu-open         start with the instrument list open
 #include "core/log.hpp"
 #include "core/params.hpp"
 #include "core/synth.hpp"
@@ -10013,9 +8896,6 @@ namespace {
 
 namespace core = bassel::core;
 
-// Bridges the pull-based audio device to the synth. All members touched from the
-// audio thread are plain scalars; parameter changes arrive through an atomic
-// queue so the audio thread never blocks.
 class SynthSource : public bassel::standalone::AudioSource {
 public:
     SynthSource()
@@ -10031,10 +8911,6 @@ public:
 
     double norm(core::ParamId id) const { return norm_[static_cast<int>(id)]; }
 
-    // Single-producer (UI thread) / single-consumer (audio thread) ring. head
-    // is written only by the producer and tail only by the consumer, so an
-    // event pushed during a drain cannot be lost - the old shared counter
-    // could erase it.
     struct Event {
         enum class Kind : int { Param, NoteOn, Choke };
         Kind kind = Kind::Param;
@@ -10046,7 +8922,7 @@ public:
     {
         const int head = head_.load(std::memory_order_relaxed);
         const int tail = tail_.load(std::memory_order_acquire);
-        if (head - tail >= kQueue) return false; // full: drop newest
+        if (head - tail >= kQueue) return false;
         events_[head & (kQueue - 1)] = e;
         head_.store(head + 1, std::memory_order_release);
         return true;
@@ -10075,8 +8951,6 @@ public:
 
     void note_on(int midi_note, float velocity)
     {
-        // Note events are queued too: strike() from the UI thread while the audio
-        // thread is inside process() would race on the resonator state.
         Event e;
         e.kind = Event::Kind::NoteOn;
         e.id = midi_note;
@@ -10114,13 +8988,13 @@ public:
     void reset() override { synth_.reset(); }
 
 private:
-    static constexpr int kQueue = 64; // power of two
+    static constexpr int kQueue = 64;
     core::Synth synth_;
     double norm_[core::kParamCount]{};
 
     Event events_[kQueue];
-    std::atomic<int> head_{0}; // producer
-    std::atomic<int> tail_{0}; // consumer
+    std::atomic<int> head_{0};
+    std::atomic<int> tail_{0};
 };
 
 struct App {
@@ -10159,9 +9033,6 @@ void choke(void *user) { static_cast<App *>(user)->source.choke(); }
 
 int preset_index(void *user)
 {
-    // Report which preset the current loading matches, so the selector highlights
-    // correctly even after a manual edit lands on another instrument's values.
-    // Read the GUI mirror, not the Synth: the audio thread owns the Synth.
     auto *app = static_cast<App *>(user);
     core::Loading l;
     l.load_radius = core::param_from_normalised(core::ParamId::LoadRadius,
@@ -10179,8 +9050,6 @@ void apply_preset(void *user, int index)
     if (index < 0 || index >= core::preset_count()) return;
     const core::Preset &p = core::presets()[index];
 
-    // Queue the bundle like any other parameter change; the audio thread owns
-    // the Synth.
     const core::ParamId ids[] = {
         core::ParamId::Tune,       core::ParamId::Decay,        core::ParamId::Damping,
         core::ParamId::Beater,     core::ParamId::PitchDrop,    core::ParamId::StrikeRadius,
@@ -10208,7 +9077,7 @@ void usage()
         "Play with A W S E D F T G Y H U J K, Z/X to transpose, space to choke.\n");
 }
 
-} // namespace
+}
 
 int main(int argc, char **argv)
 {
@@ -10227,8 +9096,6 @@ int main(int argc, char **argv)
     int win_w = 980;
     int win_h = 700;
 
-    // Parameter overrides applied before the first frame. Kept as a small list
-    // so --set can be repeated.
     struct Override {
         core::ParamId id;
         double value;
@@ -10254,7 +9121,6 @@ int main(int argc, char **argv)
         else if (!std::strcmp(argv[i], "--tab") && i + 1 < argc)
             start_tab = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--set") && i + 1 < argc && override_count < 16) {
-            // Format: symbol=value, e.g. --set stick_azimuth=200
             char spec[128];
             std::snprintf(spec, sizeof(spec), "%s", argv[++i]);
             char *eq = std::strchr(spec, '=');
@@ -10310,7 +9176,6 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "gui create failed: %s\n", app->gui.last_error());
         return 1;
     }
-    // A named preset wins over --set, because it is the more specific request.
     if (start_preset) {
         const core::Preset *p = core::preset_by_name(start_preset);
         if (p) {
@@ -10325,28 +9190,17 @@ int main(int argc, char **argv)
     if (menu_open) app->gui.set_preset_menu_open(true);
     app->gui.select_tab(start_tab);
 
-    // Headless screenshot mode: no audio device, fixed frame count.
     if (shot_path) {
         if (strike) app->source.note_on(36, 1.0f);
 
         float buf[800];
         const double dt = 1.0 / 60.0;
         for (int f = 0; f < shot_frames; ++f) {
-            // Loading changes are solved on this (non-audio) thread; the audio
-            // callback only adopts the published table.
             app->source.synth().solve_loading();
-            // Deliberately a single strike, no retriggering. Re-striking on a
-            // frame interval made every capture land at the same point in the
-            // note's decay, which hid the animation entirely and made two shots
-            // at different frame counts byte-identical.
             const int n = static_cast<int>(48000.0 * dt);
             int done = 0;
             while (done < n) {
                 const int chunk = (n - done < 800) ? n - done : 800;
-                // Must go through render(), not the synth directly: render() is
-                // what drains the note and parameter queues. Calling process()
-                // here meant the queued strike was never applied, so no shot ever
-                // contained a ringing head.
                 app->source.render(buf, static_cast<std::uint32_t>(chunk));
                 done += chunk;
             }
@@ -10361,22 +9215,16 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
 
-    // Interactive: real audio output plus a per-frame GUI update.
     if (use_audio) {
         if (!bassel::standalone::audio_start(&app->source, 48000)) {
             std::fprintf(stderr, "no audio device; running silently\n");
         }
     }
 
-    // The standalone drives its own frame loop. The GUI renders one frame per
-    // call, exactly as the plugin's timer callback does.
     const double start = static_cast<double>(clock()) / CLOCKS_PER_SEC;
     while (!bassel::standalone::window_should_close()) {
-        // Solve any loading change here, on the UI thread, before the frame.
         app->source.synth().solve_loading();
         app->gui.render_frame();
-        // The GUI no longer caps the frame rate (the plugin's host timer does
-        // that); the standalone paces itself so it does not spin a core.
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         if (run_seconds > 0.0) {
             const double now = static_cast<double>(clock()) / CLOCKS_PER_SEC;
@@ -10393,10 +9241,6 @@ int main(int argc, char **argv)
 >>
 
 <<standalone_audio>>= file: tools/standalone_audio.cpp
-// raylib-facing side of the standalone: audio device and frame pumping.
-//
-// Only the parts of the standalone that must touch raylib live here, because
-// raylib.h and windows.h cannot share a translation unit.
 #include "standalone_audio.hpp"
 
 #include <raylib.h>
@@ -10418,13 +9262,9 @@ void stream_callback(void *buffer, unsigned int frames)
         std::memset(buffer, 0, sizeof(float) * frames * 2);
         return;
     }
-    // raylib gives us an interleaved stereo buffer. The synth renders mono, so
-    // render into the left channel and mirror it.
     auto *out = static_cast<float *>(buffer);
     if (frames == 0) return;
 
-    // Render mono into a small stack buffer, then interleave. The block size is
-    // whatever the device asks for; 1024 is a safe upper bound for a frame.
     float mono[1024];
     std::uint32_t done = 0;
     while (done < frames) {
@@ -10439,7 +9279,7 @@ void stream_callback(void *buffer, unsigned int frames)
     g_frames.fetch_add(frames, std::memory_order_relaxed);
 }
 
-} // namespace
+}
 
 bool audio_start(AudioSource *source, int sample_rate)
 {
@@ -10491,24 +9331,16 @@ void pump_events() { PollInputEvents(); }
 
 bool window_should_close() { return WindowShouldClose(); }
 
-} // namespace bassel::standalone
+}
 >>
 
 <<standalone_audio-2>>= file: tools/standalone_audio.hpp
-// Standalone instrument: the same GUI, synth and renderer as the plugin, in its
-// own window, with the system's audio device playing the drum.
-//
-// This file must not include raylib.h: raylib and windows.h collide (Rectangle,
-// CloseWindow, ShowCursor, DrawText). All raylib work happens behind the
-// functions declared below, which live in audio_win.cpp.
 #pragma once
 
 #include <cstdint>
 
 namespace bassel::standalone {
 
-// A pull-based audio source. `render` is called from the audio thread and must
-// not allocate, lock or log.
 class AudioSource {
 public:
     virtual ~AudioSource() = default;
@@ -10516,31 +9348,21 @@ public:
     virtual void reset() = 0;
 };
 
-// Opens the default audio device and starts streaming from `source`.
-// Returns false when no device is available, which the GUI reports but does not
-// treat as fatal: the instrument stays usable for editing.
 bool audio_start(AudioSource *source, int sample_rate);
 
 void audio_stop();
 
-// Closes the device. Safe to call when audio was never started.
 void audio_shutdown();
 
-// True when audio is actually running.
 bool audio_running();
 
-// Number of frames the device asked for so far; used to detect a silent device.
 std::uint64_t audio_frames_rendered();
 
-// Screenshot helper (see capture.cpp).
 int capture_frame_png(const char *path);
 
-// Pumps raylib so its window stays responsive. Called once per GUI frame.
 void pump_events();
 
-// True when the user closed the window.
 bool window_should_close();
 
-} // namespace bassel::standalone
+}
 >>
-

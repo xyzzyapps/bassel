@@ -60,7 +60,7 @@ ${body}};
 
 extern const std::size_t ${SYMBOL}_len = ${byte_len};
 
-} // namespace bassel::gui::font_data
+}
 ")
 
 message(STATUS "embed_font: ${font_name} -> ${OUT} (${byte_len} bytes)")

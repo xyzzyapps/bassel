@@ -1,7 +1,3 @@
-// raylib-facing side of the standalone: audio device and frame pumping.
-//
-// Only the parts of the standalone that must touch raylib live here, because
-// raylib.h and windows.h cannot share a translation unit.
 #include "standalone_audio.hpp"
 
 #include <raylib.h>
@@ -23,13 +19,9 @@ void stream_callback(void *buffer, unsigned int frames)
         std::memset(buffer, 0, sizeof(float) * frames * 2);
         return;
     }
-    // raylib gives us an interleaved stereo buffer. The synth renders mono, so
-    // render into the left channel and mirror it.
     auto *out = static_cast<float *>(buffer);
     if (frames == 0) return;
 
-    // Render mono into a small stack buffer, then interleave. The block size is
-    // whatever the device asks for; 1024 is a safe upper bound for a frame.
     float mono[1024];
     std::uint32_t done = 0;
     while (done < frames) {
@@ -44,7 +36,7 @@ void stream_callback(void *buffer, unsigned int frames)
     g_frames.fetch_add(frames, std::memory_order_relaxed);
 }
 
-} // namespace
+}
 
 bool audio_start(AudioSource *source, int sample_rate)
 {
@@ -96,4 +88,4 @@ void pump_events() { PollInputEvents(); }
 
 bool window_should_close() { return WindowShouldClose(); }
 
-} // namespace bassel::standalone
+}

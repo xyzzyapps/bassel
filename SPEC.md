@@ -319,6 +319,10 @@ Twelve parameters, all automatable and modulatable.
 | 14 | `coupling` | 0–1 | 0 | percent |
 | 15 | `kettle` | 0–1 | 0 | percent |
 | 16 | `body` | 0–1 | 0 | percent |
+| 17 | `stick2_level` | 0–1 | 0 | percent |
+| 18 | `stick2_radius` | 0–1 | 0.5 | percent |
+| 19 | `stick2_azimuth` | 0–360 deg | 45 deg | degrees |
+| 20 | `stick2_velocity` | 0–1 | 1 | percent |
 
 `load_radius` and `load_density` are the syahi. They are the parameters that
 decide *which instrument* this is; everything else shapes the stroke.

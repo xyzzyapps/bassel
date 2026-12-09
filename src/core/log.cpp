@@ -52,7 +52,7 @@ void resolve_path(char *out, std::size_t cap)
         std::snprintf(out, cap, "%s\\bassel.log", tmp);
 }
 
-} // namespace
+}
 
 const char *path() { return g_path; }
 
@@ -111,7 +111,6 @@ void write(Level lvl, const char *fmt, ...)
                      level_name(lvl), g_message);
         std::fflush(g_file);
     } else if (!g_inited) {
-        // Logging was never initialised: keep output visible on stderr.
         std::fprintf(stderr, "[bassel] %s %s\n", level_name(lvl), g_message);
     }
 
@@ -144,4 +143,4 @@ BASSEL_LOG_IMPL(error, Level::Error)
 
 #undef BASSEL_LOG_IMPL
 
-} // namespace bassel::core::log
+}

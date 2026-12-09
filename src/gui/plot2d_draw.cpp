@@ -14,7 +14,7 @@ namespace bassel::gui {
 namespace {
 
 constexpr int kSamples = 360;
-constexpr int kDiscResolution = 44; // cells across the top-down disc
+constexpr int kDiscResolution = 44;
 
 Color unpack(unsigned int rgba)
 {
@@ -30,7 +30,6 @@ Color with_alpha(Color c, unsigned char a)
     return c;
 }
 
-// Maps a data point to screen space inside the plot rect.
 Vector2 to_screen(const UiRect &plot, double x, double y)
 {
     const float px = plot.x + static_cast<float>(plot_normalise_x(x)) * plot.w;
@@ -38,7 +37,6 @@ Vector2 to_screen(const UiRect &plot, double x, double y)
     return Vector2{px, py};
 }
 
-// --- left panel: radial profiles -------------------------------------------
 
 void draw_radial_grid(const UiRect &plot, float s)
 {
@@ -90,38 +88,25 @@ void draw_polyline(const UiRect &plot, const float *ys, int count, Color colour,
     }
 }
 
-// --- right panel: the real 2D surface, seen from above ----------------------
 
-// Colormap for the top-down view, quantised into bands.
-//
-// A smooth gradient looks pretty and communicates nothing: you cannot tell where
-// one lobe ends and the next begins, so the mode structure is invisible. Quantising
-// to a fixed number of levels turns the disc into a contour map, where each band
-// boundary is a level set and the lobe count becomes countable at a glance.
-//
-// t in [-1, 1]; returns the band colour plus the band index and level so the caller
-// can detect boundaries.
 struct Band {
     Color colour;
-    int index;   // -kBands..+kBands
-    float level; // signed value of that band's centre
+    int index;
+    float level;
 };
 
 inline constexpr int kContourBands = 5;
 
 Color band_colour(int index)
 {
-    // index -5..+5. Blue for negative, white at 0, pink for positive.
     if (index == 0) return Color{252, 252, 254, 255};
 
     const float a = static_cast<float>(std::abs(index)) / static_cast<float>(kContourBands);
     if (index < 0) {
-        // blue end
         return Color{static_cast<unsigned char>(238.0f - 190.0f * a),
                      static_cast<unsigned char>(244.0f - 150.0f * a),
                      static_cast<unsigned char>(252.0f - 8.0f * a), 255};
     }
-    // pink end
     return Color{static_cast<unsigned char>(252.0f - 6.0f * a),
                  static_cast<unsigned char>(240.0f - 158.0f * a),
                  static_cast<unsigned char>(244.0f - 92.0f * a), 255};
@@ -130,80 +115,45 @@ Color band_colour(int index)
 Band band_for(float t)
 {
     t = std::clamp(t, -1.0f, 1.0f);
-    // Quantise to 2*kContourBands+1 bands, so index 0 is the rest band.
     int idx = static_cast<int>(std::lround(t * static_cast<float>(kContourBands)));
     idx = std::clamp(idx, -kContourBands, kContourBands);
     return Band{band_colour(idx), idx, static_cast<float>(idx) / static_cast<float>(kContourBands)};
 }
 
-// How the top-down disc is composed.
 enum class DiscMode {
-    Sum,        // the true superposition, as the head actually sounds
-    Loudest,    // only the single strongest mode, so its own shape is visible
+    Sum,
+    Loudest,
 };
 
-// Draws the composite displacement field of the head as a filled disc.
-//
-// Sum mode plots sum_i gain_i * J_n(k rho) * cos(n (phi - strike_phi)): the real
-// surface, including the angular part the radial profile cannot show.
-//
-// It is worth knowing why Sum mode usually looks like a plain dome: right after a
-// strike the axially symmetric fundamental genuinely dominates (measured at 2x the
-// strongest angular mode), and that IS what the head is doing. Loudest mode exists
-// because a dome tells you nothing about the mode structure; isolating one mode
-// makes its nodal diameters visible.
 void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, DiscMode mode)
 {
     const core::ModeTable &table = core::mode_table();
 
-    // The disc is square and centred in the panel.
     const float radius = std::min(plot.w, plot.h) * 0.46f;
     const float cx = plot.x + plot.w * 0.5f;
     const float cy = plot.y + plot.h * 0.5f;
 
-    // What is the largest display gain on this frame? Used to normalise the colour so
-// the picture stays readable as the note decays.
-    //
-    // The surface is built from the mode ENVELOPES with the displacement only
-    // supplying the sign, for the same reason the radial curves do: the raw
-    // amplitude oscillates at the mode frequency, so summing it cancels across
-    // modes and the disc visibly flickers to nothing between frames.
     float peak = 0.0f;
     float gain[core::kModeCount];
     for (int i = 0; i < core::kModeCount; ++i) {
-        // Envelope for magnitude, phase_sign for the sign. NOT amplitude: its sign
-        // rotates at the mode frequency, which made this disc strobe between
-        // polarity states every frame -- exactly what the user reported as
-        // "constantly changing colours".
         gain[i] = snap.envelope[i] * snap.phase_sign[i];
         peak = std::max(peak, std::fabs(gain[i]));
     }
 
-    // In Loudest mode, keep only the strongest mode. Its index is chosen by
-    // envelope, not by signed amplitude, so the choice does not flicker as a mode
-    // swings through zero.
     int strongest = 0;
     for (int i = 1; i < core::kModeCount; ++i)
         if (snap.envelope[i] > snap.envelope[strongest]) strongest = i;
 
     if (mode == DiscMode::Loudest) {
         for (int i = 0; i < core::kModeCount; ++i) gain[i] = 0.0f;
-        // Show the strongest mode at full height, with its fixed sign.
         gain[strongest] = snap.phase_sign[strongest];
         peak = 1.0f;
     }
 
     const float cell = (2.0f * radius) / static_cast<float>(kDiscResolution);
 
-    // Two passes over the same field. The first fills contour bands; the second
-    // draws the outline wherever the band index changes, which is a level set.
-    // Filling alone was tried and is exactly what the user reported as
-    // "just colourful" -- bands without boundaries read as a smear, not a shape.
     static int band_index[kDiscResolution * kDiscResolution];
 
-    // Radial lookup table. The disc is only 44 cells across, so a 256-entry
-    // table is far finer than one cell; it turns tens of thousands of Bessel
-    // evaluations per frame into a few thousand.
     constexpr int kRadialLut = 256;
     float radial_lut[core::kModeCount][kRadialLut];
     for (int k = 0; k < core::kModeCount; ++k)
@@ -241,7 +191,7 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
                 const float radial = radial_lut[k][q];
                 const float angular =
                     (md.n == 0) ? 1.0f
-                                : std::cos(static_cast<float>(md.n) * (phi - snap.strike_phi));
+                                : std::cos(static_cast<float>(md.n) * phi - snap.mode_angle[k]);
                 h += a * radial * angular;
             }
 
@@ -256,9 +206,6 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
         }
     }
 
-    // Boundary pass: darken every cell whose neighbour is in a different band.
-    // This is what turns the fill into something you can read, and it makes the
-    // lobe structure countable.
     const Color contour{80, 86, 100, 255};
     for (int j = 0; j < kDiscResolution; ++j) {
         for (int i = 0; i < kDiscResolution; ++i) {
@@ -283,9 +230,6 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
         }
     }
 
-    // Nodal lines: where the displacement crosses zero. For a single mode these are
-    // exactly the nodal circles and diameters, which is the whole point of the
-    // panel, so they are drawn solid black on top of everything.
     for (int j = 0; j < kDiscResolution; ++j) {
         for (int i = 0; i < kDiscResolution; ++i) {
             const int cell_i = j * kDiscResolution + i;
@@ -307,7 +251,6 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
         }
     }
 
-    // Colour key, so the bands mean something without a manual.
     {
         const float key_w = 10.0f * s;
         const float key_h = radius * 1.2f;
@@ -330,12 +273,9 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
                  Color{110, 114, 126, 255});
     }
 
-    // Rim, so the disc reads as a head rather than a smear.
     DrawRing(Vector2{cx, cy}, radius - 1.0f, radius + 1.0f, 0.0f, 360.0f, 72,
              Color{90, 96, 110, 255});
 
-    // Label so the panel is self-explanatory, and names the strongest mode in
-    // Loudest mode so the reader knows which family they are looking at.
     const int size = static_cast<int>(10.5f * s);
     char caption[96];
     if (mode == DiscMode::Loudest) {
@@ -349,7 +289,6 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
              size, Color{110, 114, 126, 255});
 }
 
-// --- shared ----------------------------------------------------------------
 
 void draw_wrapped_caption(float x, float y, float max_width, float s, const char *text,
                           int max_lines)
@@ -391,7 +330,6 @@ void draw_wrapped_caption(float x, float y, float max_width, float s, const char
         draw_text(line, static_cast<int>(x), static_cast<int>(y), size, colour);
 }
 
-// Legend: one row per angular family, matching the colours of both panels.
 void draw_legend(const UiRect &plot, float s)
 {
     const int size = static_cast<int>(10.5f * s);
@@ -424,7 +362,7 @@ void draw_legend(const UiRect &plot, float s)
     }
 }
 
-} // namespace
+}
 
 void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, float,
                       bool loudest_only, CurveScale curve_scale)
@@ -433,7 +371,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     const float axis_label_h = 20.0f * s;
     const float caption_h = 3.0f * 15.0f * s;
 
-    // The right panel needs roughly square space; the left takes the remainder.
     const float usable_h = std::max(40.0f, area.h - margin_top - axis_label_h - caption_h - 6.0f * s);
     const float right_w = std::min(area.w * 0.34f, usable_h * 1.05f);
     const float gap = 16.0f * s;
@@ -441,7 +378,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     const UiRect radial_area{area.x, area.y + margin_top, area.w - right_w - gap, usable_h};
     const UiRect disc_area{area.x + area.w - right_w, area.y + margin_top, right_w, usable_h};
 
-    // --- left: radial profiles ---------------------------------------------
     const float margin_left = 48.0f * s;
     const UiRect plot{radial_area.x + margin_left, radial_area.y,
                       std::max(30.0f, radial_area.w - margin_left - 8.0f * s), usable_h};
@@ -451,8 +387,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
 
     static float samples[kSamples];
 
-    // Ghosts for the first two radial orders, so the live curves are visibly a
-    // scaled version of something rather than appearing from nowhere.
     const core::ModeTable &table = core::mode_table();
     constexpr float kGhostGain = 0.55f;
     for (int i = 0; i < core::kModeCount; ++i) {
@@ -462,14 +396,11 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
         draw_polyline(plot, samples, kSamples, with_alpha(unpack(mode_colour(md.n)), 26), 1.0f);
     }
 
-    // Live curves, faintest first so the loudest ends up on top.
     int order[core::kModeCount];
     for (int i = 0; i < core::kModeCount; ++i) order[i] = i;
     std::sort(order, order + core::kModeCount,
               [&](int a, int b) { return snap.envelope[a] < snap.envelope[b]; });
 
-    // The loudest envelope on this frame, used only for the amplitude mode's
-    // relative sizing.
     float loudest_env = 0.0f;
     for (int i = 0; i < core::kModeCount; ++i)
         loudest_env = std::max(loudest_env, snap.envelope[i]);
@@ -478,30 +409,20 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
         const int i = order[k];
         const core::Mode &md = table.modes[i];
 
-        // Level, in [0,1], independent of how the curve is sized. Drives opacity
-        // and thickness so a quiet mode is still visible but visibly quiet.
         const float level = (loudest_env > 1e-9f) ? (snap.envelope[i] / loudest_env) : 0.0f;
 
         float height_gain = 0.0f;
         if (curve_scale == CurveScale::Normalised) {
-            // Every mode draws at full height: the question here is "what shape is
-            // this", and answering that is what makes the families comparable. The
-            // sign is the mode's fixed strike phase, not the rotating displacement.
             height_gain = snap.phase_sign[i];
         } else {
-            // Level mode: magnitude from the envelope, fixed sign.
             height_gain = snap.envelope[i] * snap.phase_sign[i];
         }
 
-        // Skip only what is genuinely silent. In normalised mode a mode still
-        // draws while it is audible, however far down the decay it is.
         if (level < 0.002f) continue;
         if (curve_scale == CurveScale::Amplitude && std::fabs(height_gain) < 0.004f) continue;
 
         sample_mode_shape(md.n, md.m, height_gain, kSamples, samples);
 
-        // Opacity ramps with sqrt(level) so quiet modes stay legible rather than
-        // fading out entirely.
         const float a = std::sqrt(std::clamp(level, 0.0f, 1.0f));
         const unsigned char alpha = static_cast<unsigned char>(70.0f + 175.0f * a);
         const float thickness = 1.2f + 1.5f * a;
@@ -512,8 +433,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
     DrawRectangleLinesEx(Rectangle{plot.x, plot.y, plot.w, plot.h}, 1.0f,
                          Color{150, 156, 168, 255});
 
-    // Panel titles sit on their own row ABOVE the plot rect, so they cannot collide
-    // with the toggles that float in the top-right corner.
     {
         const int size = static_cast<int>(11.0f * s);
         draw_text("radial profile  J_n(k r)", static_cast<int>(plot.x),
@@ -521,7 +440,6 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
                  Color{96, 100, 112, 255});
     }
 
-    // --- right: the actual surface, top-down -------------------------------
     DrawRectangleRec(Rectangle{disc_area.x, disc_area.y, disc_area.w, disc_area.h},
                      Color{252, 252, 254, 255});
     DrawRectangleLinesEx(Rectangle{disc_area.x, disc_area.y, disc_area.w, disc_area.h}, 1.0f,
@@ -542,4 +460,4 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
                          bessel_tab_caption(), 3);
 }
 
-} // namespace bassel::gui
+}

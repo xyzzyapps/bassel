@@ -1,5 +1,3 @@
-// Tests for the Bessel tab: live radial mode shapes and their amplitude
-// mapping. Drawing itself needs a GL context and is not tested here.
 #include "core/membrane.hpp"
 #include "core/synth.hpp"
 #include "gui/plot2d.hpp"
@@ -21,14 +19,12 @@ void check(bool ok, const char *what, double detail = 0.0)
         std::printf("  ok   %s\n", what);
     }
 }
-} // namespace
+}
 
 int main()
 {
     std::printf("family colours\n");
     {
-        // Modes sharing an angular order must share a colour, and different
-        // orders must differ, otherwise the legend is a lie.
         bool same_within = true;
         for (int n = 0; n <= bassel::core::kMaxN; ++n)
             for (int m = 1; m <= bassel::core::kMaxM; ++m)
@@ -41,7 +37,6 @@ int main()
                 if (mode_colour(a) == mode_colour(b)) distinct = false;
         check(distinct, "adjacent families are distinguishable");
 
-        // Out-of-range orders must not read past the table.
         const unsigned int a = mode_colour(-1);
         const unsigned int b = mode_colour(1000);
         check(a != 0 || b != 0, "extreme orders are handled without crashing");
@@ -52,7 +47,6 @@ int main()
         constexpr int kN = 200;
         float buf[kN];
 
-        // A real mode vanishes at the rim, and the sampled curve must too.
         for (int m = 1; m <= 3; ++m) {
             const int n = sample_mode_shape(0, m, 1.0, kN, buf);
             char label[64];
@@ -60,15 +54,12 @@ int main()
             check(n == kN && std::fabs(buf[kN - 1]) < 1e-6f, label, buf[kN - 1]);
         }
 
-        // The fundamental peaks at the centre with value 1.
         sample_mode_shape(0, 1, 1.0, kN, buf);
         check(std::fabs(buf[0] - 1.0f) < 1e-6f, "fundamental is 1 at the centre", buf[0]);
 
-        // An angular mode is zero at the centre.
         sample_mode_shape(2, 1, 1.0, kN, buf);
         check(std::fabs(buf[0]) < 1e-6f, "n=2 mode is 0 at the centre", buf[0]);
 
-        // Gain scales linearly, which is what the amplitude animation relies on.
         float unit[kN];
         float half[kN];
         sample_mode_shape(1, 1, 1.0, kN, unit);
@@ -78,7 +69,6 @@ int main()
             if (std::fabs(half[i] - unit[i] * 0.5f) > 1e-6f) linear = false;
         check(linear, "gain scales the curve linearly");
 
-        // Zero gain is silence, not a flat line of junk.
         sample_mode_shape(3, 2, 0.0, kN, buf);
         bool zeroed = true;
         for (int i = 0; i < kN; ++i)
@@ -91,7 +81,6 @@ int main()
 
     std::printf("ghost shapes\n");
     {
-        // The ghost is the unit-amplitude shape, so it must match gain = 1.
         constexpr int kN = 128;
         float live[kN];
         float ghost[kN];
@@ -105,9 +94,6 @@ int main()
 
     std::printf("display gain\n");
     {
-        // Full envelope maps to full height. The sign comes from the
-        // instantaneous displacement; the magnitude comes from the envelope, so
-        // the curve does not flicker as the displacement crosses zero.
         check(std::fabs(display_gain(1.0f, kDisplayReference) - 1.0f) < 1e-6f,
               "reference envelope is full height");
         check(std::fabs(display_gain(-1.0f, kDisplayReference) + 1.0f) < 1e-6f,
@@ -118,8 +104,6 @@ int main()
               "quarter envelope is quarter height");
         check(display_gain(0.0f, 0.0f) == 0.0f, "zero envelope is zero");
 
-        // The crossfade stability property: as the displacement oscillates but
-        // the envelope holds, the drawn magnitude must not change.
         bool stable = true;
         for (int i = 0; i < 32; ++i) {
             const float disp = std::sin(static_cast<float>(i) * 0.7f) * 0.5f;
@@ -128,14 +112,10 @@ int main()
         }
         check(stable, "gain magnitude is stable while the mode oscillates");
 
-        // The decay must be visible: a quieter envelope must draw a shorter curve.
-        // Normalising by the frame peak instead of a constant made the plot
-        // scale-invariant, which is why the tab looked frozen.
         const float loud = std::fabs(display_gain(0.0f, kDisplayReference));
         const float quiet = std::fabs(display_gain(0.0f, kDisplayReference * 0.1f));
         check(loud > quiet * 5.0f, "a decayed mode draws much shorter", loud / (quiet + 1e-9f));
 
-        // Clamped, so a mode louder than the reference cannot overflow the plot.
         check(std::fabs(display_gain(5.0f, kDisplayReference * 9.0f)) <= 1.0f,
               "gain is clamped to 1");
 
@@ -154,9 +134,6 @@ int main()
 
     std::printf("live data drives the curves\n");
     {
-        // End to end: strike, let it ring, and confirm the snapshot amplitudes
-        // produce non-trivial gains for several modes. This is what makes the
-        // tab animate rather than sit still.
         bassel::core::Synth synth;
         synth.set_sample_rate(48000.0);
         synth.set_param(bassel::core::ParamId::StrikeRadius, 0.5);
@@ -178,7 +155,6 @@ int main()
             if (std::fabs(display_gain(snap.amplitude[i], snap.envelope[i])) > 0.01f) ++visible;
         check(visible >= 5, "several modes are visible at once", visible);
 
-        // After a long decay the curves must fall back to nearly flat.
         bassel::core::Synth quiet;
         quiet.set_sample_rate(48000.0);
         quiet.set_param(bassel::core::ParamId::Decay, 0.05);

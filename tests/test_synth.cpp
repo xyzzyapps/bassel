@@ -1,4 +1,3 @@
-// Synth behaviour tests: stability, tuning accuracy, decay, and strike response.
 #include "core/membrane.hpp"
 #include "core/params.hpp"
 #include "core/presets.hpp"
@@ -27,7 +26,6 @@ void check(bool ok, const char *what, double detail = 0.0)
     }
 }
 
-// Goertzel magnitude of `freq` in `x`.
 double goertzel(const std::vector<float> &x, double freq, double sr)
 {
     const double w = 2.0 * kPi * freq / sr;
@@ -43,8 +41,6 @@ double goertzel(const std::vector<float> &x, double freq, double sr)
     return std::sqrt(re * re + im * im);
 }
 
-// Fine-grained peak search around an expected frequency: returns the offset in
-// cents of the true spectral peak.
 double peak_cents_off(const std::vector<float> &x, double expected, double sr)
 {
     double best_f = expected;
@@ -87,31 +83,23 @@ double rms_range(const std::vector<float> &x, std::size_t from, std::size_t to)
     return std::sqrt(sum / static_cast<double>(std::max<std::size_t>(1, to - from)));
 }
 
-// Spectral baseline for one preset: 24 log-spaced Goertzel bands from 40 Hz to
-// 8 kHz, each in dB relative to that row's strongest band. Stored rather than
-// recomputed so a timbre regression fails the suite. Bands are intentionally
-// coarse: the point is to survive honest retuning and catch a wrong partial set,
-// not to pin samples.
-//
-// Regenerate after a deliberate timbre change by running the suite and pasting
-// the printed rows.
 constexpr int kBandCount = 24;
 constexpr double kFingerprint[12][kBandCount] = {
-    {-37.092, -34.238, -31.279, -27.723, -23.321, -17.195, 0.000, -18.608, -29.215, -13.027, -28.660, -16.636, -33.697, -33.195, -38.299, -32.194, -47.211, -40.514, -38.773, -41.318, -39.658, -50.994, -45.651, -35.849}, // Tabla Dayan
-    {-32.670, -31.573, -28.412, 0.000, -12.463, -24.588, -12.652, -14.474, -22.307, -20.573, -17.727, -26.359, -24.769, -33.813, -36.766, -38.314, -42.981, -52.148, -46.490, -48.529, -46.984, -58.447, -52.486, -43.853}, // Tabla Bayan
-    {-40.010, -40.237, -38.618, -32.485, -30.068, -22.035, -17.130, -30.313, 0.000, -29.785, -21.187, -32.184, -24.066, -38.860, -26.597, -30.471, -34.211, -35.630, -33.493, -36.645, -26.786, -28.893, -31.765, -63.458}, // Mridangam
-    {-49.011, -47.132, -44.746, -41.241, -37.373, -33.740, -28.028, 0.000, -27.592, -38.510, -44.928, -29.647, -31.028, -41.300, -27.981, -40.825, -44.990, -54.865, -46.846, -49.930, -46.965, -56.141, -53.359, -41.737}, // Ghatam
-    {-31.108, -28.168, -24.810, -20.466, -13.896, 0.000, -14.665, -22.838, -35.195, -19.417, -22.785, -23.736, -25.701, -35.129, -28.650, -26.350, -36.761, -32.787, -34.357, -38.262, -25.174, -26.067, -30.588, -38.906}, // Dholak
-    {-21.136, -16.520, -6.591, 0.000, -12.959, -3.580, -7.335, -18.132, -13.365, -19.671, -22.017, -22.845, -23.028, -31.109, -32.065, -27.757, -38.588, -35.605, -34.389, -38.691, -27.505, -29.338, -33.376, -33.006}, // Dhol
-    {-29.571, -30.972, -28.563, -25.730, -21.604, -19.078, -13.603, -9.300, 0.000, -6.718, -17.451, -10.600, -8.733, -13.447, -15.790, -15.515, -20.169, -14.074, -21.010, -37.605, -8.739, -12.117, -17.498, -19.362}, // Kanjira
-    {-39.324, -35.921, -32.005, -26.588, 0.000, -20.221, -29.812, -46.537, -27.269, -40.200, -33.072, -29.846, -36.000, -37.769, -45.427, -40.310, -47.302, -56.528, -48.679, -51.809, -48.699, -57.593, -55.123, -43.346}, // Thavil
-    {-16.744, -15.224, -10.247, 0.000, -17.821, -3.320, -1.835, -14.244, -14.665, -15.218, -4.599, -4.499, -18.222, -22.864, -25.716, -26.891, -30.006, -34.948, -34.451, -36.193, -36.196, -43.489, -40.793, -36.286}, // Timpani
-    {-16.540, 0.000, -13.013, -5.664, -12.165, -13.010, -16.771, -17.280, -26.181, -21.207, -20.235, -22.454, -24.974, -29.968, -32.371, -31.114, -36.317, -46.798, -38.657, -40.908, -38.942, -50.069, -44.799, -35.011}, // Bass Drum
-    {-38.124, -38.854, -36.380, -33.597, -29.630, -26.779, -18.273, 0.000, -21.857, -10.443, -28.003, -25.607, -21.451, -39.315, -21.048, -27.151, -25.796, -20.434, -30.371, -35.140, -16.162, -19.089, -25.702, -23.552}, // Snare Drum
-    {-38.330, -35.002, -31.202, -26.018, 0.000, -21.853, -12.561, -30.101, -25.918, -25.057, -32.543, -30.220, -39.040, -35.459, -40.246, -39.616, -45.201, -56.107, -47.497, -49.928, -47.718, -58.515, -53.727, -43.426}, // Frame Drum
+    {-37.092, -34.238, -31.279, -27.723, -23.321, -17.195, 0.000, -18.608, -29.215, -13.027, -28.660, -16.636, -33.697, -33.195, -38.299, -32.194, -47.211, -40.514, -38.773, -41.318, -39.658, -50.994, -45.651, -35.849},
+    {-32.670, -31.573, -28.412, 0.000, -12.463, -24.588, -12.652, -14.474, -22.307, -20.573, -17.727, -26.359, -24.769, -33.813, -36.766, -38.314, -42.981, -52.148, -46.490, -48.529, -46.984, -58.447, -52.486, -43.853},
+    {-40.010, -40.237, -38.618, -32.485, -30.068, -22.035, -17.130, -30.313, 0.000, -29.785, -21.187, -32.184, -24.066, -38.860, -26.597, -30.471, -34.211, -35.630, -33.493, -36.645, -26.786, -28.893, -31.765, -63.458},
+    {-49.011, -47.132, -44.746, -41.241, -37.373, -33.740, -28.028, 0.000, -27.592, -38.510, -44.928, -29.647, -31.028, -41.300, -27.981, -40.825, -44.990, -54.865, -46.846, -49.930, -46.965, -56.141, -53.359, -41.737},
+    {-31.108, -28.168, -24.810, -20.466, -13.896, 0.000, -14.665, -22.838, -35.195, -19.417, -22.785, -23.736, -25.701, -35.129, -28.650, -26.350, -36.761, -32.787, -34.357, -38.262, -25.174, -26.067, -30.588, -38.906},
+    {-21.136, -16.520, -6.591, 0.000, -12.959, -3.580, -7.335, -18.132, -13.365, -19.671, -22.017, -22.845, -23.028, -31.109, -32.065, -27.757, -38.588, -35.605, -34.389, -38.691, -27.505, -29.338, -33.376, -33.006},
+    {-29.571, -30.972, -28.563, -25.730, -21.604, -19.078, -13.603, -9.300, 0.000, -6.718, -17.451, -10.600, -8.733, -13.447, -15.790, -15.515, -20.169, -14.074, -21.010, -37.605, -8.739, -12.117, -17.498, -19.362},
+    {-39.324, -35.921, -32.005, -26.588, 0.000, -20.221, -29.812, -46.537, -27.269, -40.200, -33.072, -29.846, -36.000, -37.769, -45.427, -40.310, -47.302, -56.528, -48.679, -51.809, -48.699, -57.593, -55.123, -43.346},
+    {-16.744, -15.224, -10.247, 0.000, -17.821, -3.320, -1.835, -14.244, -14.665, -15.218, -4.599, -4.499, -18.222, -22.864, -25.716, -26.891, -30.006, -34.948, -34.451, -36.193, -36.196, -43.489, -40.793, -36.286},
+    {-16.540, 0.000, -13.013, -5.664, -12.165, -13.010, -16.771, -17.280, -26.181, -21.207, -20.235, -22.454, -24.974, -29.968, -32.371, -31.114, -36.317, -46.798, -38.657, -40.908, -38.942, -50.069, -44.799, -35.011},
+    {-38.124, -38.854, -36.380, -33.597, -29.630, -26.779, -18.273, 0.000, -21.857, -10.443, -28.003, -25.607, -21.451, -39.315, -21.048, -27.151, -25.796, -20.434, -30.371, -35.140, -16.162, -19.089, -25.702, -23.552},
+    {-38.330, -35.002, -31.202, -26.018, 0.000, -21.853, -12.561, -30.101, -25.918, -25.057, -32.543, -30.220, -39.040, -35.459, -40.246, -39.616, -45.201, -56.107, -47.497, -49.928, -47.718, -58.515, -53.727, -43.426},
 };
 
-} // namespace
+}
 
 int main()
 {
@@ -121,8 +109,6 @@ int main()
     {
         const ModeTable &t = mode_table();
         check(t.ratio_min == 1.0, "fundamental ratio is 1", t.ratio_min);
-        // The first three ratios of a circular membrane are 1, 1.593, 2.135
-        // (j11/j01, j21/j01). These are the classic inharmonic partials.
         char buf[64];
         std::snprintf(buf, sizeof(buf), "second partial ~1.593 (got %.4f)", t.modes[1].ratio);
         check(std::fabs(t.modes[1].ratio - 1.5933) < 0.01, buf, t.modes[1].ratio);
@@ -179,7 +165,6 @@ int main()
 
     std::printf("tuning accuracy\n");
     {
-        // With no pitch drop the fundamental must land within a few cents.
         for (double hz : {41.20, 55.0, 82.41, 110.0}) {
             Synth s;
             s.set_sample_rate(sr);
@@ -190,7 +175,6 @@ int main()
             s.set_param(ParamId::Damping, 0.0);
             s.strike(0.8);
             auto x = render(s, 2.0, sr);
-            // Analyse the sustain, after the attack transient has settled.
             std::vector<float> tail(x.begin() + static_cast<long>(0.5 * sr), x.end());
             const double cents = peak_cents_off(tail, hz, sr);
             char buf[96];
@@ -211,7 +195,6 @@ int main()
         const double quiet = peak_abs(render(s, 0.3, sr));
         check(loud > quiet * 2.0, "louder velocity gives more output", loud / quiet);
 
-        // A centre strike excites only n=0 modes; a rim strike excites others.
         Synth centre;
         centre.set_sample_rate(sr);
         centre.set_param(ParamId::StrikeRadius, 0.0);
@@ -256,9 +239,6 @@ int main()
 
     std::printf("stick azimuth\n");
     {
-        // The stick angle must reach the snapshot, because the renderer draws the
-        // lobes at the strike azimuth. It must NOT change the sound: rotating the
-        // pattern does not move any mode's amplitude or frequency.
         Synth a;
         a.set_sample_rate(sr);
         a.set_param(ParamId::StickAzimuth, 0.0);
@@ -279,7 +259,13 @@ int main()
         check(std::fabs(sb.strike_phi - 3.14159265) < 1e-5, "azimuth 180 gives phi pi",
               sb.strike_phi);
 
-        // Identical modes and energy: only the phase of the pattern differs.
+        bool angles_match = true;
+        for (int i = 0; i < kModeCount; ++i) {
+            const double want = mode_table().modes[i].n * sb.strike_phi;
+            if (std::fabs(sb.mode_angle[i] - want) > 1e-4) angles_match = false;
+        }
+        check(angles_match, "snapshot carries the per-mode angular phase");
+
         bool same_modes = true;
         for (int i = 0; i < kModeCount; ++i)
             if (std::fabs(sa.amplitude[i] - sb.amplitude[i]) > 1e-6f) same_modes = false;
@@ -290,8 +276,6 @@ int main()
 
     std::printf("stick height and tilt\n");
     {
-        // These are presentation-only. Changing them must leave the audio path
-        // bit-identical, otherwise a cosmetic control would alter the sound.
         auto render_with = [&](double height, double tilt) {
             Synth s;
             s.set_sample_rate(sr);
@@ -392,7 +376,6 @@ int main()
         check(finite, "kettle coupling stays finite");
         check(peak_abs(wet) < 4.0, "kettle coupling stays bounded", peak_abs(wet));
 
-        // The spring stiffness scales with tuning squared, so check the edges.
         for (double hz : {30.0, 400.0}) {
             Synth s;
             s.set_sample_rate(sr);
@@ -433,6 +416,53 @@ int main()
         check(peak_abs(wet) < 4.0, "body resonators stay bounded", peak_abs(wet));
     }
 
+    std::printf("second stick\n");
+    {
+        auto render_two = [&](double level) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Stick2Level, level);
+            s.set_param(ParamId::Stick2Radius, 0.7);
+            s.set_param(ParamId::Stick2Azimuth, 40.0);
+            s.strike(1.0);
+            return render(s, 0.3, sr);
+        };
+        const auto one = render_two(0.0);
+        const auto two = render_two(0.8);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < two.size(); ++i) {
+            if (one[i] != two[i]) different = true;
+            if (!std::isfinite(two[i])) finite = false;
+        }
+        check(different, "second stick changes the sound");
+        check(finite, "second stick stays finite");
+        check(peak_abs(two) < 4.0, "second stick stays bounded", peak_abs(two));
+
+        auto render_two_vel = [&](double velocity) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Stick2Level, 0.8);
+            s.set_param(ParamId::Stick2Velocity, velocity);
+            s.set_param(ParamId::Stick2Radius, 0.7);
+            s.set_param(ParamId::Stick2Azimuth, 40.0);
+            s.strike(1.0);
+            return render(s, 0.3, sr);
+        };
+        const auto v0 = render_two_vel(0.0);
+        const auto v1 = render_two_vel(1.0);
+        bool same_as_one = v0.size() == one.size();
+        bool vel_changes = false;
+        for (std::size_t i = 0; i < v0.size(); ++i) {
+            if (v0[i] != one[i]) same_as_one = false;
+            if (v0[i] != v1[i]) vel_changes = true;
+        }
+        check(same_as_one, "zero second-stick velocity is the one-stick sound");
+        check(vel_changes, "second-stick velocity changes the sound");
+    }
+
     std::printf("snapshot\n");
     {
         Synth s;
@@ -446,7 +476,6 @@ int main()
         check(snap.energy > 0.0f, "snapshot energy after strike", snap.energy);
         check(snap.strike_count == 1, "strike count tracked", snap.strike_count);
 
-        // Energy must fall monotonically over the tail.
         float prev = snap.energy;
         bool monotone = true;
         for (int i = 0; i < 20; ++i) {
@@ -478,7 +507,6 @@ int main()
             Synth s;
             s.set_sample_rate(sr);
             for (int i = 0; i < 11; ++i) s.set_param(ids[i], values[i]);
-            // This test is the non-audio thread, so resolve the loading here.
             s.solve_loading();
             s.strike(0.8);
             const auto x = render(s, 1.0, sr);
@@ -493,7 +521,6 @@ int main()
             for (int b = 0; b < kBandCount; ++b)
                 dist += std::fabs((row[b] - loudest) - kFingerprint[p][b]);
 
-            // Printed so a deliberate change can be regenerated.
             std::printf("    {");
             for (int b = 0; b < kBandCount; ++b)
                 std::printf("%.3f%s", row[b] - loudest, b + 1 < kBandCount ? ", " : "");
@@ -513,7 +540,7 @@ int main()
         s.set_param(ParamId::Decay, 4.0);
         s.strike(1.0);
         float block[128];
-        s.process(block, 128); // warm the mode table and the caches
+        s.process(block, 128);
 
         const int blocks = 200;
         const auto t0 = clock::now();
@@ -526,9 +553,6 @@ int main()
                       ms, budget);
         check(ms < budget, buf, ms);
 
-        // A loading change must not solve in the callback: the audio thread
-        // only adopts a published table. The solve is timed separately, as the
-        // non-real-time operation it is.
         s.set_param(ParamId::LoadRadius, 0.37);
         s.set_param(ParamId::LoadDensity, 60.0);
         const auto t1 = clock::now();
@@ -544,7 +568,7 @@ int main()
         const double solve_ms = std::chrono::duration<double, std::milli>(clock::now() - t2).count();
         std::snprintf(buf, sizeof(buf), "off-thread solve completes (%.1f ms)", solve_ms);
         check(solve_ms < 500.0, buf, solve_ms);
-        s.process(block, 128); // adopt the new table
+        s.process(block, 128);
     }
 
     std::printf("sample rates\n");

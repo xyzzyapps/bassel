@@ -412,13 +412,15 @@ into your CLAP folder". Nothing is signed, so some hosts will warn.
 
 ## 4. Interaction gaps
 
-### 4.1 Two sticks on one membrane is not implemented
+### 4.1 (fixed) Two sticks on one membrane
 
-This is the agreed next feature, not a defect. Recorded here so its absence is
-explicit: the instrument has **one** mallet, one strike point, and one voice. Two
-sticks on the *same* head at *different* points simultaneously — which is how tabla
-and mridangam are played — would need per-stick position/angle/height with a shared
-membrane, as agreed.
+The synth now accepts a second beater (`Stick 2`, `Stick 2 Pos`, `Stick 2 Angle`)
+and combines the two excitations as a vector per mode, so both strike points
+contribute energy to the shared membrane. At level zero the one-stick path is
+bit-identical to before, both mallets are drawn, the snapshot carries a per-mode
+angular phase used by the 3D view and the Bessel disc, and `Stick 2 Vel` sets the
+second stick's velocity independently (zero velocity is bit-identical to one
+stick).
 
 ### 4.2 Computer keyboard velocity is fixed
 
@@ -536,7 +538,7 @@ Listed so they are not mistaken for missing work:
 | 2.11 | mode ordering swept at 40 random points, not proven | low (residual) | small |
 | 3.3a | link failures are silent, hides ordinary errors | low (toolchain) | workaround |
 | 3.x | Windows only, one GUI per process, GL 3.3, unsigned | low (platform) | large |
-| 4.1 | two sticks not implemented | feature, agreed next | medium |
+| 4.1 | two sticks | **fixed** | done |
 | 4.2–4.6 | velocity, MIDI learn, units, feedback | low | small |
 | 5.x | audio baseline and real-budget RT guard added; GUI untested, hosts unproven | low (process) | small–medium |
 

@@ -17,10 +17,6 @@
 namespace bassel::gui {
 namespace {
 
-// One raylib context per process. raylib keeps window, GL batch, font and
-// shader state in file-scope statics, so a second GUI would silently take over
-// the first one's context. The guard is also what stops two plugin instances
-// from fighting over the window.
 std::mutex g_gui_mutex;
 bool g_gui_open = false;
 
@@ -49,14 +45,9 @@ void draw_round_outline(Rectangle r, float roundness, float thickness, Color col
     DrawRectangleRoundedLinesEx(r, roundness, 8, thickness, color);
 }
 
-// A vertical slider: track, filled portion, and a handle. Drawn as the primary
-// control because the parameter count is small and vertical travel gives fine
-// resolution.
 void draw_slider(const UiRect &slot, float normalised, bool hovered, bool active, float scale,
                  float top_margin, float bottom_margin)
 {
-    // The caller passes the room its label and value text need, so the same
-    // widget works in a one- or two-row panel.
     const Rectangle track{slot.x + slot.w * 0.5f - 3.0f, slot.y + top_margin, 6.0f,
                           std::max(6.0f, slot.h - top_margin - bottom_margin)};
     draw_round_rect(track, 1.0f, kTrack);
@@ -70,7 +61,7 @@ void draw_slider(const UiRect &slot, float normalised, bool hovered, bool active
                (active ? 8.0f : 6.5f) * scale, kInk);
 }
 
-} // namespace
+}
 
 Gui::Gui() = default;
 
@@ -93,8 +84,6 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
     width_ = std::max(width, kMinWidth);
     height_ = std::max(height, kMinHeight);
 
-    // The raylib window is always created hidden; in embedded mode it becomes a
-    // child of the DAW's window, otherwise it is shown as a top-level window.
     SetTraceLogCallback(nullptr);
     SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_WINDOW_HIDDEN | FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
@@ -106,10 +95,7 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
     }
 
     raylib_window_ = GetWindowHandle();
-    SetExitKey(KEY_NULL); // Escape must not close the plugin window
-    // No SetTargetFPS: in the plugin the host timer paces frames, and sleeping
-    // inside EndDrawing would stall the host's UI thread. The standalone paces
-    // its own loop.
+    SetExitKey(KEY_NULL);
 
     if (parent_hwnd) {
         host_ = platform::adopt_parent(parent_hwnd);
@@ -119,7 +105,6 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
             host_ = nullptr;
         } else {
             embedded_ = true;
-            // Match the GL framebuffer to the space the host gave us.
             int cw = 0, ch = 0;
             platform::client_size(host_, &cw, &ch);
             if (cw > 0 && ch > 0) set_size(cw, ch);
@@ -145,8 +130,6 @@ bool Gui::create(void *parent_hwnd, int width, int height, const HostCallbacks &
         platform::set_child_rect(raylib_window_, 0, 0, width_, height_);
     }
 
-    // Load the embedded typeface while the new GL context is current. A failure
-    // is not fatal: draw_text()/measure_text() fall back to raylib's font.
     font_load();
 
     created_ = true;
@@ -162,13 +145,7 @@ void Gui::destroy()
 
     std::lock_guard<std::mutex> lock(g_gui_mutex);
 
-    // Order matters: release every GPU resource while the context is still
-    // current, then detach the child from the host while raylib still owns a
-    // valid HWND, then tear down the GL context, then the host window.
-    // Skipping the first step is not just a leak: unloading a shader or mesh
-    // after CloseWindow() touches a dead context and corrupts the heap.
     renderer_.release_gpu();
-    // The font atlas is a GPU texture too, so it must go before CloseWindow().
     font_unload();
 
     if (raylib_window_) {
@@ -191,10 +168,8 @@ void Gui::destroy()
 bool Gui::attach_to_parent(void *parent_hwnd)
 {
     if (!created_ || !raylib_window_) return false;
-    if (embedded_ && host_) return true; // already there
+    if (embedded_ && host_) return true;
 
-    // A floating GUI owns a top-level window; adopting the host's window means
-    // dropping our own frame and becoming a child.
     if (host_) {
         platform::destroy(host_);
         host_ = nullptr;
@@ -220,7 +195,6 @@ void Gui::set_visible(bool visible)
 {
     if (!created_) return;
     if (embedded_) {
-        // The host controls our placement inside its window; just render or stop.
         return;
     }
     platform::set_visible(raylib_window_, visible);
@@ -254,8 +228,6 @@ void Gui::render_frame()
 {
     if (!created_) return;
 
-    // A closed host window means the DAW hid us; skip drawing but keep the
-    // context alive for a reopen.
     if (embedded_ && host_ && !platform::host_alive(host_)) return;
 
     platform::pump_messages();
@@ -272,12 +244,8 @@ void Gui::render_frame()
 
     if (cb_.snapshot_get) cb_.snapshot_get(cb_.user, snap_);
 
-    // Camera input: left-drag orbits, shift+left-drag pans, wheel zooms. Only
-    // when the pointer is over the plot, so slider drags do not spin the view.
     const Vector2 mouse = GetMousePosition();
     const bool over_plot = ui_.plot.contains(mouse.x, mouse.y);
-    // Orbiting only makes sense on the 3D tab; on the Bessel tab the plot is a
-    // flat chart and dragging it should do nothing.
     const bool can_orbit = over_plot && tab_ == Tab::Membrane;
 
     if (can_orbit && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -311,16 +279,15 @@ void Gui::render_frame()
     BeginDrawing();
     ClearBackground(kBg);
 
-    // --- 3D plot -----------------------------------------------------------
     last_frame_time_ = GetFrameTime();
     const StickPlacement stick = stick_placement();
+    const StickPlacement stick2 = stick_placement2();
     renderer_.update(snap_, last_frame_time_, stick);
 
     if (tab_ == Tab::Membrane) {
         const unsigned int plot_tex = renderer_.draw_to_target(
-            static_cast<int>(ui_.plot.w), static_cast<int>(ui_.plot.h), view_, stick);
+            static_cast<int>(ui_.plot.w), static_cast<int>(ui_.plot.h), view_, stick, stick2);
         if (plot_tex != 0) {
-            // Render textures are stored flipped, hence the negative source height.
             Rectangle src{0.0f, 0.0f, static_cast<float>(ui_.plot.w),
                           -static_cast<float>(ui_.plot.h)};
             Rectangle dst{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h};
@@ -329,7 +296,6 @@ void Gui::render_frame()
                            src, dst, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
         }
     } else {
-        // The Bessel tab is 2D only, so it needs no render target.
         DrawRectangleRec(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h},
                          Color{252, 252, 254, 255});
         draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_,
@@ -349,16 +315,31 @@ StickPlacement Gui::stick_placement() const
     StickPlacement s;
     if (!cb_.param_get) return s;
 
-    // param_get yields the NORMALISED value in [0,1], not the physical value.
-    // Assigning it directly meant the stick's angles were always 0..1 degrees,
-    // i.e. effectively no tilt and no azimuth: the slider moved but the geometry
-    // never did. Every field must go through param_from_normalised.
     const auto physical = [this](core::ParamId id) {
         return core::param_from_normalised(id, cb_.param_get(cb_.user, id));
     };
 
     s.radius = static_cast<float>(physical(core::ParamId::StrikeRadius));
     s.azimuth_deg = static_cast<float>(physical(core::ParamId::StickAzimuth));
+    s.height = static_cast<float>(physical(core::ParamId::StickHeight));
+    s.tilt_deg = static_cast<float>(physical(core::ParamId::StickTilt));
+    s.load_radius = static_cast<float>(physical(core::ParamId::LoadRadius));
+    return s;
+}
+
+StickPlacement Gui::stick_placement2() const
+{
+    StickPlacement s;
+    s.level = 0.0f;
+    if (!cb_.param_get) return s;
+
+    const auto physical = [this](core::ParamId id) {
+        return core::param_from_normalised(id, cb_.param_get(cb_.user, id));
+    };
+
+    s.level = static_cast<float>(physical(core::ParamId::Stick2Level));
+    s.radius = static_cast<float>(physical(core::ParamId::Stick2Radius));
+    s.azimuth_deg = static_cast<float>(physical(core::ParamId::Stick2Azimuth));
     s.height = static_cast<float>(physical(core::ParamId::StickHeight));
     s.tilt_deg = static_cast<float>(physical(core::ParamId::StickTilt));
     s.load_radius = static_cast<float>(physical(core::ParamId::LoadRadius));
@@ -372,12 +353,10 @@ void Gui::draw_ui()
 
     draw_tabs();
 
-    // Plot frame.
     draw_round_outline(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h}, 0.02f, 1.0f,
                        rgba(210, 214, 224, 255));
 
     if (tab_ == Tab::Membrane) {
-        // Name the loudest mode actually ringing, not a fixed one.
         const core::ModeTable &table = core::mode_table();
         int strongest = 0;
         for (int i = 1; i < core::kModeCount; ++i)
@@ -389,7 +368,6 @@ void Gui::draw_ui()
         draw_text(title, static_cast<int>(ui_.plot.x + 14.0f), static_cast<int>(ui_.plot.y + 10.0f),
                  static_cast<int>(15.0f * s), kInkDim);
 
-        // Camera reset button.
         const bool hot = ui_.reset_view.contains(mouse.x, mouse.y);
         draw_round_rect(Rectangle{ui_.reset_view.x, ui_.reset_view.y, ui_.reset_view.w,
                                   ui_.reset_view.h},
@@ -405,10 +383,7 @@ void Gui::draw_ui()
         draw_scale_toggle();
     }
 
-    // Instrument selector is drawn at the end of draw_ui so its open list paints
-    // above the plot, the panel and the keybed.
 
-    // Control panel.
     draw_round_rect(Rectangle{ui_.panel.x, ui_.panel.y, ui_.panel.w, ui_.panel.h}, 0.06f, kPanel);
     draw_round_outline(Rectangle{ui_.panel.x, ui_.panel.y, ui_.panel.w, ui_.panel.h}, 0.06f, 1.0f,
                        rgba(222, 226, 236, 255));
@@ -428,7 +403,6 @@ void Gui::draw_ui()
         const bool is_hover = (hover == i);
         const bool is_active = (ui_state_.active_slot == i);
 
-        // Begin a drag on press.
         if (is_hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             ui_state_.active_slot = i;
             ui_state_.drag_start_norm = norm;
@@ -439,14 +413,10 @@ void Gui::draw_ui()
         if (is_active) {
             const double next = ui_drag_to_normalised(ui_state_.drag_start_norm, ui_state_.drag_start_y,
                                                       mouse.y, slot.h);
-            // Only report real changes: firing every frame spams the host's
-            // parameter events with identical values.
             if (cb_.param_changed && std::fabs(next - norm) > 1e-9)
                 cb_.param_changed(cb_.user, id, next);
         }
 
-        // The text metrics come first so the slider leaves exactly the room the
-        // label and value need; that is what makes it work in two rows.
         const int label_size = std::max(8, static_cast<int>(12.0f * s));
         const int value_size = std::max(8, static_cast<int>(13.0f * s));
         const float top = static_cast<float>(label_size) + 2.0f;
@@ -454,7 +424,6 @@ void Gui::draw_ui()
 
         draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s, top, bottom);
 
-        // Label above, value below.
         const int label_w = measure_text(info->name, label_size);
         draw_text(info->name, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
                  static_cast<int>(slot.y), label_size, kInkDim);
@@ -467,14 +436,12 @@ void Gui::draw_ui()
                  kInk);
     }
 
-    // Release the drag anywhere outside the panel.
     if (ui_state_.active_slot >= 0 && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
         const core::ParamId id = static_cast<core::ParamId>(ui_state_.active_slot);
         if (cb_.gesture_end) cb_.gesture_end(cb_.user, id);
         ui_state_.active_slot = -1;
     }
 
-    // Footer hint. Only meaningful on the membrane tab, where the camera exists.
     if (tab_ == Tab::Membrane) {
         const char *hint =
             "drag: orbit   shift+drag: pan   wheel: zoom   keyboard: A W S E D F T G Y H U J K";
@@ -485,15 +452,9 @@ void Gui::draw_ui()
 
     draw_keybed();
 
-    // Instrument selector last: its open list is a floating menu over the plot
-    // and the panel, so it must paint on top of both. Drawing it earlier left the
-    // panel covering 10 of its 12 rows.
     draw_presets();
 }
 
-// Draws the instrument dropdown. The closed field always shows the current
-// instrument; clicking it opens a list above, because the bar sits directly above
-// the piano and a downward list would be clipped by the window edge.
 void Gui::draw_presets()
 {
     const float s = ui_.scale;
@@ -508,7 +469,6 @@ void Gui::draw_presets()
 
     ui_layout_presets(ui_, names, n, kPresetCapacity, preset_open_);
 
-    // --- closed field -------------------------------------------------------
     const UiRect &f = ui_.preset_field;
     const bool field_hot = ui_preset_field_at(ui_, mouse.x, mouse.y);
 
@@ -522,7 +482,6 @@ void Gui::draw_presets()
     draw_text(label, static_cast<int>(f.x + 8.0f), static_cast<int>(f.y + (f.h - label_size) * 0.5f),
              label_size, rgba(140, 144, 156, 255));
 
-    // Current instrument name, and the chevron.
     const char *shown = (current >= 0 && current < n) ? names[current] : "Custom";
     const int name_size = static_cast<int>(12.5f * s);
     draw_text(shown, static_cast<int>(f.x + 76.0f * s),
@@ -531,7 +490,6 @@ void Gui::draw_presets()
     const float cx = f.x + f.w - 14.0f;
     const float cy = f.y + f.h * 0.5f;
     const float arm = 4.0f;
-    // Chevron points up when open, down when closed.
     if (preset_open_) {
         DrawTriangle(Vector2{cx - arm, cy + arm * 0.6f}, Vector2{cx + arm, cy + arm * 0.6f},
                      Vector2{cx, cy - arm * 0.6f}, kInkDim);
@@ -542,13 +500,10 @@ void Gui::draw_presets()
 
     if (field_hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) preset_open_ = !preset_open_;
 
-    // --- open list ----------------------------------------------------------
     if (!preset_open_ || ui_.preset_list.h <= 0.0f) return;
 
     const int hover = ui_preset_at(ui_, n, mouse.x, mouse.y);
 
-    // Panel behind the rows, plus an outline, so the list reads as a floating menu
-    // over the plot.
     DrawRectangleRec(Rectangle{ui_.preset_list.x - 1.0f, ui_.preset_list.y - 1.0f,
                                ui_.preset_list.w + 2.0f, ui_.preset_list.h + 2.0f},
                      Color{255, 255, 255, 245});
@@ -567,7 +522,6 @@ void Gui::draw_presets()
             DrawRectangleRec(Rectangle{r.x, r.y, r.w, r.h}, rgba(242, 245, 252, 255));
         }
 
-        // Text baseline, clamped so a short row does not push the label out.
         const int ty = static_cast<int>(r.y + (r.h - item_size) * 0.5f);
         draw_text(names[i], static_cast<int>(r.x + 8.0f), ty, item_size,
                  (i == current) ? kAccent : kInk);
@@ -578,15 +532,11 @@ void Gui::draw_presets()
         preset_open_ = false;
     }
 
-    // Clicking anywhere else closes the list, which is the behaviour a menu is
-    // expected to have.
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && hover < 0 && !field_hot) preset_open_ = false;
 
-    // Escape closes it too.
     if (IsKeyPressed(KEY_ESCAPE)) preset_open_ = false;
 }
 
-// Draw glyph button for the Bessel tab's disc mode. Returns true if clicked.
 bool Gui::draw_disc_toggle()
 {
     const float s = ui_.scale;
@@ -611,7 +561,6 @@ bool Gui::draw_disc_toggle()
     return false;
 }
 
-// Second toggle on the Bessel tab: how the radial curves are sized.
 bool Gui::draw_scale_toggle()
 {
     const float s = ui_.scale;
@@ -647,8 +596,6 @@ void Gui::draw_tabs()
         const bool selected = (static_cast<int>(tab_) == i);
         const bool hot = (hover == i);
 
-        // The selected tab reads as connected to the panel below: filled white
-        // with the bottom edge removed, which is the standard tab affordance.
         const Color fill = selected ? kPanel : (hot ? rgba(238, 241, 248, 255) : rgba(246, 247, 250, 255));
         draw_round_rect(Rectangle{r.x, r.y, r.w, r.h}, 0.28f, fill);
         draw_round_outline(Rectangle{r.x, r.y, r.w, r.h}, 0.28f, 1.0f,
@@ -669,8 +616,6 @@ void Gui::draw_keybed()
     const float s = ui_.scale;
     const Vector2 mouse = GetMousePosition();
 
-    // Keybed backing, so the piano reads as one instrument rather than loose
-    // rectangles on the background.
     draw_round_rect(Rectangle{ui_.keybed.x, ui_.keybed.y, ui_.keybed.w, ui_.keybed.h}, 0.05f,
                     rgba(238, 240, 246, 255));
 
@@ -684,21 +629,17 @@ void Gui::draw_keybed()
     const Color black_down{64, 110, 220, 255};
     const Color edge{196, 200, 212, 255};
 
-    // White keys first, then black keys on top.
     for (int i = 0; i < kWhiteKeyCount; ++i) {
         const int note = ui_white_key_note(i);
         const UiRect &r = ui_.white_key[i];
         const bool down = (held_mouse_note_ == note) || (held_computer_note_ == note) ||
                           (note >= 0 && note < 128 && held_key_[note]);
-        // The hover highlight is suppressed while a key is down so the pressed
-        // colour is unambiguous.
         const bool hot = !down && ui_state_.hover_key == note;
 
         const Color fill = down ? white_down : (hot ? white_hot : white);
         DrawRectangleRec(Rectangle{r.x + 1.0f, r.y, r.w - 2.0f, r.h}, fill);
         DrawRectangleLinesEx(Rectangle{r.x + 1.0f, r.y, r.w - 2.0f, r.h}, 1.0f, edge);
 
-        // Label the C keys, which is what players navigate by.
         if (note % 12 == 0) {
             char label[8];
             std::snprintf(label, sizeof(label), "C%d", note / 12 - 1);
@@ -721,12 +662,10 @@ void Gui::draw_keybed()
 
         const Color fill = down ? black_down : (hot ? black_hot : black);
         DrawRectangleRec(Rectangle{r.x, r.y, r.w, r.h}, fill);
-        // A subtle top highlight reads as a bevel and makes the key look physical.
         DrawRectangle(static_cast<int>(r.x), static_cast<int>(r.y), static_cast<int>(r.w),
                       static_cast<int>(2.0f * s), rgba(96, 100, 112, 255));
     }
 
-    // Pluck the key under the pointer, and let a drag glide between notes.
     if (ui_state_.hover_key >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         held_mouse_note_ = ui_state_.hover_key;
         if (cb_.note_on) cb_.note_on(cb_.user, held_mouse_note_, 1.0f);
@@ -745,8 +684,6 @@ void Gui::draw_keybed()
 
 void Gui::handle_keyboard()
 {
-    // One computer key at a time is enough for playable testing, but track all
-    // held keys so chords still release correctly.
     for (int code = 32; code < 128; ++code) {
         const int offset = computer_key_offset(code);
         if (offset < 0) continue;
@@ -763,13 +700,9 @@ void Gui::handle_keyboard()
         }
     }
 
-    // Z and X transpose the computer keyboard by an octave, so the whole
-    // instrument range is reachable without a MIDI controller.
     if (IsKeyPressed(KEY_Z)) computer_base_note_ = std::max(kLowestNote, computer_base_note_ - 12);
     if (IsKeyPressed(KEY_X)) computer_base_note_ = std::min(108, computer_base_note_ + 12);
 
-    // Space chokes the head, like a hand on the drum. note_off only releases
-    // the keys; the choke is separate because a struck drum rings on.
     if (IsKeyPressed(KEY_SPACE)) {
         for (int n = 0; n < 128; ++n)
             if (held_key_[n]) {
@@ -792,4 +725,4 @@ void Gui::release_all_notes()
     held_computer_note_ = -1;
 }
 
-} // namespace bassel::gui
+}
