@@ -152,6 +152,47 @@ Approved decisions:
 - [x] 15.4 The plugin runs the solve from the main thread (`host->request_callback`, timer, `on_main_thread`); the standalone from its UI loop.
 - [x] 15.5 `test_synth` now asserts the real budget for both the steady and loading-change blocks, and times the solve separately (39 ms).
 
+## Phase 16 - 2.9 first slice: snare wires (approved, done)
+
+- [x] 16.1 `Wires` parameter (id 12) and per-preset wire amounts; Snare Drum 0.9, Kanjira 0.35, Mridangam 0.25, Dholak 0.20, Dhol 0.10.
+- [x] 16.2 Band-passed noise gated by the head's envelope; skipped entirely at zero so the output is bit-identical.
+- [x] 16.3 State format bumped to `BASSEL02`; `BASSEL01` blobs still load (missing Wires takes its default).
+- [x] 16.4 Tests: wires change the sound, stay finite and bounded; preset spectral baseline regenerated for the five affected rows.
+
+## Phase 17 - 2.9 second slice: coupled second head (approved, done)
+
+- [x] 17.1 Second modal bank (`y1b_`, `y2b_`, `freq_b_`, `decay_b_`) with its own tuning offset.
+- [x] 17.2 Symmetric per-sample exchange between matching modes; stable for the coefficient below 0.5 (max is 0.25).
+- [x] 17.3 `H2 Pitch` and `Coupling` parameters (ids 13, 14); state magic `BASSEL03`, with `BASSEL01`/`BASSEL02` still accepted.
+- [x] 17.4 Snapshot and energy sum both heads.
+- [x] 17.5 Tests: second head silent without coupling, coupling changes the sound, output finite and bounded.
+
+## Next up - 2.9 remaining (approved, design only)
+
+- [ ] Shell/air coupling between the heads (a shared compliance instead of the direct exchange).
+- [ ] Second head excites the wires too, not only the first.
+- [ ] Per-head loading and a two-headed preset that sets coupling.
+- [x] Two-row parameter panel when there are more than 12 slots; slider margins now derive from the label/value text height. Verified at 560 px with a screenshot (`--size` flag added to the standalone): labels no longer collide.
+- [ ] Migration test for `BASSEL01`/`BASSEL02` state blobs (implemented, not exercised).
+
+After that: 2.4 (kettle resonator), then 2.5 (vessel modal body as a sibling engine).
+
+## Phase 18 - 2.4 first slice: kettle air spring (approved, done)
+
+- [x] 18.1 `Kettle` parameter (id 15) and volume weights for the n = 0 modes (the only ones that displace net air).
+- [x] 18.2 Symplectic velocity kick from the cavity pressure; stiffness scales with tuning squared so the character is pitch-independent.
+- [x] 18.3 Tests: coupling changes the sound, stays finite and bounded at 0.9 and 1.0, stable at 30 Hz and 400 Hz.
+- [x] 18.4 `Preset` gained a `kettle` field; Timpani uses 0.55 and Bass Drum 0.20; their spectral baseline rows were regenerated.
+- [x] 18.5 One-way Helmholtz air resonance driven by the head's volume velocity, damped so it cannot destabilise the bank.
+- [ ] 18.6 Remaining: two-way coupling (the resonance pulls the head's partials) and a bowl-volume parameter.
+
+## Phase 19 - 2.5 first slice: vessel body bank (approved, done)
+
+- [x] 19.1 `Body` parameter (id 16) and a four-resonator inharmonic body bank in the synth.
+- [x] 19.2 Body resonators are struck directly, decay quickly, and are skipped at zero (baseline unchanged).
+- [x] 19.3 Tests: body changes the sound, stays finite and bounded.
+- [ ] 19.4 Remaining: a true shell modal model as a sibling engine, a `Preset` body field, and the Ghatam preset wiring.
+
 ## Future work (documented, not started)
 - Two sticks on one membrane at different points.
 - Eccentric loading (`load_offset`) for the bayan's pitch glide.

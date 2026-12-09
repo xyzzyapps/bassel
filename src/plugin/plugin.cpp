@@ -283,7 +283,11 @@ const clap_plugin_params_t kParams = {params_count,         params_get_info,
 // State: a small versioned blob of parameter values.
 // ---------------------------------------------------------------------------
 
-constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '1'};
+// Version 2 appended Wires; version 3 appended H2 Pitch and Coupling. Older
+// blobs are still accepted: a parameter missing from one takes its default.
+constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '3'};
+constexpr char kStateMagicV2[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '2'};
+constexpr char kStateMagicV1[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '1'};
 
 bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream)
 {
@@ -312,14 +316,27 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
     char header[16];
     if (stream->read(stream, header, sizeof(header)) != static_cast<std::int64_t>(sizeof(header)))
         return false;
-    if (std::memcmp(header, kStateMagic, 8) != 0) return false;
+    const bool v1 = std::memcmp(header, kStateMagicV1, 8) == 0;
+    const bool v2 = std::memcmp(header, kStateMagicV2, 8) == 0;
+    if (!v1 && !v2 && std::memcmp(header, kStateMagic, 8) != 0) return false;
 
     std::uint32_t count = 0;
     std::memcpy(&count, header + 8, 4);
-    if (count != static_cast<std::uint32_t>(kParamCount)) return false;
+    // v1 had 12 parameters, v2 had 13, v3 has kParamCount. Parameters were only
+    // ever appended, so an older blob is a prefix of the current value list.
+    const std::uint32_t expected =
+        v1 ? static_cast<std::uint32_t>(kParamCount - 3)
+           : (v2 ? static_cast<std::uint32_t>(kParamCount - 2)
+                 : static_cast<std::uint32_t>(kParamCount));
+    if (count != expected) return false;
 
+    // Defaults first: an older blob has no values for the appended parameters.
     double values[kParamCount];
-    const std::int64_t bytes = static_cast<std::int64_t>(sizeof(double) * kParamCount);
+    for (int i = 0; i < kParamCount; ++i) {
+        const ParamInfo *info = param_info(static_cast<ParamId>(i));
+        values[i] = info ? info->def : 0.0;
+    }
+    const std::int64_t bytes = static_cast<std::int64_t>(sizeof(double) * count);
     if (stream->read(stream, values, static_cast<std::uint64_t>(bytes)) != bytes) return false;
 
     for (int i = 0; i < kParamCount; ++i)
@@ -456,13 +473,14 @@ void gui_apply_preset(void *user, int index)
     if (index < 0 || index >= bassel::core::preset_count()) return;
 
     const bassel::core::Preset &p = bassel::core::presets()[index];
-    const ParamId ids[] = {ParamId::Tune,        ParamId::Decay,       ParamId::Damping,
-                           ParamId::Beater,      ParamId::PitchDrop,   ParamId::StrikeRadius,
-                           ParamId::LoadRadius,  ParamId::LoadDensity, ParamId::Gain};
-    const double values[] = {p.tune_hz,      p.decay_s,       p.damping,      p.beater,
+    const ParamId ids[] = {ParamId::Tune,       ParamId::Decay,        ParamId::Damping,
+                           ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
+                           ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
+                           ParamId::Wires,      ParamId::Kettle};
+    const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
-                             p.gain_db};
-    for (int i = 0; i < 9; ++i) queue_param(pl, ids[i], values[i]);
+                             p.gain_db,       p.wires,         p.kettle};
+    for (int i = 0; i < 11; ++i) queue_param(pl, ids[i], values[i]);
     bassel::core::log::info("preset: %s", p.name);
 }
 

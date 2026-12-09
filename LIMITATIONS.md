@@ -214,11 +214,17 @@ the bayan sound like speech.
    mechanism for time-varying mode frequencies beyond the current global
    `bend_`, which is a fixed attack curve.
 
-### 2.4 Timpani has no kettle air coupling
+### 2.4 (partly fixed) Timpani has an air-spring kettle, not a Helmholtz resonator
 
 **What.** A real timpani gets its near-harmonic partials from coupling the
-membrane to the air mass in the bowl. bassel models only the membrane, so an
-unloaded head is correctly inharmonic.
+membrane to the air mass in the bowl. bassel now models the quasi-static part of
+that coupling (`Kettle`): cavity pressure proportional to the net volume the
+axially symmetric modes displace, pushing back as a spring, plus a damped
+Helmholtz air resonance driven by the head's volume velocity and radiated on top.
+The Timpani preset sets it to 0.55 and Bass Drum to 0.20. The air resonance is
+one-way: it colours the boom but does not pull the head's partials, and there is
+no bowl-volume parameter, so the near-harmonic ladder of a real timpani is still
+missing.
 
 **User experience.** The "Timpani" preset sounds like a large soft drum with a
 long decay, not like a timpani. It is the weakest preset by a clear margin.
@@ -227,7 +233,14 @@ long decay, not like a timpani. It is the weakest preset by a clear margin.
 resonance pulls the membrane modes, with `bowl_volume` as a parameter. This is a
 well-understood model (Rossing) and does not need the 2D solver.
 
-### 2.5 Ghatam and other vessel drums are approximated as membranes
+### 2.5 (partly fixed) Ghatam and other vessel drums are approximated as membranes
+
+**Update.** A four-resonator vessel body bank now runs alongside the membrane
+(`Body` parameter), giving inharmonic pot partials with short decays. It is still
+a bank fixed relative to the fundamental, not a modal model of the actual shell,
+and the Ghatam preset does not set it yet.
+
+### 2.5 (original note) Ghatam and other vessel drums are approximated as membranes
 
 **What.** A ghatam is a clay pot; its resonances are those of a thick shell with a
 neck, not a stretched membrane. The same applies to some folk drums and to the
@@ -282,11 +295,13 @@ produce the difference between a fingertip, a stick and a brush.
 add a short contact-time term that modifies the initial modal amplitudes rather
 than only adding noise.
 
-### 2.9 Only one head, no shell, no snare interaction
+### 2.9 (partly fixed) Two coupled heads and snare wires; no shell
 
-**What.** Mridangam, dholak and dhol are two-headed instruments, and the mridangam
-has straw in the rim gap that produces a deliberate snare-like buzz. bassel models
-a single ideal membrane with no second head and no sympathetic elements.
+**What.** Mridangam, dholak and dhol are two-headed instruments with a shell
+between the heads. bassel now runs a second modal head (`H2 Pitch`, `Coupling`)
+and snare wires (band-passed noise gated by the first head's envelope, `Wires`),
+but there is no shell or air coupling between the heads, and the wires are
+driven by the first head only.
 
 **User experience.** The Mridangam preset has a longer decay but no buzz and no
 two-head coupling. The Dholak preset cannot produce the characteristic slide
@@ -509,14 +524,14 @@ Listed so they are not mistaken for missing work:
 | 2.2 | damping used the unloaded ratio | **fixed** | done |
 | 2.1 | visualisation shows unloaded mode shapes | **medium** — picture contradicts sound | medium |
 | 2.3 | no eccentric loading, bayan does not speak | **medium** — missing the bayan's signature | large |
-| 2.4 | no kettle coupling, timpani is weak | **medium** | medium |
+| 2.4 | kettle air spring added, no Helmholtz resonance yet | **medium** | medium |
 | 4.4 | presets cannot be automated | **medium** | small |
 | 1.3 | snapshot reader can silently give up | **fixed** | done |
-| 2.5 | vessel drums approximated as membranes | low | large |
+| 2.5 | body resonator bank added; still not a shell modal model | low | large |
 | 2.6 | stepped-density idealisation | low (accepted) | research |
 | 2.7 | presets not fitted to recordings | low (accepted) | research |
 | 2.8 | beater is noise, not physics | low | small |
-| 2.9 | single head, no shell or snare | low | large |
+| 2.9 | shell coupling missing (two heads and wires modelled) | low | large |
 | 2.10 | colour scale and tab reference are heuristics | low | small |
 | 2.11 | mode ordering swept at 40 random points, not proven | low (residual) | small |
 | 3.3a | link failures are silent, hides ordinary errors | low (toolchain) | workaround |

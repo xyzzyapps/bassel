@@ -20,6 +20,11 @@ enum class ParamId : std::uint32_t {
     LoadRadius,    // radius of the loaded patch (syahi) as a fraction of the head
     LoadDensity,   // density of the patch relative to the skin
     Gain,
+    Wires,         // snare-wire buzz driven by the head's vibration
+    Head2Pitch,    // tuning offset of the second (resonant) head, semitones
+    Coupling,      // how strongly the two heads exchange energy
+    Kettle,        // air-spring coupling to the kettle cavity
+    Body,          // vessel/shell resonator amount
     Count
 };
 

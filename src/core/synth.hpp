@@ -16,6 +16,9 @@
 
 namespace bassel::core {
 
+// Number of fixed resonators in the vessel-body bank.
+inline constexpr int kBodyN = 4;
+
 // Snapshot published to the GUI. Written under a seqlock so the GUI can read it
 // without blocking the audio thread.
 struct Snapshot {
@@ -105,6 +108,13 @@ private:
     double amp_[kModeN] = {};    // initial amplitude from the last strike
     double freq_[kModeN] = {};
 
+    // Second (resonant) head. It is excited only through coupling_, so at zero
+    // coupling it stays silent and the output is identical to a one-headed drum.
+    double y1b_[kModeN] = {};
+    double y2b_[kModeN] = {};
+    double freq_b_[kModeN] = {};
+    double decay_b_[kModeN] = {};
+
     // Mode layout for the current loading. `ratios_` are the partial ratios the
     // loaded membrane actually produces, replacing the plain Bessel-zero ratios;
     // `shapes_` is the matching (n, m) pair for the renderer and the Bessel tab.
@@ -133,6 +143,27 @@ private:
 
     double tuning_hz_ = 55.0;
     double bend_ = 1.0;        // current pitch-bend factor, 1.0 = none
+    double coupling_ = 0.0;    // per-sample exchange coefficient between the heads
+
+    // Kettle air-spring coupling. Only modes that move net air volume (n = 0)
+    // interact with a uniform cavity pressure.
+    double kettle_k_ = 0.0;
+    double kettle_vol_[kModeN] = {};
+    // Helmholtz air resonance of the cavity, driven by the head's volume
+    // velocity and radiated on top of the membrane.
+    double kettle_amt_ = 0.0;
+    double kettle_w_ = 0.0;
+    double kettle_gamma_ = 0.0;
+    double kettle_p_ = 0.0;
+    double kettle_pv_ = 0.0;
+
+    // Vessel body: a small fixed bank of inharmonic resonators excited by the
+    // strike, so a pot drum gets its clang on top of the membrane.
+    double body_y1_[kBodyN] = {};
+    double body_y2_[kBodyN] = {};
+    double body_cos_[kBodyN] = {};
+    double body_sin_[kBodyN] = {};
+    double body_decay_[kBodyN] = {};
     double bend_coeff_ = 0.0;
     // Choke target: 1 = ringing freely, 0 = hand-damped. Smoothing toward the
     // target is what turns a choke into a fast fade rather than a click.
@@ -146,6 +177,13 @@ private:
     // Persistent xorshift state: the beater noise must continue across process()
     // calls, not restart from a fixed seed every block.
     std::uint32_t noise_state_ = 0x9E3779B9u;
+
+    // Snare-wire buzz: band-passed noise gated by the head's own envelope, so
+    // the wires ring only while the head does.
+    std::uint32_t wire_state_ = 0x2545F491u;
+    double wire_env_ = 0.0;
+    double wire_hp_ = 0.0;
+    double wire_bp_ = 0.0;
 
     double dc_x1_ = 0.0;
     double dc_y1_ = 0.0;

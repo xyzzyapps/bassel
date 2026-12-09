@@ -1293,6 +1293,16 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Gain, "gain", "Gain", "dB", -24.0, 12.0, -3.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::Wires, "wires", "Wires", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Head2Pitch, "head2_pitch", "H2 Pitch", "st", -24.0, 24.0, -12.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Coupling, "coupling", "Coupling", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Kettle, "kettle", "Kettle", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Body, "body", "Body", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
 };
 
 const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
@@ -1440,6 +1450,11 @@ enum class ParamId : std::uint32_t {
     LoadRadius,    // radius of the loaded patch (syahi) as a fraction of the head
     LoadDensity,   // density of the patch relative to the skin
     Gain,
+    Wires,         // snare-wire buzz driven by the head's vibration
+    Head2Pitch,    // tuning offset of the second (resonant) head, semitones
+    Coupling,      // how strongly the two heads exchange energy
+    Kettle,        // air-spring coupling to the kettle cavity
+    Body,          // vessel/shell resonator amount
     Count
 };
 
@@ -1507,52 +1522,52 @@ const Preset kPresets[] = {
     // finger and the resonance is short.
     {"Tabla Dayan", "Indian",
      "concentric syahi, partials near 1:2:3:4, sharp pitched stroke",
-     146.8, 1.20, 0.62, 0.62, 1.5, 0.30, 0.375, 60.0, -4.0},
+     146.8, 1.20, 0.62, 0.62, 1.5, 0.30, 0.375, 60.0, -4.0, 0.0, 0.0},
 
     // Tabla bayan: the bass drum of the pair. Larger, thinner patch relative to
     // the head, much longer decay, and the pitch drop represents the heel of the
     // hand gliding the tension down after the stroke.
     {"Tabla Bayan", "Indian",
      "bass drum of the pair, eccentric-weighted, deep and gliding",
-     73.4, 2.60, 0.45, 0.40, 5.0, 0.42, 0.52, 22.0, -3.0},
+     73.4, 2.60, 0.45, 0.40, 5.0, 0.42, 0.52, 22.0, -3.0, 0.0, 0.0},
 
     // Mridangam: same loading family as the dayan but a much heavier shell, so
     // the sustain is long and the tone rounder. The straw in the rim gap gives it
     // a slight buzz, represented by a touch more beater noise.
     {"Mridangam", "Indian",
      "heavy shell, long sustain, concentric loading, round tone",
-     130.8, 3.20, 0.38, 0.52, 2.0, 0.34, 0.42, 40.0, -4.0},
+     130.8, 3.20, 0.38, 0.52, 2.0, 0.34, 0.42, 40.0, -4.0, 0.25, 0.0},
 
     // Ghatam: a clay pot, struck on the belly and the neck. The membrane model is
     // an approximation here (the real body is a Helmholtz-ish cavity), so it is
     // tuned for the bright, ringing character rather than exact modes.
     {"Ghatam", "Indian",
      "clay pot, bright and ringing, short pitched body",
-     196.0, 1.60, 0.55, 0.66, 1.0, 0.45, 0.22, 12.0, -6.0},
+     196.0, 1.60, 0.55, 0.66, 1.0, 0.45, 0.22, 12.0, -6.0, 0.0, 0.0},
 
     // Dholak: two heads, no paste on the treble side, a pasted centre on the bass
     // side. This preset is the treble-ish middle ground: some harmonicity, but a
     // loose, slappy skin.
     {"Dholak", "Indian",
      "loose slappy skin, little loading, mid pitch",
-     110.0, 0.90, 0.70, 0.72, 2.5, 0.38, 0.18, 18.0, -4.0},
+     110.0, 0.90, 0.70, 0.72, 2.5, 0.38, 0.18, 18.0, -4.0, 0.20, 0.0},
 
     // Dhol: large, loud, largely inharmonic with a big boom and a hard slap.
     {"Dhol", "Indian",
      "large barrel drum, minimal loading, boom and slap",
-     65.4, 1.40, 0.72, 0.80, 3.5, 0.45, 0.10, 8.0, -2.0},
+     65.4, 1.40, 0.72, 0.80, 3.5, 0.45, 0.10, 8.0, -2.0, 0.10, 0.0},
 
     // Kanjira: a small frame drum with a single snare-like jingle. Very short,
     // very bright, minimal loading.
     {"Kanjira", "Indian",
      "small frame drum, very short and bright",
-     261.6, 0.45, 0.80, 0.85, 1.0, 0.40, 0.0, 1.0, -6.0},
+     261.6, 0.45, 0.80, 0.85, 1.0, 0.40, 0.0, 1.0, -6.0, 0.35, 0.0},
 
     // Thavil: a barrel drum from Tamil Nadu, played with a stick on one side and
     // the bare hand on the other. Loud, hard attack, moderate loading.
     {"Thavil", "Indian",
      "Tamil barrel drum, hard stick attack, moderate loading",
-     98.0, 1.10, 0.68, 0.78, 2.0, 0.40, 0.28, 20.0, -3.0},
+     98.0, 1.10, 0.68, 0.78, 2.0, 0.40, 0.28, 20.0, -3.0, 0.0, 0.0},
 
     // --- Western and other traditions ---------------------------------------
     // Timpani: no paste at all. The pitch comes from the kettle's air coupling,
@@ -1560,22 +1575,22 @@ const Preset kPresets[] = {
     // a soft mallet to get the character.
     {"Timpani", "Western",
      "no loading, coupled kettle, long soft boom",
-     73.4, 4.50, 0.30, 0.22, 1.5, 0.30, 0.0, 1.0, -2.0},
+     73.4, 4.50, 0.30, 0.22, 1.5, 0.30, 0.0, 1.0, -2.0, 0.0, 0.55},
 
     // Bass drum: unloaded, deep, heavily damped.
     {"Bass Drum", "Western",
      "unloaded, deep and damped",
-     43.7, 1.80, 0.60, 0.55, 3.0, 0.35, 0.0, 1.0, -2.0},
+     43.7, 1.80, 0.60, 0.55, 3.0, 0.35, 0.0, 1.0, -2.0, 0.0, 0.20},
 
     // Snare-ish: very short, very bright, maximum beater noise for the wires.
     {"Snare Drum", "Western",
      "very short, bright, wire-like noise",
-     196.0, 0.28, 0.88, 0.95, 0.5, 0.45, 0.0, 1.0, -6.0},
+     196.0, 0.28, 0.88, 0.95, 0.5, 0.45, 0.0, 1.0, -6.0, 0.9, 0.0},
 
     // Frame drum / bodhran: no loading, mid pitch, loose skin.
     {"Frame Drum", "Folk",
      "unloaded, loose mid-pitch skin",
-     98.0, 1.20, 0.66, 0.60, 2.0, 0.36, 0.0, 1.0, -4.0},
+     98.0, 1.20, 0.66, 0.60, 2.0, 0.36, 0.0, 1.0, -4.0, 0.0, 0.0},
 };
 
 constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
@@ -1678,6 +1693,8 @@ struct Preset {
     double load_radius;
     double load_density;
     double gain_db;
+    double wires;  // snare-wire buzz amount, 0 = no wires
+    double kettle; // air-spring coupling to the kettle, 0 = no kettle
 };
 
 // The preset table. Always non-null; count() gives the length.
@@ -1722,6 +1739,10 @@ namespace {
 constexpr double kTwoPi = 6.283185307179586476925;
 constexpr double kLn1000 = 6.9077552789821370521; // T60 -> per-sample magnitude decay
 constexpr int kSubBlock = 32;                     // frequency-update granularity
+
+// Inharmonic ratios of the vessel-body resonators, relative to the fundamental.
+// A pot or shell is not a membrane, so these are deliberately not whole numbers.
+constexpr double kBodyRatio[kBodyN] = {1.37, 2.09, 2.74, 3.51};
 
 // xorshift32: deterministic, allocation-free noise for the beater transient.
 struct Rng {
@@ -1854,6 +1875,55 @@ void Synth::recalc_modes()
         // Radiated weight: higher partials carry markedly less energy.
         weight_[i] = std::pow(ratio, -(0.35 + 0.9 * damping));
     }
+
+    // Second head: same mode set and decay, tuned by the offset. The coupling is
+    // a symmetric exchange, stable for a coefficient below 0.5.
+    const double head2_ratio =
+        std::pow(2.0, params_[static_cast<int>(ParamId::Head2Pitch)] / 12.0);
+    coupling_ = 0.25 * params_[static_cast<int>(ParamId::Coupling)];
+    for (int i = 0; i < kModeN; ++i) {
+        freq_b_[i] = tuning_hz_ * head2_ratio * ratios_[i];
+        decay_b_[i] = decay_[i];
+    }
+
+    // Kettle air spring: cavity pressure is proportional to the net volume the
+    // head displaces, and pushes back on the modes that displace it. Only
+    // n = 0 modes have a non-zero volume integral, because the angular part of
+    // any n > 0 mode integrates to zero over the head.
+    double vol_max = 0.0;
+    for (int i = 0; i < kModeN; ++i) {
+        const Mode &md = table.modes[i];
+        if (md.n != 0) {
+            kettle_vol_[i] = 0.0;
+            continue;
+        }
+        // Integral of J0(j rho) rho drho over the unit disc is J1(j) / j.
+        const double j = md.bessel_zero;
+        kettle_vol_[i] = bessel_j(1, j) / j;
+        vol_max = std::max(vol_max, std::fabs(kettle_vol_[i]));
+    }
+    if (!(vol_max > 0.0)) vol_max = 1.0;
+    const double kettle = params_[static_cast<int>(ParamId::Kettle)];
+    const double w0 = kTwoPi * tuning_hz_;
+    // Scaled so kettle = 1 gives a large but stable stiffness shift.
+    kettle_k_ = kettle * 0.2 * w0 * w0 / (vol_max * vol_max);
+
+    // Air resonance of the cavity: a damped oscillator above the fundamental.
+    // It is driven by the head one way for now, so it colours the boom without
+    // pulling the head's partials (the two-way half is recorded as open).
+    kettle_amt_ = kettle;
+    kettle_w_ = w0 * 1.5;
+    kettle_gamma_ = kTwoPi * 3.0;
+
+    // Vessel-body resonators: fixed inharmonic partials with short decays. They
+    // are not a membrane, so they do not follow the loaded ratio table.
+    for (int i = 0; i < kBodyN; ++i) {
+        const double w = kTwoPi * tuning_hz_ * kBodyRatio[i] * inv_sample_rate_;
+        body_cos_[i] = std::cos(w);
+        body_sin_[i] = std::sin(w);
+        body_decay_[i] = t60_coeff(0.30 / (1.0 + 0.4 * static_cast<double>(i)), sample_rate_);
+    }
+
     modes_dirty_ = false;
 }
 
@@ -1940,6 +2010,8 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::LoadRadius, p->load_radius);
     set_param(ParamId::LoadDensity, p->load_density);
     set_param(ParamId::Gain, p->gain_db);
+    set_param(ParamId::Wires, p->wires);
+    set_param(ParamId::Kettle, p->kettle);
 
     // Presets change tuning and loading at once. This is a non-real-time entry
     // point (tests, offline tools, and the standalone's own setup), so solve
@@ -1956,6 +2028,19 @@ void Synth::strike(double velocity)
     if (velocity <= 0.0) return;
     adopt_ratios();
     if (modes_dirty_) recalc_modes();
+
+    // The resonant head is driven only by coupling, never by the strike.
+    for (int i = 0; i < kModeN; ++i) {
+        y1b_[i] = 0.0;
+        y2b_[i] = 0.0;
+    }
+
+    // Vessel body: struck directly, short and inharmonic.
+    const double body = params_[static_cast<int>(ParamId::Body)];
+    for (int i = 0; i < kBodyN; ++i) {
+        body_y1_[i] = body * velocity / (1.0 + static_cast<double>(i));
+        body_y2_[i] = 0.0;
+    }
 
     const ModeTable &table = mode_table();
     const double radius = params_[static_cast<int>(ParamId::StrikeRadius)];
@@ -2020,11 +2105,17 @@ void Synth::reset()
 {
     std::fill(std::begin(y1_), std::end(y1_), 0.0);
     std::fill(std::begin(y2_), std::end(y2_), 0.0);
+    std::fill(std::begin(y1b_), std::end(y1b_), 0.0);
+    std::fill(std::begin(y2b_), std::end(y2b_), 0.0);
     std::fill(std::begin(amp_), std::end(amp_), 0.0);
     beater_env_ = 0.0;
     beater_lp_ = 0.0;
     dc_x1_ = 0.0;
     dc_y1_ = 0.0;
+    kettle_p_ = 0.0;
+    kettle_pv_ = 0.0;
+    std::fill(std::begin(body_y1_), std::end(body_y1_), 0.0);
+    std::fill(std::begin(body_y2_), std::end(body_y2_), 0.0);
     bend_ = 1.0;
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
@@ -2062,9 +2153,30 @@ void Synth::process(float *out, std::uint32_t frames)
             sinw[i] = std::sin(w);
             mag[i] = decay_[i];
         }
+        double coswb[kModeN];
+        double sinwb[kModeN];
+        for (int i = 0; i < kModeN; ++i) {
+            const double wb = kTwoPi * freq_b_[i] * bend_ * inv_sample_rate_;
+            coswb[i] = std::cos(wb);
+            sinwb[i] = std::sin(wb);
+        }
+
+        // Per-sample velocity kick from the kettle air spring, pre-scaled by
+        // 1/omega so the force is applied as a velocity change.
+        double kettle_kick[kModeN];
+        for (int i = 0; i < kModeN; ++i) {
+            const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
+            kettle_kick[i] = kettle_k_ * kettle_vol_[i] / w * inv_sample_rate_;
+        }
 
         for (std::uint32_t s = 0; s < chunk; ++s) {
             double mix = 0.0;
+
+            // Net volume displaced by both heads, for the kettle spring.
+            double volume = 0.0;
+            if (kettle_k_ > 0.0)
+                for (int i = 0; i < kModeN; ++i)
+                    volume += kettle_vol_[i] * (y1_[i] + y1b_[i]);
 
             for (int i = 0; i < kModeN; ++i) {
                 const double re = y1_[i];
@@ -2073,7 +2185,52 @@ void Synth::process(float *out, std::uint32_t frames)
                 // Complex multiply by r * (cos w + i sin w): decay plus rotate.
                 y1_[i] = r * (re * cosw[i] - im * sinw[i]);
                 y2_[i] = r * (re * sinw[i] + im * cosw[i]);
-                mix += y1_[i];
+
+                // The second head runs at its own frequency, then the two are
+                // pulled towards each other by a symmetric exchange.
+                const double reb = y1b_[i];
+                const double imb = y2b_[i];
+                const double rb = decay_b_[i];
+                y1b_[i] = rb * (reb * coswb[i] - imb * sinwb[i]);
+                y2b_[i] = rb * (reb * sinwb[i] + imb * coswb[i]);
+
+                if (coupling_ > 0.0) {
+                    const double d1 = y1_[i] - y1b_[i];
+                    y1_[i] -= coupling_ * d1;
+                    y1b_[i] += coupling_ * d1;
+                    const double d2 = y2_[i] - y2b_[i];
+                    y2_[i] -= coupling_ * d2;
+                    y2b_[i] += coupling_ * d2;
+                }
+                // Air-spring force pushes back against the displaced volume.
+                if (kettle_k_ > 0.0) y2_[i] -= kettle_kick[i] * volume;
+                mix += y1_[i] + y1b_[i];
+            }
+
+            // Vessel-body resonators: same rotation-plus-decay step as the head,
+            // with fixed inharmonic frequencies.
+            for (int i = 0; i < kBodyN; ++i) {
+                const double re = body_y1_[i];
+                const double im = body_y2_[i];
+                body_y1_[i] = body_decay_[i] * (re * body_cos_[i] - im * body_sin_[i]);
+                body_y2_[i] = body_decay_[i] * (re * body_sin_[i] + im * body_cos_[i]);
+                mix += body_y1_[i] * 0.5;
+            }
+
+            // Kettle Helmholtz resonance: driven by the head's volume velocity.
+            // A damped oscillator, so it colours the output but cannot
+            // destabilise the modal bank. The drive gain is empirical: it puts
+            // the resonance at the same order as the membrane's own output.
+            double kettle_out = 0.0;
+            if (kettle_amt_ > 0.0) {
+                double volume_dot = 0.0;
+                for (int i = 0; i < kModeN; ++i)
+                    volume_dot += kettle_vol_[i] * freq_[i] * y2_[i];
+                kettle_pv_ += (-kettle_w_ * kettle_w_ * kettle_p_ -
+                               kettle_gamma_ * kettle_pv_ + volume_dot * 500.0) *
+                              inv_sample_rate_;
+                kettle_p_ += kettle_pv_ * inv_sample_rate_;
+                kettle_out = kettle_p_ * kettle_amt_;
             }
 
             // Choke fades the bank without disturbing the phasors.
@@ -2091,8 +2248,27 @@ void Synth::process(float *out, std::uint32_t frames)
                 beater_env_ = 0.0;
             }
 
+            // Snare wires: band-passed noise gated by the head's envelope. At
+            // zero the whole path is skipped, so the output is bit-identical to
+            // an instrument without wires.
+            double wires = 0.0;
+            const double wire_amt = params_[static_cast<int>(ParamId::Wires)];
+            if (wire_amt > 0.0) {
+                const double drive = std::fabs(mix);
+                wire_env_ = drive > wire_env_ ? drive : wire_env_ * 0.9995;
+                Rng wr;
+                wr.s = wire_state_;
+                const double noise = wr.uniform();
+                wire_state_ = wr.s;
+                // Two one-poles: a slow high-pass and a slower low-pass, whose
+                // difference is a broad band around the wire rattle.
+                wire_hp_ += (noise - wire_hp_) * 0.5;
+                wire_bp_ += (wire_hp_ - wire_bp_) * 0.35;
+                wires = (wire_hp_ - wire_bp_) * wire_env_ * wire_amt * 6.0;
+            }
+
             // DC blocker.
-            const double x = mix * choke_gain_ + beater;
+            const double x = mix * choke_gain_ + beater + wires + kettle_out;
             const double y = x - dc_x1_ + 0.995 * dc_y1_;
             dc_x1_ = x;
             dc_y1_ = y;
@@ -2110,13 +2286,17 @@ void Synth::process(float *out, std::uint32_t frames)
     for (int i = 0; i < kModeN; ++i) {
         // Displacement is the real part; the envelope is the phasor magnitude,
         // which decays monotonically and is therefore the honest energy readout.
-        staging.amplitude[i] = static_cast<float>(y1_[i]);
-        staging.envelope[i] = static_cast<float>(std::sqrt(y1_[i] * y1_[i] + y2_[i] * y2_[i]));
+        // Both heads are summed: the display shows the whole drum.
+        const double re_sum = y1_[i] + y1b_[i];
+        const double im_sum = y2_[i] + y2b_[i];
+        staging.amplitude[i] = static_cast<float>(re_sum);
+        staging.envelope[i] =
+            static_cast<float>(std::sqrt(re_sum * re_sum + im_sum * im_sum));
         // The sign of the mode's initial amplitude, which is fixed for the life of
         // the note. Derived from amp_ (set at the strike and only ever scaled), not
         // from y1_ (which rotates).
         staging.phase_sign[i] = (amp_[i] < 0.0f) ? -1.0f : 1.0f;
-        energy_sq += y1_[i] * y1_[i] + y2_[i] * y2_[i];
+        energy_sq += y1_[i] * y1_[i] + y2_[i] * y2_[i] + y1b_[i] * y1b_[i] + y2b_[i] * y2b_[i];
     }
     staging.energy = static_cast<float>(std::sqrt(energy_sq));
     staging.strike_phi = static_cast<float>(strike_phi_);
@@ -2180,6 +2360,9 @@ void Synth::read_snapshot(Snapshot &out) const
 #include <cstring>
 
 namespace bassel::core {
+
+// Number of fixed resonators in the vessel-body bank.
+inline constexpr int kBodyN = 4;
 
 // Snapshot published to the GUI. Written under a seqlock so the GUI can read it
 // without blocking the audio thread.
@@ -2270,6 +2453,13 @@ private:
     double amp_[kModeN] = {};    // initial amplitude from the last strike
     double freq_[kModeN] = {};
 
+    // Second (resonant) head. It is excited only through coupling_, so at zero
+    // coupling it stays silent and the output is identical to a one-headed drum.
+    double y1b_[kModeN] = {};
+    double y2b_[kModeN] = {};
+    double freq_b_[kModeN] = {};
+    double decay_b_[kModeN] = {};
+
     // Mode layout for the current loading. `ratios_` are the partial ratios the
     // loaded membrane actually produces, replacing the plain Bessel-zero ratios;
     // `shapes_` is the matching (n, m) pair for the renderer and the Bessel tab.
@@ -2298,6 +2488,27 @@ private:
 
     double tuning_hz_ = 55.0;
     double bend_ = 1.0;        // current pitch-bend factor, 1.0 = none
+    double coupling_ = 0.0;    // per-sample exchange coefficient between the heads
+
+    // Kettle air-spring coupling. Only modes that move net air volume (n = 0)
+    // interact with a uniform cavity pressure.
+    double kettle_k_ = 0.0;
+    double kettle_vol_[kModeN] = {};
+    // Helmholtz air resonance of the cavity, driven by the head's volume
+    // velocity and radiated on top of the membrane.
+    double kettle_amt_ = 0.0;
+    double kettle_w_ = 0.0;
+    double kettle_gamma_ = 0.0;
+    double kettle_p_ = 0.0;
+    double kettle_pv_ = 0.0;
+
+    // Vessel body: a small fixed bank of inharmonic resonators excited by the
+    // strike, so a pot drum gets its clang on top of the membrane.
+    double body_y1_[kBodyN] = {};
+    double body_y2_[kBodyN] = {};
+    double body_cos_[kBodyN] = {};
+    double body_sin_[kBodyN] = {};
+    double body_decay_[kBodyN] = {};
     double bend_coeff_ = 0.0;
     // Choke target: 1 = ringing freely, 0 = hand-damped. Smoothing toward the
     // target is what turns a choke into a fast fade rather than a click.
@@ -2311,6 +2522,13 @@ private:
     // Persistent xorshift state: the beater noise must continue across process()
     // calls, not restart from a fixed seed every block.
     std::uint32_t noise_state_ = 0x9E3779B9u;
+
+    // Snare-wire buzz: band-passed noise gated by the head's own envelope, so
+    // the wires ring only while the head does.
+    std::uint32_t wire_state_ = 0x2545F491u;
+    double wire_env_ = 0.0;
+    double wire_hp_ = 0.0;
+    double wire_bp_ = 0.0;
 
     double dc_x1_ = 0.0;
     double dc_y1_ = 0.0;
@@ -2604,10 +2822,13 @@ void draw_round_outline(Rectangle r, float roundness, float thickness, Color col
 // A vertical slider: track, filled portion, and a handle. Drawn as the primary
 // control because the parameter count is small and vertical travel gives fine
 // resolution.
-void draw_slider(const UiRect &slot, float normalised, bool hovered, bool active, float scale)
+void draw_slider(const UiRect &slot, float normalised, bool hovered, bool active, float scale,
+                 float top_margin, float bottom_margin)
 {
-    const Rectangle track{slot.x + slot.w * 0.5f - 3.0f, slot.y + 34.0f * scale, 6.0f,
-                          slot.h - 62.0f * scale};
+    // The caller passes the room its label and value text need, so the same
+    // widget works in a one- or two-row panel.
+    const Rectangle track{slot.x + slot.w * 0.5f - 3.0f, slot.y + top_margin, 6.0f,
+                          std::max(6.0f, slot.h - top_margin - bottom_margin)};
     draw_round_rect(track, 1.0f, kTrack);
 
     const float fill_h = track.height * std::clamp(normalised, 0.0f, 1.0f);
@@ -2994,21 +3215,26 @@ void Gui::draw_ui()
                 cb_.param_changed(cb_.user, id, next);
         }
 
-        draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s);
+        // The text metrics come first so the slider leaves exactly the room the
+        // label and value need; that is what makes it work in two rows.
+        const int label_size = std::max(8, static_cast<int>(12.0f * s));
+        const int value_size = std::max(8, static_cast<int>(13.0f * s));
+        const float top = static_cast<float>(label_size) + 2.0f;
+        const float bottom = static_cast<float>(value_size) + 2.0f;
+
+        draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s, top, bottom);
 
         // Label above, value below.
-        const int label_size = static_cast<int>(12.0f * s);
         const int label_w = measure_text(info->name, label_size);
         draw_text(info->name, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
-                 static_cast<int>(slot.y + 8.0f * s), label_size, kInkDim);
+                 static_cast<int>(slot.y), label_size, kInkDim);
 
         char text[64];
         core::param_text(id, param_from_normalised(id, norm), text, sizeof(text));
-        // Trim the note name and unit to just the value for the slider footer.
-        const int value_size = static_cast<int>(13.0f * s);
         const int value_w = measure_text(text, value_size);
         draw_text(text, static_cast<int>(slot.x + (slot.w - value_w) * 0.5f),
-                 static_cast<int>(slot.y + slot.h - 20.0f * s), value_size, kInk);
+                 static_cast<int>(slot.y + slot.h - static_cast<float>(value_size)), value_size,
+                 kInk);
     }
 
     // Release the drag anywhere outside the panel.
@@ -5276,13 +5502,20 @@ void UiLayout::compute(float width, float height)
         tab_x += w + 4.0f;
     }
 
-    // Parameter slots across the panel.
+    // Parameter slots. Up to a dozen fit in one row; more are split into two
+    // rows so the labels stay readable at the minimum window width.
     const float pad = 6.0f;
+    const int rows = (kSlots > 12) ? 2 : 1;
+    const int per_row = (kSlots + rows - 1) / rows;
     const float usable = panel.w - 2.0f * pad;
-    const float slot_w = usable / static_cast<float>(kSlots);
+    const float slot_w = usable / static_cast<float>(per_row);
+    const float slot_h = (panel.h - static_cast<float>(rows + 1) * pad) / static_cast<float>(rows);
     for (int i = 0; i < kSlots; ++i) {
-        slot[i] = UiRect{panel.x + pad + slot_w * static_cast<float>(i), panel.y + pad,
-                         slot_w - 4.0f, panel.h - 2.0f * pad};
+        const int row = i / per_row;
+        const int col = i % per_row;
+        slot[i] = UiRect{panel.x + pad + slot_w * static_cast<float>(col),
+                         panel.y + pad + (slot_h + pad) * static_cast<float>(row), slot_w - 4.0f,
+                         slot_h};
     }
 
     reset_view = UiRect{plot.x + plot.w - 92.0f, plot.y + 10.0f, 82.0f, 26.0f};
@@ -6108,7 +6341,11 @@ const clap_plugin_params_t kParams = {params_count,         params_get_info,
 // State: a small versioned blob of parameter values.
 // ---------------------------------------------------------------------------
 
-constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '1'};
+// Version 2 appended Wires; version 3 appended H2 Pitch and Coupling. Older
+// blobs are still accepted: a parameter missing from one takes its default.
+constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '3'};
+constexpr char kStateMagicV2[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '2'};
+constexpr char kStateMagicV1[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '1'};
 
 bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream)
 {
@@ -6137,14 +6374,27 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
     char header[16];
     if (stream->read(stream, header, sizeof(header)) != static_cast<std::int64_t>(sizeof(header)))
         return false;
-    if (std::memcmp(header, kStateMagic, 8) != 0) return false;
+    const bool v1 = std::memcmp(header, kStateMagicV1, 8) == 0;
+    const bool v2 = std::memcmp(header, kStateMagicV2, 8) == 0;
+    if (!v1 && !v2 && std::memcmp(header, kStateMagic, 8) != 0) return false;
 
     std::uint32_t count = 0;
     std::memcpy(&count, header + 8, 4);
-    if (count != static_cast<std::uint32_t>(kParamCount)) return false;
+    // v1 had 12 parameters, v2 had 13, v3 has kParamCount. Parameters were only
+    // ever appended, so an older blob is a prefix of the current value list.
+    const std::uint32_t expected =
+        v1 ? static_cast<std::uint32_t>(kParamCount - 3)
+           : (v2 ? static_cast<std::uint32_t>(kParamCount - 2)
+                 : static_cast<std::uint32_t>(kParamCount));
+    if (count != expected) return false;
 
+    // Defaults first: an older blob has no values for the appended parameters.
     double values[kParamCount];
-    const std::int64_t bytes = static_cast<std::int64_t>(sizeof(double) * kParamCount);
+    for (int i = 0; i < kParamCount; ++i) {
+        const ParamInfo *info = param_info(static_cast<ParamId>(i));
+        values[i] = info ? info->def : 0.0;
+    }
+    const std::int64_t bytes = static_cast<std::int64_t>(sizeof(double) * count);
     if (stream->read(stream, values, static_cast<std::uint64_t>(bytes)) != bytes) return false;
 
     for (int i = 0; i < kParamCount; ++i)
@@ -6281,13 +6531,14 @@ void gui_apply_preset(void *user, int index)
     if (index < 0 || index >= bassel::core::preset_count()) return;
 
     const bassel::core::Preset &p = bassel::core::presets()[index];
-    const ParamId ids[] = {ParamId::Tune,        ParamId::Decay,       ParamId::Damping,
-                           ParamId::Beater,      ParamId::PitchDrop,   ParamId::StrikeRadius,
-                           ParamId::LoadRadius,  ParamId::LoadDensity, ParamId::Gain};
-    const double values[] = {p.tune_hz,      p.decay_s,       p.damping,      p.beater,
+    const ParamId ids[] = {ParamId::Tune,       ParamId::Decay,        ParamId::Damping,
+                           ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
+                           ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
+                           ParamId::Wires,      ParamId::Kettle};
+    const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
-                             p.gain_db};
-    for (int i = 0; i < 9; ++i) queue_param(pl, ids[i], values[i]);
+                             p.gain_db,       p.wires,         p.kettle};
+    for (int i = 0; i < 11; ++i) queue_param(pl, ids[i], values[i]);
     bassel::core::log::info("preset: %s", p.name);
 }
 
@@ -7772,6 +8023,8 @@ int main()
             if (!within(ParamId::LoadRadius, p.load_radius)) in_range = false;
             if (!within(ParamId::LoadDensity, p.load_density)) in_range = false;
             if (!within(ParamId::Gain, p.gain_db)) in_range = false;
+            if (!within(ParamId::Wires, p.wires)) in_range = false;
+            if (!within(ParamId::Kettle, p.kettle)) in_range = false;
         }
         check(in_range, "every preset value is inside its parameter range");
 
@@ -8241,15 +8494,15 @@ constexpr int kBandCount = 24;
 constexpr double kFingerprint[12][kBandCount] = {
     {-37.092, -34.238, -31.279, -27.723, -23.321, -17.195, 0.000, -18.608, -29.215, -13.027, -28.660, -16.636, -33.697, -33.195, -38.299, -32.194, -47.211, -40.514, -38.773, -41.318, -39.658, -50.994, -45.651, -35.849}, // Tabla Dayan
     {-32.670, -31.573, -28.412, 0.000, -12.463, -24.588, -12.652, -14.474, -22.307, -20.573, -17.727, -26.359, -24.769, -33.813, -36.766, -38.314, -42.981, -52.148, -46.490, -48.529, -46.984, -58.447, -52.486, -43.853}, // Tabla Bayan
-    {-40.384, -40.543, -37.818, -31.991, -29.627, -21.906, -17.101, -30.970, 0.000, -29.715, -21.259, -32.819, -25.153, -36.239, -27.333, -35.935, -30.514, -48.586, -44.914, -47.315, -45.594, -57.464, -51.271, -42.097}, // Mridangam
+    {-40.010, -40.237, -38.618, -32.485, -30.068, -22.035, -17.130, -30.313, 0.000, -29.785, -21.187, -32.184, -24.066, -38.860, -26.597, -30.471, -34.211, -35.630, -33.493, -36.645, -26.786, -28.893, -31.765, -63.458}, // Mridangam
     {-49.011, -47.132, -44.746, -41.241, -37.373, -33.740, -28.028, 0.000, -27.592, -38.510, -44.928, -29.647, -31.028, -41.300, -27.981, -40.825, -44.990, -54.865, -46.846, -49.930, -46.965, -56.141, -53.359, -41.737}, // Ghatam
-    {-31.328, -28.143, -24.702, -20.390, -13.818, 0.000, -14.568, -23.030, -39.584, -19.693, -22.504, -23.504, -28.006, -32.850, -30.691, -28.668, -35.603, -46.429, -37.876, -40.713, -37.992, -47.713, -44.278, -33.035}, // Dholak
-    {-21.157, -16.506, -6.583, 0.000, -12.985, -3.558, -7.327, -18.206, -13.331, -20.021, -21.893, -22.864, -23.376, -29.885, -32.621, -29.152, -36.834, -42.193, -36.530, -40.164, -36.494, -44.147, -43.127, -30.600}, // Dhol
-    {-31.705, -30.265, -28.454, -24.835, -20.422, -18.071, -14.362, -9.484, 0.000, -7.233, -18.630, -10.353, -10.679, -13.108, -20.359, -18.824, -28.300, -29.775, -24.367, -27.800, -24.535, -32.758, -31.164, -18.897}, // Kanjira
+    {-31.108, -28.168, -24.810, -20.466, -13.896, 0.000, -14.665, -22.838, -35.195, -19.417, -22.785, -23.736, -25.701, -35.129, -28.650, -26.350, -36.761, -32.787, -34.357, -38.262, -25.174, -26.067, -30.588, -38.906}, // Dholak
+    {-21.136, -16.520, -6.591, 0.000, -12.959, -3.580, -7.335, -18.132, -13.365, -19.671, -22.017, -22.845, -23.028, -31.109, -32.065, -27.757, -38.588, -35.605, -34.389, -38.691, -27.505, -29.338, -33.376, -33.006}, // Dhol
+    {-29.571, -30.972, -28.563, -25.730, -21.604, -19.078, -13.603, -9.300, 0.000, -6.718, -17.451, -10.600, -8.733, -13.447, -15.790, -15.515, -20.169, -14.074, -21.010, -37.605, -8.739, -12.117, -17.498, -19.362}, // Kanjira
     {-39.324, -35.921, -32.005, -26.588, 0.000, -20.221, -29.812, -46.537, -27.269, -40.200, -33.072, -29.846, -36.000, -37.769, -45.427, -40.310, -47.302, -56.528, -48.679, -51.809, -48.699, -57.593, -55.123, -43.346}, // Thavil
-    {-21.897, -18.969, -13.209, 0.000, -18.634, -7.906, -6.765, -19.111, -19.128, -19.646, -9.178, -9.122, -22.831, -27.570, -30.356, -31.639, -34.855, -39.462, -38.790, -40.545, -40.804, -47.750, -45.632, -40.985}, // Timpani
-    {-15.635, 0.000, -13.405, -6.786, -13.113, -14.167, -17.894, -18.424, -27.247, -22.371, -21.349, -23.606, -26.107, -31.132, -33.510, -32.265, -37.495, -47.847, -39.767, -42.013, -40.083, -51.157, -45.967, -36.156}, // Bass Drum
-    {-40.650, -38.366, -36.017, -32.713, -28.388, -24.704, -18.845, 0.000, -24.832, -11.769, -26.685, -25.340, -25.244, -33.770, -32.538, -30.203, -38.852, -42.267, -38.181, -42.336, -38.186, -44.799, -45.033, -31.849}, // Snare Drum
+    {-16.744, -15.224, -10.247, 0.000, -17.821, -3.320, -1.835, -14.244, -14.665, -15.218, -4.599, -4.499, -18.222, -22.864, -25.716, -26.891, -30.006, -34.948, -34.451, -36.193, -36.196, -43.489, -40.793, -36.286}, // Timpani
+    {-16.540, 0.000, -13.013, -5.664, -12.165, -13.010, -16.771, -17.280, -26.181, -21.207, -20.235, -22.454, -24.974, -29.968, -32.371, -31.114, -36.317, -46.798, -38.657, -40.908, -38.942, -50.069, -44.799, -35.011}, // Bass Drum
+    {-38.124, -38.854, -36.380, -33.597, -29.630, -26.779, -18.273, 0.000, -21.857, -10.443, -28.003, -25.607, -21.451, -39.315, -21.048, -27.151, -25.796, -20.434, -30.371, -35.140, -16.162, -19.089, -25.702, -23.552}, // Snare Drum
     {-38.330, -35.002, -31.202, -26.018, 0.000, -21.853, -12.561, -30.101, -25.918, -25.057, -32.543, -30.220, -39.040, -35.459, -40.246, -39.616, -45.201, -56.107, -47.497, -49.928, -47.718, -58.515, -53.727, -43.426}, // Frame Drum
 };
 
@@ -8459,6 +8712,122 @@ int main()
         check(same_t, "stick tilt does not affect audio");
     }
 
+    std::printf("snare wires\n");
+    {
+        auto render_wires = [&](double wires) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Wires, wires);
+            s.strike(1.0);
+            return render(s, 0.5, sr);
+        };
+        const auto dry = render_wires(0.0);
+        const auto wet = render_wires(0.8);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < wet.size(); ++i) {
+            if (dry[i] != wet[i]) different = true;
+            if (!std::isfinite(wet[i])) finite = false;
+        }
+        check(different, "wires change the sound");
+        check(finite, "wires stay finite");
+        check(peak_abs(wet) < 4.0, "wires stay bounded", peak_abs(wet));
+    }
+
+    std::printf("second head\n");
+    {
+        auto render_head = [&](double coupling, double pitch) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Coupling, coupling);
+            s.set_param(ParamId::Head2Pitch, pitch);
+            s.strike(1.0);
+            return render(s, 0.5, sr);
+        };
+        const auto plain = render_head(0.0, -12.0);
+        const auto silent = render_head(0.0, 7.0);
+        bool identical = plain.size() == silent.size();
+        for (std::size_t i = 0; i < plain.size() && identical; ++i)
+            if (plain[i] != silent[i]) identical = false;
+        check(identical, "the second head is silent without coupling");
+
+        const auto coupled = render_head(0.6, -12.0);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < coupled.size(); ++i) {
+            if (coupled[i] != plain[i]) different = true;
+            if (!std::isfinite(coupled[i])) finite = false;
+        }
+        check(different, "coupling changes the sound");
+        check(finite, "coupled output stays finite");
+        check(peak_abs(coupled) < 4.0, "coupled output stays bounded", peak_abs(coupled));
+    }
+
+    std::printf("kettle coupling\n");
+    {
+        auto render_kettle = [&](double kettle) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Kettle, kettle);
+            s.strike(1.0);
+            return render(s, 1.0, sr);
+        };
+        const auto dry = render_kettle(0.0);
+        const auto wet = render_kettle(0.9);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < wet.size(); ++i) {
+            if (dry[i] != wet[i]) different = true;
+            if (!std::isfinite(wet[i])) finite = false;
+        }
+        check(different, "kettle coupling changes the sound");
+        check(finite, "kettle coupling stays finite");
+        check(peak_abs(wet) < 4.0, "kettle coupling stays bounded", peak_abs(wet));
+
+        // The spring stiffness scales with tuning squared, so check the edges.
+        for (double hz : {30.0, 400.0}) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::Tune, hz);
+            s.set_param(ParamId::Kettle, 1.0);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.strike(1.0);
+            const auto x = render(s, 2.0, sr);
+            bool ok = true;
+            for (float v : x)
+                if (!std::isfinite(v)) ok = false;
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "kettle stays stable at %.0f Hz", hz);
+            check(ok && peak_abs(x) < 4.0, buf, peak_abs(x));
+        }
+    }
+
+    std::printf("vessel body\n");
+    {
+        auto render_body = [&](double body) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Body, body);
+            s.strike(1.0);
+            return render(s, 0.5, sr);
+        };
+        const auto dry = render_body(0.0);
+        const auto wet = render_body(0.8);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < wet.size(); ++i) {
+            if (dry[i] != wet[i]) different = true;
+            if (!std::isfinite(wet[i])) finite = false;
+        }
+        check(different, "body resonators change the sound");
+        check(finite, "body resonators stay finite");
+        check(peak_abs(wet) < 4.0, "body resonators stay bounded", peak_abs(wet));
+    }
+
     std::printf("snapshot\n");
     {
         Synth s;
@@ -8490,18 +8859,20 @@ int main()
         for (int b = 0; b < kBandCount; ++b)
             band_hz[b] = 40.0 * std::pow(200.0, static_cast<double>(b) / (kBandCount - 1));
 
-        const ParamId ids[] = {ParamId::Tune,        ParamId::Decay,       ParamId::Damping,
-                               ParamId::Beater,      ParamId::PitchDrop,   ParamId::StrikeRadius,
-                               ParamId::LoadRadius,  ParamId::LoadDensity, ParamId::Gain};
+        const ParamId ids[] = {ParamId::Tune,       ParamId::Decay,        ParamId::Damping,
+                               ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
+                               ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
+                               ParamId::Wires,      ParamId::Kettle};
         const int n_presets = std::min(preset_count(), 12);
         for (int p = 0; p < n_presets; ++p) {
             const Preset &pr = presets()[p];
             const double values[] = {pr.tune_hz,       pr.decay_s,       pr.damping,
                                      pr.beater,       pr.pitch_drop_st, pr.strike_radius,
-                                     pr.load_radius,  pr.load_density,  pr.gain_db};
+                                     pr.load_radius,  pr.load_density,  pr.gain_db,
+                                     pr.wires,        pr.kettle};
             Synth s;
             s.set_sample_rate(sr);
-            for (int i = 0; i < 9; ++i) s.set_param(ids[i], values[i]);
+            for (int i = 0; i < 11; ++i) s.set_param(ids[i], values[i]);
             // This test is the non-audio thread, so resolve the loading here.
             s.solve_loading();
             s.strike(0.8);
@@ -8634,17 +9005,25 @@ int main()
         check(!plot_panel, "plot does not overlap the panel");
         check(!panel_keys, "panel does not overlap the keybed");
 
-        // Slots are left-to-right, inside the panel and non-overlapping.
+        // Slots fill each row left-to-right and rows stack downward, all inside
+        // the panel.
         bool inside = true;
         bool ordered = true;
         for (int i = 0; i < UiLayout::kSlots; ++i) {
             const UiRect &s = l.slot[i];
             if (s.x < l.panel.x - 0.5f || s.x + s.w > l.panel.x + l.panel.w + 0.5f) inside = false;
             if (s.y < l.panel.y - 0.5f || s.y + s.h > l.panel.y + l.panel.h + 0.5f) inside = false;
-            if (i > 0 && s.x <= l.slot[i - 1].x) ordered = false;
+            if (i > 0) {
+                const UiRect &prev = l.slot[i - 1];
+                if (std::fabs(s.y - prev.y) < 0.5f) {
+                    if (s.x <= prev.x) ordered = false; // same row: left to right
+                } else if (s.y < prev.y - 0.5f) {
+                    ordered = false; // rows only stack downward
+                }
+            }
         }
         check(inside, "every slot is inside the panel");
-        check(ordered, "slots are ordered left to right");
+        check(ordered, "slots fill rows left to right, rows stack downward");
     }
 
     std::printf("layout at extreme sizes\n");
@@ -9784,13 +10163,14 @@ void apply_preset(void *user, int index)
     // Queue the bundle like any other parameter change; the audio thread owns
     // the Synth.
     const core::ParamId ids[] = {
-        core::ParamId::Tune,       core::ParamId::Decay,       core::ParamId::Damping,
-        core::ParamId::Beater,     core::ParamId::PitchDrop,   core::ParamId::StrikeRadius,
-        core::ParamId::LoadRadius, core::ParamId::LoadDensity, core::ParamId::Gain};
+        core::ParamId::Tune,       core::ParamId::Decay,        core::ParamId::Damping,
+        core::ParamId::Beater,     core::ParamId::PitchDrop,    core::ParamId::StrikeRadius,
+        core::ParamId::LoadRadius, core::ParamId::LoadDensity,  core::ParamId::Gain,
+        core::ParamId::Wires,      core::ParamId::Kettle};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
-                             p.gain_db};
-    for (int i = 0; i < 9; ++i)
+                             p.gain_db,       p.wires,         p.kettle};
+    for (int i = 0; i < 11; ++i)
         app->source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
 }
 
@@ -9803,6 +10183,7 @@ void usage()
         "  --tune HZ       initial tuning (default 55)\n"
         "  --silent        do not strike automatically\n"
         "  --no-audio      do not open an audio device\n"
+        "  --size WxH      window size (default 980x700)\n"
         "  --seconds N     how long to run interactively (default: until closed)\n"
         "\n"
         "Play with A W S E D F T G Y H U J K, Z/X to transpose, space to choke.\n");
@@ -9824,6 +10205,8 @@ int main(int argc, char **argv)
     const char *start_preset = nullptr;
     bool disc_sum = false;
     bool menu_open = false;
+    int win_w = 980;
+    int win_h = 700;
 
     // Parameter overrides applied before the first frame. Kept as a small list
     // so --set can be repeated.
@@ -9870,6 +10253,8 @@ int main(int argc, char **argv)
         }
         else if (!std::strcmp(argv[i], "--no-audio"))
             use_audio = false;
+        else if (!std::strcmp(argv[i], "--size") && i + 1 < argc)
+            std::sscanf(argv[++i], "%dx%d", &win_w, &win_h);
         else if (!std::strcmp(argv[i], "--seconds") && i + 1 < argc)
             run_seconds = std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "-h") || !std::strcmp(argv[i], "--help")) {
@@ -9902,7 +10287,7 @@ int main(int argc, char **argv)
     cb.apply_preset = apply_preset;
     cb.preset_index = preset_index;
 
-    if (!app->gui.create(nullptr, 980, 700, cb)) {
+    if (!app->gui.create(nullptr, win_w, win_h, cb)) {
         std::fprintf(stderr, "gui create failed: %s\n", app->gui.last_error());
         return 1;
     }

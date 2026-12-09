@@ -32,6 +32,16 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Gain, "gain", "Gain", "dB", -24.0, 12.0, -3.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::Wires, "wires", "Wires", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Head2Pitch, "head2_pitch", "H2 Pitch", "st", -24.0, 24.0, -12.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Coupling, "coupling", "Coupling", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Kettle, "kettle", "Kettle", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Body, "body", "Body", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
 };
 
 const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};

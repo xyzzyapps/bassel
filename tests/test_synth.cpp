@@ -99,15 +99,15 @@ constexpr int kBandCount = 24;
 constexpr double kFingerprint[12][kBandCount] = {
     {-37.092, -34.238, -31.279, -27.723, -23.321, -17.195, 0.000, -18.608, -29.215, -13.027, -28.660, -16.636, -33.697, -33.195, -38.299, -32.194, -47.211, -40.514, -38.773, -41.318, -39.658, -50.994, -45.651, -35.849}, // Tabla Dayan
     {-32.670, -31.573, -28.412, 0.000, -12.463, -24.588, -12.652, -14.474, -22.307, -20.573, -17.727, -26.359, -24.769, -33.813, -36.766, -38.314, -42.981, -52.148, -46.490, -48.529, -46.984, -58.447, -52.486, -43.853}, // Tabla Bayan
-    {-40.384, -40.543, -37.818, -31.991, -29.627, -21.906, -17.101, -30.970, 0.000, -29.715, -21.259, -32.819, -25.153, -36.239, -27.333, -35.935, -30.514, -48.586, -44.914, -47.315, -45.594, -57.464, -51.271, -42.097}, // Mridangam
+    {-40.010, -40.237, -38.618, -32.485, -30.068, -22.035, -17.130, -30.313, 0.000, -29.785, -21.187, -32.184, -24.066, -38.860, -26.597, -30.471, -34.211, -35.630, -33.493, -36.645, -26.786, -28.893, -31.765, -63.458}, // Mridangam
     {-49.011, -47.132, -44.746, -41.241, -37.373, -33.740, -28.028, 0.000, -27.592, -38.510, -44.928, -29.647, -31.028, -41.300, -27.981, -40.825, -44.990, -54.865, -46.846, -49.930, -46.965, -56.141, -53.359, -41.737}, // Ghatam
-    {-31.328, -28.143, -24.702, -20.390, -13.818, 0.000, -14.568, -23.030, -39.584, -19.693, -22.504, -23.504, -28.006, -32.850, -30.691, -28.668, -35.603, -46.429, -37.876, -40.713, -37.992, -47.713, -44.278, -33.035}, // Dholak
-    {-21.157, -16.506, -6.583, 0.000, -12.985, -3.558, -7.327, -18.206, -13.331, -20.021, -21.893, -22.864, -23.376, -29.885, -32.621, -29.152, -36.834, -42.193, -36.530, -40.164, -36.494, -44.147, -43.127, -30.600}, // Dhol
-    {-31.705, -30.265, -28.454, -24.835, -20.422, -18.071, -14.362, -9.484, 0.000, -7.233, -18.630, -10.353, -10.679, -13.108, -20.359, -18.824, -28.300, -29.775, -24.367, -27.800, -24.535, -32.758, -31.164, -18.897}, // Kanjira
+    {-31.108, -28.168, -24.810, -20.466, -13.896, 0.000, -14.665, -22.838, -35.195, -19.417, -22.785, -23.736, -25.701, -35.129, -28.650, -26.350, -36.761, -32.787, -34.357, -38.262, -25.174, -26.067, -30.588, -38.906}, // Dholak
+    {-21.136, -16.520, -6.591, 0.000, -12.959, -3.580, -7.335, -18.132, -13.365, -19.671, -22.017, -22.845, -23.028, -31.109, -32.065, -27.757, -38.588, -35.605, -34.389, -38.691, -27.505, -29.338, -33.376, -33.006}, // Dhol
+    {-29.571, -30.972, -28.563, -25.730, -21.604, -19.078, -13.603, -9.300, 0.000, -6.718, -17.451, -10.600, -8.733, -13.447, -15.790, -15.515, -20.169, -14.074, -21.010, -37.605, -8.739, -12.117, -17.498, -19.362}, // Kanjira
     {-39.324, -35.921, -32.005, -26.588, 0.000, -20.221, -29.812, -46.537, -27.269, -40.200, -33.072, -29.846, -36.000, -37.769, -45.427, -40.310, -47.302, -56.528, -48.679, -51.809, -48.699, -57.593, -55.123, -43.346}, // Thavil
-    {-21.897, -18.969, -13.209, 0.000, -18.634, -7.906, -6.765, -19.111, -19.128, -19.646, -9.178, -9.122, -22.831, -27.570, -30.356, -31.639, -34.855, -39.462, -38.790, -40.545, -40.804, -47.750, -45.632, -40.985}, // Timpani
-    {-15.635, 0.000, -13.405, -6.786, -13.113, -14.167, -17.894, -18.424, -27.247, -22.371, -21.349, -23.606, -26.107, -31.132, -33.510, -32.265, -37.495, -47.847, -39.767, -42.013, -40.083, -51.157, -45.967, -36.156}, // Bass Drum
-    {-40.650, -38.366, -36.017, -32.713, -28.388, -24.704, -18.845, 0.000, -24.832, -11.769, -26.685, -25.340, -25.244, -33.770, -32.538, -30.203, -38.852, -42.267, -38.181, -42.336, -38.186, -44.799, -45.033, -31.849}, // Snare Drum
+    {-16.744, -15.224, -10.247, 0.000, -17.821, -3.320, -1.835, -14.244, -14.665, -15.218, -4.599, -4.499, -18.222, -22.864, -25.716, -26.891, -30.006, -34.948, -34.451, -36.193, -36.196, -43.489, -40.793, -36.286}, // Timpani
+    {-16.540, 0.000, -13.013, -5.664, -12.165, -13.010, -16.771, -17.280, -26.181, -21.207, -20.235, -22.454, -24.974, -29.968, -32.371, -31.114, -36.317, -46.798, -38.657, -40.908, -38.942, -50.069, -44.799, -35.011}, // Bass Drum
+    {-38.124, -38.854, -36.380, -33.597, -29.630, -26.779, -18.273, 0.000, -21.857, -10.443, -28.003, -25.607, -21.451, -39.315, -21.048, -27.151, -25.796, -20.434, -30.371, -35.140, -16.162, -19.089, -25.702, -23.552}, // Snare Drum
     {-38.330, -35.002, -31.202, -26.018, 0.000, -21.853, -12.561, -30.101, -25.918, -25.057, -32.543, -30.220, -39.040, -35.459, -40.246, -39.616, -45.201, -56.107, -47.497, -49.928, -47.718, -58.515, -53.727, -43.426}, // Frame Drum
 };
 
@@ -317,6 +317,122 @@ int main()
         check(same_t, "stick tilt does not affect audio");
     }
 
+    std::printf("snare wires\n");
+    {
+        auto render_wires = [&](double wires) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Wires, wires);
+            s.strike(1.0);
+            return render(s, 0.5, sr);
+        };
+        const auto dry = render_wires(0.0);
+        const auto wet = render_wires(0.8);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < wet.size(); ++i) {
+            if (dry[i] != wet[i]) different = true;
+            if (!std::isfinite(wet[i])) finite = false;
+        }
+        check(different, "wires change the sound");
+        check(finite, "wires stay finite");
+        check(peak_abs(wet) < 4.0, "wires stay bounded", peak_abs(wet));
+    }
+
+    std::printf("second head\n");
+    {
+        auto render_head = [&](double coupling, double pitch) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Coupling, coupling);
+            s.set_param(ParamId::Head2Pitch, pitch);
+            s.strike(1.0);
+            return render(s, 0.5, sr);
+        };
+        const auto plain = render_head(0.0, -12.0);
+        const auto silent = render_head(0.0, 7.0);
+        bool identical = plain.size() == silent.size();
+        for (std::size_t i = 0; i < plain.size() && identical; ++i)
+            if (plain[i] != silent[i]) identical = false;
+        check(identical, "the second head is silent without coupling");
+
+        const auto coupled = render_head(0.6, -12.0);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < coupled.size(); ++i) {
+            if (coupled[i] != plain[i]) different = true;
+            if (!std::isfinite(coupled[i])) finite = false;
+        }
+        check(different, "coupling changes the sound");
+        check(finite, "coupled output stays finite");
+        check(peak_abs(coupled) < 4.0, "coupled output stays bounded", peak_abs(coupled));
+    }
+
+    std::printf("kettle coupling\n");
+    {
+        auto render_kettle = [&](double kettle) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Kettle, kettle);
+            s.strike(1.0);
+            return render(s, 1.0, sr);
+        };
+        const auto dry = render_kettle(0.0);
+        const auto wet = render_kettle(0.9);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < wet.size(); ++i) {
+            if (dry[i] != wet[i]) different = true;
+            if (!std::isfinite(wet[i])) finite = false;
+        }
+        check(different, "kettle coupling changes the sound");
+        check(finite, "kettle coupling stays finite");
+        check(peak_abs(wet) < 4.0, "kettle coupling stays bounded", peak_abs(wet));
+
+        // The spring stiffness scales with tuning squared, so check the edges.
+        for (double hz : {30.0, 400.0}) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::Tune, hz);
+            s.set_param(ParamId::Kettle, 1.0);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.strike(1.0);
+            const auto x = render(s, 2.0, sr);
+            bool ok = true;
+            for (float v : x)
+                if (!std::isfinite(v)) ok = false;
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "kettle stays stable at %.0f Hz", hz);
+            check(ok && peak_abs(x) < 4.0, buf, peak_abs(x));
+        }
+    }
+
+    std::printf("vessel body\n");
+    {
+        auto render_body = [&](double body) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Body, body);
+            s.strike(1.0);
+            return render(s, 0.5, sr);
+        };
+        const auto dry = render_body(0.0);
+        const auto wet = render_body(0.8);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < wet.size(); ++i) {
+            if (dry[i] != wet[i]) different = true;
+            if (!std::isfinite(wet[i])) finite = false;
+        }
+        check(different, "body resonators change the sound");
+        check(finite, "body resonators stay finite");
+        check(peak_abs(wet) < 4.0, "body resonators stay bounded", peak_abs(wet));
+    }
+
     std::printf("snapshot\n");
     {
         Synth s;
@@ -348,18 +464,20 @@ int main()
         for (int b = 0; b < kBandCount; ++b)
             band_hz[b] = 40.0 * std::pow(200.0, static_cast<double>(b) / (kBandCount - 1));
 
-        const ParamId ids[] = {ParamId::Tune,        ParamId::Decay,       ParamId::Damping,
-                               ParamId::Beater,      ParamId::PitchDrop,   ParamId::StrikeRadius,
-                               ParamId::LoadRadius,  ParamId::LoadDensity, ParamId::Gain};
+        const ParamId ids[] = {ParamId::Tune,       ParamId::Decay,        ParamId::Damping,
+                               ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
+                               ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
+                               ParamId::Wires,      ParamId::Kettle};
         const int n_presets = std::min(preset_count(), 12);
         for (int p = 0; p < n_presets; ++p) {
             const Preset &pr = presets()[p];
             const double values[] = {pr.tune_hz,       pr.decay_s,       pr.damping,
                                      pr.beater,       pr.pitch_drop_st, pr.strike_radius,
-                                     pr.load_radius,  pr.load_density,  pr.gain_db};
+                                     pr.load_radius,  pr.load_density,  pr.gain_db,
+                                     pr.wires,        pr.kettle};
             Synth s;
             s.set_sample_rate(sr);
-            for (int i = 0; i < 9; ++i) s.set_param(ids[i], values[i]);
+            for (int i = 0; i < 11; ++i) s.set_param(ids[i], values[i]);
             // This test is the non-audio thread, so resolve the loading here.
             s.solve_loading();
             s.strike(0.8);

@@ -88,6 +88,8 @@ int main()
             if (!within(ParamId::LoadRadius, p.load_radius)) in_range = false;
             if (!within(ParamId::LoadDensity, p.load_density)) in_range = false;
             if (!within(ParamId::Gain, p.gain_db)) in_range = false;
+            if (!within(ParamId::Wires, p.wires)) in_range = false;
+            if (!within(ParamId::Kettle, p.kettle)) in_range = false;
         }
         check(in_range, "every preset value is inside its parameter range");
 

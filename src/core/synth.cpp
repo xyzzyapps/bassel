@@ -15,6 +15,10 @@ constexpr double kTwoPi = 6.283185307179586476925;
 constexpr double kLn1000 = 6.9077552789821370521; // T60 -> per-sample magnitude decay
 constexpr int kSubBlock = 32;                     // frequency-update granularity
 
+// Inharmonic ratios of the vessel-body resonators, relative to the fundamental.
+// A pot or shell is not a membrane, so these are deliberately not whole numbers.
+constexpr double kBodyRatio[kBodyN] = {1.37, 2.09, 2.74, 3.51};
+
 // xorshift32: deterministic, allocation-free noise for the beater transient.
 struct Rng {
     std::uint32_t s = 0x9E3779B9u;
@@ -146,6 +150,55 @@ void Synth::recalc_modes()
         // Radiated weight: higher partials carry markedly less energy.
         weight_[i] = std::pow(ratio, -(0.35 + 0.9 * damping));
     }
+
+    // Second head: same mode set and decay, tuned by the offset. The coupling is
+    // a symmetric exchange, stable for a coefficient below 0.5.
+    const double head2_ratio =
+        std::pow(2.0, params_[static_cast<int>(ParamId::Head2Pitch)] / 12.0);
+    coupling_ = 0.25 * params_[static_cast<int>(ParamId::Coupling)];
+    for (int i = 0; i < kModeN; ++i) {
+        freq_b_[i] = tuning_hz_ * head2_ratio * ratios_[i];
+        decay_b_[i] = decay_[i];
+    }
+
+    // Kettle air spring: cavity pressure is proportional to the net volume the
+    // head displaces, and pushes back on the modes that displace it. Only
+    // n = 0 modes have a non-zero volume integral, because the angular part of
+    // any n > 0 mode integrates to zero over the head.
+    double vol_max = 0.0;
+    for (int i = 0; i < kModeN; ++i) {
+        const Mode &md = table.modes[i];
+        if (md.n != 0) {
+            kettle_vol_[i] = 0.0;
+            continue;
+        }
+        // Integral of J0(j rho) rho drho over the unit disc is J1(j) / j.
+        const double j = md.bessel_zero;
+        kettle_vol_[i] = bessel_j(1, j) / j;
+        vol_max = std::max(vol_max, std::fabs(kettle_vol_[i]));
+    }
+    if (!(vol_max > 0.0)) vol_max = 1.0;
+    const double kettle = params_[static_cast<int>(ParamId::Kettle)];
+    const double w0 = kTwoPi * tuning_hz_;
+    // Scaled so kettle = 1 gives a large but stable stiffness shift.
+    kettle_k_ = kettle * 0.2 * w0 * w0 / (vol_max * vol_max);
+
+    // Air resonance of the cavity: a damped oscillator above the fundamental.
+    // It is driven by the head one way for now, so it colours the boom without
+    // pulling the head's partials (the two-way half is recorded as open).
+    kettle_amt_ = kettle;
+    kettle_w_ = w0 * 1.5;
+    kettle_gamma_ = kTwoPi * 3.0;
+
+    // Vessel-body resonators: fixed inharmonic partials with short decays. They
+    // are not a membrane, so they do not follow the loaded ratio table.
+    for (int i = 0; i < kBodyN; ++i) {
+        const double w = kTwoPi * tuning_hz_ * kBodyRatio[i] * inv_sample_rate_;
+        body_cos_[i] = std::cos(w);
+        body_sin_[i] = std::sin(w);
+        body_decay_[i] = t60_coeff(0.30 / (1.0 + 0.4 * static_cast<double>(i)), sample_rate_);
+    }
+
     modes_dirty_ = false;
 }
 
@@ -232,6 +285,8 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::LoadRadius, p->load_radius);
     set_param(ParamId::LoadDensity, p->load_density);
     set_param(ParamId::Gain, p->gain_db);
+    set_param(ParamId::Wires, p->wires);
+    set_param(ParamId::Kettle, p->kettle);
 
     // Presets change tuning and loading at once. This is a non-real-time entry
     // point (tests, offline tools, and the standalone's own setup), so solve
@@ -248,6 +303,19 @@ void Synth::strike(double velocity)
     if (velocity <= 0.0) return;
     adopt_ratios();
     if (modes_dirty_) recalc_modes();
+
+    // The resonant head is driven only by coupling, never by the strike.
+    for (int i = 0; i < kModeN; ++i) {
+        y1b_[i] = 0.0;
+        y2b_[i] = 0.0;
+    }
+
+    // Vessel body: struck directly, short and inharmonic.
+    const double body = params_[static_cast<int>(ParamId::Body)];
+    for (int i = 0; i < kBodyN; ++i) {
+        body_y1_[i] = body * velocity / (1.0 + static_cast<double>(i));
+        body_y2_[i] = 0.0;
+    }
 
     const ModeTable &table = mode_table();
     const double radius = params_[static_cast<int>(ParamId::StrikeRadius)];
@@ -312,11 +380,17 @@ void Synth::reset()
 {
     std::fill(std::begin(y1_), std::end(y1_), 0.0);
     std::fill(std::begin(y2_), std::end(y2_), 0.0);
+    std::fill(std::begin(y1b_), std::end(y1b_), 0.0);
+    std::fill(std::begin(y2b_), std::end(y2b_), 0.0);
     std::fill(std::begin(amp_), std::end(amp_), 0.0);
     beater_env_ = 0.0;
     beater_lp_ = 0.0;
     dc_x1_ = 0.0;
     dc_y1_ = 0.0;
+    kettle_p_ = 0.0;
+    kettle_pv_ = 0.0;
+    std::fill(std::begin(body_y1_), std::end(body_y1_), 0.0);
+    std::fill(std::begin(body_y2_), std::end(body_y2_), 0.0);
     bend_ = 1.0;
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
@@ -354,9 +428,30 @@ void Synth::process(float *out, std::uint32_t frames)
             sinw[i] = std::sin(w);
             mag[i] = decay_[i];
         }
+        double coswb[kModeN];
+        double sinwb[kModeN];
+        for (int i = 0; i < kModeN; ++i) {
+            const double wb = kTwoPi * freq_b_[i] * bend_ * inv_sample_rate_;
+            coswb[i] = std::cos(wb);
+            sinwb[i] = std::sin(wb);
+        }
+
+        // Per-sample velocity kick from the kettle air spring, pre-scaled by
+        // 1/omega so the force is applied as a velocity change.
+        double kettle_kick[kModeN];
+        for (int i = 0; i < kModeN; ++i) {
+            const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
+            kettle_kick[i] = kettle_k_ * kettle_vol_[i] / w * inv_sample_rate_;
+        }
 
         for (std::uint32_t s = 0; s < chunk; ++s) {
             double mix = 0.0;
+
+            // Net volume displaced by both heads, for the kettle spring.
+            double volume = 0.0;
+            if (kettle_k_ > 0.0)
+                for (int i = 0; i < kModeN; ++i)
+                    volume += kettle_vol_[i] * (y1_[i] + y1b_[i]);
 
             for (int i = 0; i < kModeN; ++i) {
                 const double re = y1_[i];
@@ -365,7 +460,52 @@ void Synth::process(float *out, std::uint32_t frames)
                 // Complex multiply by r * (cos w + i sin w): decay plus rotate.
                 y1_[i] = r * (re * cosw[i] - im * sinw[i]);
                 y2_[i] = r * (re * sinw[i] + im * cosw[i]);
-                mix += y1_[i];
+
+                // The second head runs at its own frequency, then the two are
+                // pulled towards each other by a symmetric exchange.
+                const double reb = y1b_[i];
+                const double imb = y2b_[i];
+                const double rb = decay_b_[i];
+                y1b_[i] = rb * (reb * coswb[i] - imb * sinwb[i]);
+                y2b_[i] = rb * (reb * sinwb[i] + imb * coswb[i]);
+
+                if (coupling_ > 0.0) {
+                    const double d1 = y1_[i] - y1b_[i];
+                    y1_[i] -= coupling_ * d1;
+                    y1b_[i] += coupling_ * d1;
+                    const double d2 = y2_[i] - y2b_[i];
+                    y2_[i] -= coupling_ * d2;
+                    y2b_[i] += coupling_ * d2;
+                }
+                // Air-spring force pushes back against the displaced volume.
+                if (kettle_k_ > 0.0) y2_[i] -= kettle_kick[i] * volume;
+                mix += y1_[i] + y1b_[i];
+            }
+
+            // Vessel-body resonators: same rotation-plus-decay step as the head,
+            // with fixed inharmonic frequencies.
+            for (int i = 0; i < kBodyN; ++i) {
+                const double re = body_y1_[i];
+                const double im = body_y2_[i];
+                body_y1_[i] = body_decay_[i] * (re * body_cos_[i] - im * body_sin_[i]);
+                body_y2_[i] = body_decay_[i] * (re * body_sin_[i] + im * body_cos_[i]);
+                mix += body_y1_[i] * 0.5;
+            }
+
+            // Kettle Helmholtz resonance: driven by the head's volume velocity.
+            // A damped oscillator, so it colours the output but cannot
+            // destabilise the modal bank. The drive gain is empirical: it puts
+            // the resonance at the same order as the membrane's own output.
+            double kettle_out = 0.0;
+            if (kettle_amt_ > 0.0) {
+                double volume_dot = 0.0;
+                for (int i = 0; i < kModeN; ++i)
+                    volume_dot += kettle_vol_[i] * freq_[i] * y2_[i];
+                kettle_pv_ += (-kettle_w_ * kettle_w_ * kettle_p_ -
+                               kettle_gamma_ * kettle_pv_ + volume_dot * 500.0) *
+                              inv_sample_rate_;
+                kettle_p_ += kettle_pv_ * inv_sample_rate_;
+                kettle_out = kettle_p_ * kettle_amt_;
             }
 
             // Choke fades the bank without disturbing the phasors.
@@ -383,8 +523,27 @@ void Synth::process(float *out, std::uint32_t frames)
                 beater_env_ = 0.0;
             }
 
+            // Snare wires: band-passed noise gated by the head's envelope. At
+            // zero the whole path is skipped, so the output is bit-identical to
+            // an instrument without wires.
+            double wires = 0.0;
+            const double wire_amt = params_[static_cast<int>(ParamId::Wires)];
+            if (wire_amt > 0.0) {
+                const double drive = std::fabs(mix);
+                wire_env_ = drive > wire_env_ ? drive : wire_env_ * 0.9995;
+                Rng wr;
+                wr.s = wire_state_;
+                const double noise = wr.uniform();
+                wire_state_ = wr.s;
+                // Two one-poles: a slow high-pass and a slower low-pass, whose
+                // difference is a broad band around the wire rattle.
+                wire_hp_ += (noise - wire_hp_) * 0.5;
+                wire_bp_ += (wire_hp_ - wire_bp_) * 0.35;
+                wires = (wire_hp_ - wire_bp_) * wire_env_ * wire_amt * 6.0;
+            }
+
             // DC blocker.
-            const double x = mix * choke_gain_ + beater;
+            const double x = mix * choke_gain_ + beater + wires + kettle_out;
             const double y = x - dc_x1_ + 0.995 * dc_y1_;
             dc_x1_ = x;
             dc_y1_ = y;
@@ -402,13 +561,17 @@ void Synth::process(float *out, std::uint32_t frames)
     for (int i = 0; i < kModeN; ++i) {
         // Displacement is the real part; the envelope is the phasor magnitude,
         // which decays monotonically and is therefore the honest energy readout.
-        staging.amplitude[i] = static_cast<float>(y1_[i]);
-        staging.envelope[i] = static_cast<float>(std::sqrt(y1_[i] * y1_[i] + y2_[i] * y2_[i]));
+        // Both heads are summed: the display shows the whole drum.
+        const double re_sum = y1_[i] + y1b_[i];
+        const double im_sum = y2_[i] + y2b_[i];
+        staging.amplitude[i] = static_cast<float>(re_sum);
+        staging.envelope[i] =
+            static_cast<float>(std::sqrt(re_sum * re_sum + im_sum * im_sum));
         // The sign of the mode's initial amplitude, which is fixed for the life of
         // the note. Derived from amp_ (set at the strike and only ever scaled), not
         // from y1_ (which rotates).
         staging.phase_sign[i] = (amp_[i] < 0.0f) ? -1.0f : 1.0f;
-        energy_sq += y1_[i] * y1_[i] + y2_[i] * y2_[i];
+        energy_sq += y1_[i] * y1_[i] + y2_[i] * y2_[i] + y1b_[i] * y1b_[i] + y2b_[i] * y2b_[i];
     }
     staging.energy = static_cast<float>(std::sqrt(energy_sq));
     staging.strike_phi = static_cast<float>(strike_phi_);

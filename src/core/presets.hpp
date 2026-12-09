@@ -38,6 +38,8 @@ struct Preset {
     double load_radius;
     double load_density;
     double gain_db;
+    double wires;  // snare-wire buzz amount, 0 = no wires
+    double kettle; // air-spring coupling to the kettle, 0 = no kettle
 };
 
 // The preset table. Always non-null; count() gives the length.

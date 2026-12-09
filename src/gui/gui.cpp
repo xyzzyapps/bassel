@@ -52,10 +52,13 @@ void draw_round_outline(Rectangle r, float roundness, float thickness, Color col
 // A vertical slider: track, filled portion, and a handle. Drawn as the primary
 // control because the parameter count is small and vertical travel gives fine
 // resolution.
-void draw_slider(const UiRect &slot, float normalised, bool hovered, bool active, float scale)
+void draw_slider(const UiRect &slot, float normalised, bool hovered, bool active, float scale,
+                 float top_margin, float bottom_margin)
 {
-    const Rectangle track{slot.x + slot.w * 0.5f - 3.0f, slot.y + 34.0f * scale, 6.0f,
-                          slot.h - 62.0f * scale};
+    // The caller passes the room its label and value text need, so the same
+    // widget works in a one- or two-row panel.
+    const Rectangle track{slot.x + slot.w * 0.5f - 3.0f, slot.y + top_margin, 6.0f,
+                          std::max(6.0f, slot.h - top_margin - bottom_margin)};
     draw_round_rect(track, 1.0f, kTrack);
 
     const float fill_h = track.height * std::clamp(normalised, 0.0f, 1.0f);
@@ -442,21 +445,26 @@ void Gui::draw_ui()
                 cb_.param_changed(cb_.user, id, next);
         }
 
-        draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s);
+        // The text metrics come first so the slider leaves exactly the room the
+        // label and value need; that is what makes it work in two rows.
+        const int label_size = std::max(8, static_cast<int>(12.0f * s));
+        const int value_size = std::max(8, static_cast<int>(13.0f * s));
+        const float top = static_cast<float>(label_size) + 2.0f;
+        const float bottom = static_cast<float>(value_size) + 2.0f;
+
+        draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s, top, bottom);
 
         // Label above, value below.
-        const int label_size = static_cast<int>(12.0f * s);
         const int label_w = measure_text(info->name, label_size);
         draw_text(info->name, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
-                 static_cast<int>(slot.y + 8.0f * s), label_size, kInkDim);
+                 static_cast<int>(slot.y), label_size, kInkDim);
 
         char text[64];
         core::param_text(id, param_from_normalised(id, norm), text, sizeof(text));
-        // Trim the note name and unit to just the value for the slider footer.
-        const int value_size = static_cast<int>(13.0f * s);
         const int value_w = measure_text(text, value_size);
         draw_text(text, static_cast<int>(slot.x + (slot.w - value_w) * 0.5f),
-                 static_cast<int>(slot.y + slot.h - 20.0f * s), value_size, kInk);
+                 static_cast<int>(slot.y + slot.h - static_cast<float>(value_size)), value_size,
+                 kInk);
     }
 
     // Release the drag anywhere outside the panel.

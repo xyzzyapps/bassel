@@ -37,17 +37,25 @@ int main()
         check(!plot_panel, "plot does not overlap the panel");
         check(!panel_keys, "panel does not overlap the keybed");
 
-        // Slots are left-to-right, inside the panel and non-overlapping.
+        // Slots fill each row left-to-right and rows stack downward, all inside
+        // the panel.
         bool inside = true;
         bool ordered = true;
         for (int i = 0; i < UiLayout::kSlots; ++i) {
             const UiRect &s = l.slot[i];
             if (s.x < l.panel.x - 0.5f || s.x + s.w > l.panel.x + l.panel.w + 0.5f) inside = false;
             if (s.y < l.panel.y - 0.5f || s.y + s.h > l.panel.y + l.panel.h + 0.5f) inside = false;
-            if (i > 0 && s.x <= l.slot[i - 1].x) ordered = false;
+            if (i > 0) {
+                const UiRect &prev = l.slot[i - 1];
+                if (std::fabs(s.y - prev.y) < 0.5f) {
+                    if (s.x <= prev.x) ordered = false; // same row: left to right
+                } else if (s.y < prev.y - 0.5f) {
+                    ordered = false; // rows only stack downward
+                }
+            }
         }
         check(inside, "every slot is inside the panel");
-        check(ordered, "slots are ordered left to right");
+        check(ordered, "slots fill rows left to right, rows stack downward");
     }
 
     std::printf("layout at extreme sizes\n");

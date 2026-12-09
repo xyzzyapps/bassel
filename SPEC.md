@@ -314,6 +314,11 @@ Twelve parameters, all automatable and modulatable.
 | 9 | `load_radius` | 0–0.95 | 0 | percent |
 | 10 | `load_density` | 1–60 | 1 | ratio |
 | 11 | `gain` | -24–+12 dB | -3.0 dB | dB |
+| 12 | `wires` | 0–1 | 0 | percent |
+| 13 | `head2_pitch` | -24–+24 st | -12 st | semitones |
+| 14 | `coupling` | 0–1 | 0 | percent |
+| 15 | `kettle` | 0–1 | 0 | percent |
+| 16 | `body` | 0–1 | 0 | percent |
 
 `load_radius` and `load_density` are the syahi. They are the parameters that
 decide *which instrument* this is; everything else shapes the stroke.

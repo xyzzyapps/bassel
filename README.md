@@ -167,6 +167,11 @@ silent or clipping render is obvious.
 | **Syahi Size** | radius of the loaded patch — **this decides the instrument** |
 | **Syahi Mass** | how much heavier the patch is than the skin |
 | **Gain** | output level |
+| **Wires** | snare-wire rattle, gated by the head's own vibration |
+| **H2 Pitch** | tuning of the second (resonant) head, in semitones from the first |
+| **Coupling** | how much the two heads exchange energy; zero keeps the second head silent |
+| **Kettle** | air-spring coupling to a kettle cavity; the timpani character |
+| **Body** | vessel/shell resonator bank; the pot clang of a ghatam |
 
 `Stick Height` and `Stick Tilt` are visual only — they move the drawn mallet and
 provably do not touch the audio. `Stick Angle` moves the mallet *and* rotates

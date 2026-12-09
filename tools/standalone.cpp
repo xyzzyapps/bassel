@@ -202,13 +202,14 @@ void apply_preset(void *user, int index)
     // Queue the bundle like any other parameter change; the audio thread owns
     // the Synth.
     const core::ParamId ids[] = {
-        core::ParamId::Tune,       core::ParamId::Decay,       core::ParamId::Damping,
-        core::ParamId::Beater,     core::ParamId::PitchDrop,   core::ParamId::StrikeRadius,
-        core::ParamId::LoadRadius, core::ParamId::LoadDensity, core::ParamId::Gain};
+        core::ParamId::Tune,       core::ParamId::Decay,        core::ParamId::Damping,
+        core::ParamId::Beater,     core::ParamId::PitchDrop,    core::ParamId::StrikeRadius,
+        core::ParamId::LoadRadius, core::ParamId::LoadDensity,  core::ParamId::Gain,
+        core::ParamId::Wires,      core::ParamId::Kettle};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
-                             p.gain_db};
-    for (int i = 0; i < 9; ++i)
+                             p.gain_db,       p.wires,         p.kettle};
+    for (int i = 0; i < 11; ++i)
         app->source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
 }
 
@@ -221,6 +222,7 @@ void usage()
         "  --tune HZ       initial tuning (default 55)\n"
         "  --silent        do not strike automatically\n"
         "  --no-audio      do not open an audio device\n"
+        "  --size WxH      window size (default 980x700)\n"
         "  --seconds N     how long to run interactively (default: until closed)\n"
         "\n"
         "Play with A W S E D F T G Y H U J K, Z/X to transpose, space to choke.\n");
@@ -242,6 +244,8 @@ int main(int argc, char **argv)
     const char *start_preset = nullptr;
     bool disc_sum = false;
     bool menu_open = false;
+    int win_w = 980;
+    int win_h = 700;
 
     // Parameter overrides applied before the first frame. Kept as a small list
     // so --set can be repeated.
@@ -288,6 +292,8 @@ int main(int argc, char **argv)
         }
         else if (!std::strcmp(argv[i], "--no-audio"))
             use_audio = false;
+        else if (!std::strcmp(argv[i], "--size") && i + 1 < argc)
+            std::sscanf(argv[++i], "%dx%d", &win_w, &win_h);
         else if (!std::strcmp(argv[i], "--seconds") && i + 1 < argc)
             run_seconds = std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "-h") || !std::strcmp(argv[i], "--help")) {
@@ -320,7 +326,7 @@ int main(int argc, char **argv)
     cb.apply_preset = apply_preset;
     cb.preset_index = preset_index;
 
-    if (!app->gui.create(nullptr, 980, 700, cb)) {
+    if (!app->gui.create(nullptr, win_w, win_h, cb)) {
         std::fprintf(stderr, "gui create failed: %s\n", app->gui.last_error());
         return 1;
     }

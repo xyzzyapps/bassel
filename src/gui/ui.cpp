@@ -41,13 +41,20 @@ void UiLayout::compute(float width, float height)
         tab_x += w + 4.0f;
     }
 
-    // Parameter slots across the panel.
+    // Parameter slots. Up to a dozen fit in one row; more are split into two
+    // rows so the labels stay readable at the minimum window width.
     const float pad = 6.0f;
+    const int rows = (kSlots > 12) ? 2 : 1;
+    const int per_row = (kSlots + rows - 1) / rows;
     const float usable = panel.w - 2.0f * pad;
-    const float slot_w = usable / static_cast<float>(kSlots);
+    const float slot_w = usable / static_cast<float>(per_row);
+    const float slot_h = (panel.h - static_cast<float>(rows + 1) * pad) / static_cast<float>(rows);
     for (int i = 0; i < kSlots; ++i) {
-        slot[i] = UiRect{panel.x + pad + slot_w * static_cast<float>(i), panel.y + pad,
-                         slot_w - 4.0f, panel.h - 2.0f * pad};
+        const int row = i / per_row;
+        const int col = i % per_row;
+        slot[i] = UiRect{panel.x + pad + slot_w * static_cast<float>(col),
+                         panel.y + pad + (slot_h + pad) * static_cast<float>(row), slot_w - 4.0f,
+                         slot_h};
     }
 
     reset_view = UiRect{plot.x + plot.w - 92.0f, plot.y + 10.0f, 82.0f, 26.0f};
