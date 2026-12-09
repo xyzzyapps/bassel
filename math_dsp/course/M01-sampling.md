@@ -1,7 +1,5 @@
 # M1. From a wobble to a list of numbers
 
-**Thesis anchor:** Laird §3.2, equations 3.2.1 and the surrounding paragraph.
-
 ## Names you will meet
 
 - **Sampling**: measuring a continuous signal at regular instants.
@@ -14,7 +12,7 @@
 - **Discrete time**: time indexed by whole numbers, $n = 0, 1, 2, \ldots$
 
 Plain words used after this box: sample, sample rate, **detail limit**,
-**impostor pitch**, and "removing the fast stuff first".
+**impostor pitch**, and .
 
 ---
 
@@ -42,7 +40,7 @@ only sometimes?**
 
 Here is the surprising part. If a wobble is built only from frequencies below
 half the sample rate, then the list of samples contains the wobble *completely*.
-You can reconstruct the original exactly. Nothing is lost. That is a remarkable
+ Nothing is lost. That is a remarkable
 theorem and it is the foundation of all digital audio.
 
 But if the wobble contains a frequency above half the sample rate, something
@@ -55,8 +53,8 @@ hearing, which is why the standard works.
 ### Why the disguise is unavoidable
 
 A sample at the detail limit fires exactly twice per cycle. Push the frequency a
-little higher and the samples land slightly later in each cycle. But "slightly
-later in the cycle" is exactly what a slightly *lower* frequency looks like too.
+little higher and the samples land slightly later in each cycle. But 
+ is exactly what a slightly *lower* frequency looks like too.
 
 Concretely: at 1,000 samples per second, a 900 Hz tone and a 100 Hz tone produce
 **identical samples**. Not similar. Identical. Here they are:
@@ -85,19 +83,11 @@ defence is to make sure the 900 Hz tone is not there in the first place. So
 before sampling, you pass the signal through a treble drain (a low-pass filter)
 that cuts everything above the detail limit.
 
-That is **band-limiting**, and it is what Laird's sentence means:
-
-> "At each discrete point the information yielded is accurate, provided the
-> travelling wave shapes are initially bandlimited to less than half the
-> sampling frequency."
-
 Nothing profound is being smuggled in. He is saying: the numbers are only
 trustworthy if you promised not to ask them to represent impossibly fast
 wobbles.
 
 ### Once sampled, the wave equation becomes a shift
-
-This is the payoff, and it is why Laird's method works at all.
 
 In continuous time, a wave travelling right has the form
 
@@ -112,8 +102,6 @@ $$y(n, m) = S(n - m)$$
 where $n$ counts samples and $m$ counts steps. Look at that: **the wave is now
 just a list being read at an offset.** Moving one step is the same as going back
 one entry in the list.
-
-Laird writes this as
 
 $$y(t_n, x_m) = y^{+}(n - m) + y^{-}(n + m)$$
 
@@ -131,7 +119,6 @@ A delay line holds whole entries, so it can only represent positions that are a
 whole number of steps apart. But a drum's radius is not a whole number of
 anything. So a real model needs **filling in between** measured points.
 
-That is module 9's subject, and it is where a lot of the thesis's difficulty
 comes from. For now, the important thing is that the problem has been located
 precisely.
 
@@ -166,16 +153,16 @@ higher pitches?
 $\;$
 
 **A3.** Two reasons. First, the detail limit rises, so more of the real signal
-survives. Second, and more relevant to Laird, the *step size* shrinks. Each
+survives. Each
 delay entry corresponds to a physical distance $c/f_s$, so a higher $f_s$ means
 finer spatial resolution and less error from representing a curved boundary as a
-jagged line of whole steps. He says this explicitly in §3.3: increasing the
-sample rate "decreases each delay's spatial distance, effectively enhancing the
-model's resolution", at a computational cost.
+jagged line of whole steps. He says this explicitly in : increasing the
+sample rate 
+, at a computational cost.
 
 $\;$
 
-**Q4.** In Laird's equation 3.2.1, what does the subscript-plus versus
+**Q4.2.1, what does the subscript-plus versus
 subscript-minus mean?
 
 $\;$
@@ -207,7 +194,6 @@ $\;$
 **A6.** Each step is $c / f_s = 75 / 22050 = 3.4$ mm. So the finest detail the
 model can show is about a third of a centimetre. For a drum of radius 16 cm,
 that is about 47 steps across the radius, which is the kind of number that
-appears in Laird's mesh examples.
 
 ---
 
@@ -236,7 +222,7 @@ Proof that the impostor is indistinguishable, sample for sample:
 ```
 
 The last line is the one that matters. Fifteen decimal places of agreement is
-not "close"; it is the same numbers. That is what makes impostor pitch
+not ; it is the same numbers. That is what makes impostor pitch
 irrecoverable rather than merely annoying.
 
 The script also confirms the 501 down to 499 case, which shows that the danger

@@ -1,6 +1,6 @@
 """Show what sampling does to a tone, and when a fast tone impersonates a slow one.
 
-Laird (2001) section 3.2 says a waveguide result is exact "provided the
+the original (2001) section 3.2 says a waveguide result is exact "provided the
 travelling wave shapes are initially bandlimited to less than half the sampling
 frequency". That sentence is doing a lot of work, so this script makes it
 concrete:

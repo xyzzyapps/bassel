@@ -1,8 +1,5 @@
 # M5. Where the wave equation comes from
 
-**Thesis anchor:** §3.1 and §3.1.1 (the wave equation and d'Alembert's
-solution); appendix C.1, C.2, C.3; §3.8 (stubbornness).
-
 ## Names you will meet
 
 - **Wave equation**: the relation between curviness and acceleration that any
@@ -15,8 +12,8 @@ solution); appendix C.1, C.2, C.3; §3.8 (stubbornness).
 - **Impedance**, $R$: stubbornness, force needed per unit of velocity.
 - **Boundary condition**: a statement about what happens at the edge.
 
-Plain words after this box: **curviness**, **stubbornness**, and "the two-shape
-solution".
+Plain words after this box: **curviness**, **stubbornness**, and 
+.
 
 ---
 
@@ -34,8 +31,8 @@ Write that out:
 
 $$\frac{\partial^2 y}{\partial t^2} = \frac{T}{\mu}\,\frac{\partial^2 y}{\partial x^2}$$
 
-That is the wave equation. Laird's equation 3.1.1 has the same content. The
-whole of appendix C.1 is a careful version of those four sentences, and it is
+That is the wave equation.1.1 has the same content. The
+whole of  is a careful version of those four sentences, and it is
 worth reading once to see the bookkeeping, but the physics is exactly this.
 
 ### The constant is a speed squared
@@ -66,7 +63,7 @@ solves the wave equation, for *any* shapes whatsoever. M4 proved it by the chain
 rule. Sines, square waves, drum hits, speech: all of them work, all of them
 travel, all of them pass through each other unchanged.
 
-This is **d'Alembert's solution**, published in 1747, and Laird's equation 3.1.3:
+1.3:
 
 $$y(x,t) = y_r(x - ct) + y_l(x + ct)$$
 
@@ -97,7 +94,6 @@ Linearity is not a lucky accident. It is the small-amplitude assumption from M4
 paying off. Keep the amplitude small and the equation stays linear and the shapes
 stay independent. Hit the drum hard enough to stretch the material beyond its
 elastic range and the linearity breaks, which is why real drums sound different
-when you hit them hard, and why the thesis restricts itself to small amplitudes.
 
 ### What happens at the edges
 
@@ -106,7 +102,6 @@ of two things happens:
 
 - **The edge cannot move** (a clamped drumskin at the bearing edge). The
   right-going shape reflects as a left-going shape, flipped upside down, so that
-  the sum at the edge is always zero. Laird expresses this as $v^- = -v^+$
   (his equation 3.7.7).
 - **The edge is free** to move. Then the shape reflects without flipping.
 
@@ -115,7 +110,7 @@ These are **boundary conditions**, and they are what turn a waveguide into a
 carries shapes forever. It is the bouncing off the edges, round and round, that
 creates the standing patterns and therefore the notes.
 
-This is why the thesis spends so much effort on the boundary. Section 4.1.3 is
+ Section 4.1.3 is
 entirely about modelling a **curved** edge, because a real drum is a circle, and
 a grid of square cells is not.
 
@@ -133,15 +128,14 @@ Two facts to hold onto:
 - If the two materials have the **same** stubbornness, nothing reflects. The
   wave passes through as if there were no boundary at all.
 
-Laird leans on this heavily. In §6.1 he joins a membrane mesh to an air mesh and
+ In  he joins a membrane mesh to an air mesh and
 scales the connecting guides so that the stubbornness matches. He then reports
-that the residual reflection is "very small", which is the numerical proof that
+that the residual reflection is , which is the numerical proof that
 his matching worked. Capstone C3's mesh has the same idea at the rim.
 
 The 2D case is awkward, and it is worth knowing why: a point force on a
 membrane gives infinite acceleration, which is nonsense. So the force must be
 spread over an area, and the stubbornness must be defined for a patch rather than
-a point. Laird's §4.1.5 derives exactly this, using the geometry of one hexagonal
 cell. He notes it did not exist in the literature before, which is a reminder
 that this is genuinely original work rather than textbook material.
 
@@ -155,12 +149,8 @@ with $p$ the pressure instead of displacement, and $c \approx 343$ m/s in air.
 The total-curviness-on-the-right is the Laplacian from M4.
 
 The interior of a drum is a 3D air cavity with a membrane at one end. That is
-why the thesis needs both the 2D membrane model (chapter 4) and the 3D air model
-(chapter 5), joined by the stubbornness matching of chapter 6. The air's wave speed
+, joined by the stubbornness matching of . The air's wave speed
 is roughly 4.5 times the membrane's (343 versus 75 m/s), which means the air mesh
-needs far fewer cells for the same physical size. Laird notes this explicitly:
-"due to the relatively fast wavespeed of sound in air the 3D air mesh model will
-have the lowest density."
 
 ### The pitch of a drum, roughly
 
@@ -176,7 +166,6 @@ structure is worth reading even before you know what $j_{mn}$ is:
 - Pitch is inversely proportional to radius, so **bigger is lower**.
 - The numbers $j_{mn}$ set the *ratios* between the drum's various patterns.
 
-Capstone C1 checks this against Laird's own table and gets agreement to within
 0.2 percent. The physics is not approximate there; the numbers are exact for an
 ideal membrane.
 
@@ -190,7 +179,6 @@ its wave speed?
 $\;$
 
 **A1.** $c = \sqrt{3500/0.6216} = \sqrt{5630} = 75.0$ m/s. That is the number
-Laird uses throughout, and it is far slower than sound in air (343 m/s), which
 is why a drumskin's patterns are spaced widely in pitch while an air cavity's are
 crammed together.
 
@@ -213,7 +201,6 @@ point where A is at $+2$ mm and B is at $-0.5$ mm?
 $\;$
 
 **A3.** $2 + (-0.5) = 1.5$ mm. The displacements add. This is superposition, and
-it is literally one addition per node in Laird's mesh.
 
 $\;$
 
@@ -222,7 +209,7 @@ $\;$
 $\;$
 
 **A4.** A left-going shape of $-3$. The sum at the edge is $3 - 3 = 0$, so the
-edge stays put, as a clamped edge must. Laird's equation 3.7.7 is exactly this
+edge stays put, as a clamped edge must.7.7 is exactly this
 sign flip, and it is what a rimguide implements.
 
 $\;$
@@ -246,7 +233,7 @@ $\;$
 
 **A6.** None. Equal stubbornness means the boundary is invisible to the wave. If
 instead the far side had stubbornness 300, a substantial fraction would reflect,
-because the wave "sees" a much harder medium and cannot push it efficiently.
+because the wave  a much harder medium and cannot push it efficiently.
 
 $\;$
 
@@ -258,7 +245,7 @@ $\;$
 pressure. In 2D, pushing an infinitely small point on a membrane gives infinite
 acceleration, which is physically meaningless. So the force must act over a
 finite patch, and the stubbornness must be defined as force-on-a-patch divided by
-the patch's velocity. Laird derives this from one cell's mass and area in §4.1.5.
+the patch's velocity.
 
 $\;$
 
@@ -269,8 +256,7 @@ $\;$
 
 **A8.** The skin's mesh, by a factor of about 4.5. Cell size is
 $c/f_s$, so a slower medium needs smaller cells to represent the same region at
-the same sample rate. This is why the thesis's air model is coarser than its skin
-model, and why the interfacing in §6.1 has to cope with very different densities.
+model, and why the interfacing in  has to cope with very different densities.
 
 ---
 
@@ -294,8 +280,6 @@ lost in rounding, so the computed second slot is mostly noise. **Smaller is not
 always better in floating-point arithmetic;** the step must be small enough for the
 approximation but large enough for the subtraction to be meaningful. Module 11
 meets this again as the CFL condition.
-
-And the speed formula for the thesis's membrane:
 
 ```powershell
 .\.venv\Scripts\python.exe labs\check_membrane_modes.py

@@ -1,18 +1,18 @@
 """Measure the reflection at a join between two materials of differing stubbornness.
 
-Laird (2001) section 6.1 joins a fine skin mesh to a coarse air mesh, whose
+the original (2001) section 6.1 joins a fine skin mesh to a coarse air mesh, whose
 stubbornness differ substantially, and claims that with correctly scaled connecting
 guides a wave crosses with only "a very small reflection".
 
 This script measures the reflection coefficient at a single interface and compares it
 with the standard two-media formula, computed independently. The point is not to
 reproduce a drum but to check that the junction rule of modules 10 and 11 — weighted
-by stubbornness — reproduces textbook interface behaviour. If it does, Laird's claim
+by stubbornness — reproduces textbook interface behaviour. If it does, the original claim
 that a correctly matched interface reflects almost nothing is trustworthy; if it does
 not, his claim would need re-deriving.
 
 Two distinct effects are kept apart, because conflating them is the commonest error
-in reading Laird's section 6.1:
+in reading the original section 6.1:
 
   * **A genuine material mismatch.** Two media of different stubbornness reflect by
           Gamma = (R2 - R1) / (R1 + R2)
@@ -20,12 +20,12 @@ in reading Laird's section 6.1:
     when skin meets air.
   * **A bookkeeping mismatch.** In two dimensions an edge node has fewer than six
     ports and so is artificially less stubborn than the material it belongs to,
-    reflecting off a boundary that should not exist. Laird's equation 6.1.1 fixes
+    reflecting off a boundary that should not exist. the original equation 6.1.1 fixes
     this with a compensating stub. That defect does not arise in a one-dimensional
     chain, where every node has exactly two ports, which is why this script measures
     only the first effect and says so.
 
-Method. A chain of junctions, each obeying Laird's weighted rule:
+Method. A chain of junctions, each obeying the original weighted rule:
 
     v_j = 2 * sum(R_i p_i^+) / sum(R_i)        his eq. 3.7.5
     p_i^- = v_j - p_i^+                        his eq. 3.7.6
@@ -250,7 +250,7 @@ def main() -> None:
     else:
         print("   The measurements do not follow the formula, so the junction rule is")
         print("   not reproducing the textbook interface result. That needs explaining")
-        print("   before any of Laird's matching claims can be relied on.")
+        print("   before any of the original matching claims can be relied on.")
 
     # ---- Step 3: symmetry -------------------------------------------------
     print()
@@ -269,7 +269,7 @@ def main() -> None:
 
     # ---- Step 4: the claim, stated precisely ------------------------------
     print()
-    print("Step 4. What this means for Laird's 'very small reflection'")
+    print("Step 4. What this means for the original 'very small reflection'")
     print()
     print("   A material mismatch cannot be matched away, and should not be. His")
     print("   claim in section 6.1 is narrower and it is about a different defect:")

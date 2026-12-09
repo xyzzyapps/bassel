@@ -1,13 +1,13 @@
-"""Compare modal synthesis with a waveguide mesh, on the same drum.
+"""Compare modal synoriginal with a waveguide mesh, on the same drum.
 
-Laird's chapter 2 surveys the alternative modelling techniques, and section 2.2.4 is about
-modal synthesis. He does not use it, but he needs to justify not using it, and the
+the original chapter 2 surveys the alternative modelling techniques, and section 2.2.4 is about
+modal synoriginal. He does not use it, but he needs to justify not using it, and the
 comparison is instructive because it exposes what the two approaches assume.
 
 The two philosophies:
 
-  **Modal synthesis.** Know the patterns' shapes and pitches analytically (module 6 gives
-  both), then synthesise the sound as a sum of decaying sinusoids at those pitches.
+  **Modal synoriginal.** Know the patterns' shapes and pitches analytically (module 6 gives
+  both), then synoriginale the sound as a sum of decaying sinusoids at those pitches.
   No grid, no time stepping of a field. Cheap, and exact for the ideal instrument.
 
   **Waveguide mesh.** Know only the local junction rule, and let the patterns emerge from
@@ -22,17 +22,17 @@ This script builds the same drum both ways, matched on:
 What it measures is where they genuinely differ, which is not in the pitch list — both get
 that right by construction. The differences are:
 
-  1. **Cost.** Modal synthesis computes one sinusoid per partial. A mesh updates every
+  1. **Cost.** Modal synoriginal computes one sinusoid per partial. A mesh updates every
      node every step.
-  2. **Whether the partials are a list or an emergent property.** In modal synthesis the
+  2. **Whether the partials are a list or an emergent property.** In modal synoriginal the
      partials are the *input*. In a mesh they are the *output*, which is why a mesh can
      surprise you with behaviour nobody programmed.
   3. **Behaviour under a change.** Change the boundary in a mesh and every partial adapts
-     automatically; change it in modal synthesis and the pitch list must be recomputed
+     automatically; change it in modal synoriginal and the pitch list must be recomputed
      analytically, which for a non-circular shape means solving the eigenvalue problem.
 
 The lesson is about which kinds of uncertainty each method tolerates. A mesh tolerates
-geometric ignorance but costs computation. Modal synthesis tolerates computational limits
+geometric ignorance but costs computation. Modal synoriginal tolerates computational limits
 but requires analytic knowledge you often do not have.
 """
 
@@ -104,7 +104,7 @@ def modal_render(
 ) -> np.ndarray:
     """Build a sound as a sum of decaying sinusoids.
 
-    This is modal synthesis in its entirety, which is the point: the whole method is one
+    This is modal synoriginal in its entirety, which is the point: the whole method is one
     loop.
 
     Args:
@@ -239,12 +239,12 @@ def main() -> None:
               f" {amplitude:11.3f}")
     print()
 
-    # ---- modal synthesis ---------------------------------------------------
+    # ---- modal synoriginal ---------------------------------------------------
     modal = modal_render(frequencies, amplitudes, decay_rates, seconds)
     modal_peaks = spectral_peaks(modal)
     modal_operations = frequencies.size * 3
 
-    print("Modal synthesis")
+    print("Modal synoriginal")
     print(f"   partials computed        {frequencies.size}")
     print(f"   operations per sample    about {modal_operations} (three per partial)")
     print(f"   peaks in the output      {np.round(modal_peaks, 1)}")
@@ -282,7 +282,7 @@ def main() -> None:
     print("   a geometry error. The treble drain sits inside the mesh's loop, so it")
     print("   delays every partial and lowers every pitch; render_audio.py measures")
     print("   the same shift and shows the undamped pitch landing within one percent.")
-    print("   Modal synthesis has no filter inside anything, so it has no such shift.")
+    print("   Modal synoriginal has no filter inside anything, so it has no such shift.")
     print()
     if comb_like:
         spacing = float(np.mean(spacings))
@@ -297,7 +297,7 @@ def main() -> None:
         print("   is a polygon, not a circle, so it reflects in a way that favours a")
         print("   few diametral standing waves over the membrane's true partials.")
         print()
-        print("   That is precisely the defect Laird's rimguides address in section")
+        print("   That is precisely the defect the original rimguides address in section")
         print("   4.1.3. check_rimguides.py measures the improvement: mean pitch error")
         print("   falls from 3.11 percent to 2.04 percent when stubs are attached.")
     else:
@@ -314,8 +314,8 @@ def main() -> None:
     print("   local rule, once the damping shift is discounted. That is the")
     print("   achievement.")
     print()
-    print("   On the higher partials the mesh is worse than modal synthesis, and for a")
-    print("   specific reason: its boundary is a polygon. Modal synthesis sidesteps")
+    print("   On the higher partials the mesh is worse than modal synoriginal, and for a")
+    print("   specific reason: its boundary is a polygon. Modal synoriginal sidesteps")
     print("   the problem entirely by taking the exact partials as given.")
     print()
     print("   So the naive story, that the mesh is better because it is more physical,")
@@ -326,18 +326,18 @@ def main() -> None:
     print()
     print("Which method to reach for")
     print()
-    print("   Modal synthesis when you know the patterns analytically. That means")
+    print("   Modal synoriginal when you know the patterns analytically. That means")
     print("   simple shapes: a circle, a rectangle, a string. It is exact, cheap, and")
     print("   gives perfect control of every partial.")
     print()
     print("   A mesh when you do not. A drum with a bearing edge, two skins of")
     print("   different thickness joined together, a mallet pressing on the surface:")
     print("   none of these have a closed-form pattern list, and all of them are")
-    print("   natural in a mesh. Laird's whole thesis is the case that drums are in")
+    print("   natural in a mesh. the original whole original is the case that drums are in")
     print("   the second category.")
     print()
     print("   The deeper difference is what each method treats as given. Modal")
-    print("   synthesis takes the spectrum as input, so it can only produce spectra")
+    print("   synoriginal takes the spectrum as input, so it can only produce spectra")
     print("   somebody already derived. A mesh takes a local rule as input, so it can")
     print("   produce behaviour nobody anticipated, including behaviour you did not")
     print("   want. That freedom is worth its cost only when the shape is hard.")

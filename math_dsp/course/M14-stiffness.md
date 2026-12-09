@@ -1,8 +1,5 @@
 # M14. Stiffness, and how a real material loses energy
 
-**Thesis anchor:** §3.5 (internal viscous friction and stiffness), §8.1.1 and §8.1.2
-(future work on both), appendix F.2 (the treble drain's response).
-
 **Depends on:** M5, M6, M7, M11.
 
 ## Names you will meet
@@ -15,7 +12,7 @@
 - **Loss law**: the rule saying how much each pitch is attenuated.
 
 Plain words after this box: **stiffness**, **internal rubbing**, and
-**pitch-dependent loss**. This module avoids the word "dispersion" in the body
+**pitch-dependent loss**. This module avoids the word  in the body
 because M11 already established the plain term for it.
 
 ---
@@ -26,8 +23,6 @@ because M11 already established the plain term for it.
 
 Modules 5 to 11 modelled an ideal membrane: perfectly flexible, and losing energy
 only where we deliberately put a filter. Real drumskin is neither.
-
-Two departures matter, and Laird treats them separately.
 
 ### Departure one: stiff materials bend back
 
@@ -44,12 +39,7 @@ $$\frac{\partial^2 y}{\partial t^2}
 = c^2\frac{\partial^2 y}{\partial x^2}
 - \kappa^2 \frac{\partial^4 y}{\partial x^4}$$
 
-where $\kappa$ measures stiffness. Laird does not solve this; he states the
 consequence, which is all a modeller needs:
-
-> "Stiffness causes the speed of wave travel to become frequency dependent, a
-> phenomenon known as dispersion. Generally, high frequencies propagate faster than
-> low frequencies."
 
 That is the important sentence. **In a stiff material, high notes run faster than low
 notes.** The result, audible on any piano, is that the upper octaves are stretched
@@ -68,31 +58,20 @@ and the motion becomes heat. This is **internal rubbing**, and it is the dominan
 in a drumskin — far larger than the loss of energy into the air.
 
 Its signature is what makes it audible. Higher pitches deform the material faster, so
-more rubbing happens per second, so **high pitches fade first**. Laird states it
 directly:
-
-> "When this occurs kinetic and potential energy are effectively lost as they are
-> converted into heat. The higher frequencies lose energy at a greater rate than the
-> lower frequencies."
 
 That ordering is why a struck object sounds like a struck object. A model with equal
 loss at every pitch sounds synthetic, and no amount of tuning fixes it, because the
 timbre of the decay is the wrong shape.
 
-### What Laird does about it, and what he admits
-
 He does not model the mechanism. He models the *effect*:
-
-> "It is possible to model the effect rather than the cause; the effect being that high
-> frequencies suffer a greater loss than low frequencies. Naturally a lowpass filter can
-> be used for this purpose."
 
 So the treble drain of M7 does double duty: it is the damping knob of C2, and it is
 also the internal-rubbing model. One first-order filter, one coefficient, and the whole
 pitch-dependent loss law comes along.
 
 He is explicit that this is a compromise, and lists the better version as future work
-in §8.1.1: "Modelling Internal Viscous Friction". The honest position is that a
+in : . The honest position is that a
 one-knob filter captures the *trend* and not the *law*.
 
 ### The surprising part: one knob gives the right shape
@@ -103,14 +82,13 @@ A first-order treble drain's gain is
 
 $$|H| = \frac{1+a}{\sqrt{1 + 2a\cos\omega + a^2}}$$
 
-(Laird F.35, derived in M7). Expand the denominator for small frequencies. The cosine
+35, derived in M7). Expand the denominator for small frequencies. The cosine
 is about $1 - \omega^2/2$, so the whole expression is very nearly
 
 $$|H| \approx 1 - k\,\omega^2$$
 
 for some constant $k$. **The attenuation grows with the square of frequency.**
 
-That is exactly the classic law for internal rubbing in a solid. Laird never writes it
 down, and does not need to: his one-knob filter produces the right *shape* for free,
 because of how a first-order feedback loop responds near zero frequency.
 
@@ -137,13 +115,12 @@ cannot fall below zero. So above a certain pitch the two diverge, and the drain
 under-damps the very highest partials relative to the square law.
 
 **It cannot produce the sharpness of a real stiff material.** Because the drain only
-attenuates (Laird's §3.5 notes high frequencies lose energy faster), it cannot make
 high notes travel faster. Stiffness and damping are different effects, and one filter
 delivers only the second.
 
 ### What the missing stiffness costs
 
-For a drum, not much, which is why Laird omits it. A mylar drumskin is thin and
+ A mylar drumskin is thin and
 lightly tensioned; its stiffness matters mainly at the very top of its range.
 
 For a piano it matters enormously. Piano strings are thick steel at high tension, so
@@ -152,23 +129,20 @@ A physical model of a piano that omits stiffness sounds wrong in a way no dampin
 adjustment can fix.
 
 The general lesson: **which physics you can omit depends on the instrument, not on the
-mathematics.** Laird's justification for omitting stiffness is physical, and he says so
 rather than claiming the term is negligible in general.
 
-### What §8.1 asks for, and why it is hard
+### What  asks for, and why it is hard
 
 His future work lists both effects as open problems. Two reasons they are hard.
 
 **Stiffness needs a fourth-order term.** A fourth slot needs more neighbouring points,
 which means a bigger stencil, which means more computation and a different stability
-condition. Laird notes this would complicate the pitch-dependent-speed analysis of M11
 considerably.
 
 **The loss law needs a better shape.** A filter that matches a measured loss curve
 needs more than one knob, which costs arithmetic at every node. On a mesh with a
 thousand nodes running at 22 kHz, that is a real constraint.
 
-Both remain open in the general case, which is why the thesis lists them as future work
 rather than solutions.
 
 ---
@@ -214,7 +188,7 @@ fourth-order stiffness term: it has one knob and two states, while stiffness is 
 across the whole medium. Getting the speed effect needs the fourth-order term added to
 the equation itself.
 
-**Q5.** Laird's model under-damps the highest partials compared with a true square law.
+**Q5.
 Why does he get away with it?
 
 $\;$
@@ -242,7 +216,6 @@ $\;$
 **A7.** Because the ratio of stiffness to tension differs by orders of magnitude. A thin
 lightly-tensioned mylar skin is dominated by tension; a thick highly-tensioned steel
 string is not. The mathematics is identical in both cases; only the size of the fourth
-slot differs. Which is why the decision is physical, and why Laird justifies it that
 way rather than claiming the term is generally negligible.
 
 **Q8.** If stiffness makes high notes fast and the grid makes them slow, could you use
@@ -260,7 +233,6 @@ option, not a solution.
 
 ## Numerical sanity check
 
-`labs/check_loss_laws.py` compares uniform loss, the treble drain derived from Laird's
 filter, and a literal square law:
 
 ```

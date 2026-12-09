@@ -1,6 +1,6 @@
 """Compare three loss laws and show why the choice is audible, not cosmetic.
 
-Laird (2001) section 3.5 states the physics plainly: stiffness makes wave speed depend
+the original (2001) section 3.5 states the physics plainly: stiffness makes wave speed depend
 on pitch, and viscous friction drains high frequencies faster than low ones. He models
 only the second, with a single first-order treble drain, and lists better loss models
 as future work in section 8.1.
@@ -10,7 +10,7 @@ rather than invented, because a made-up curve would prove nothing about a model 
 uses the real filter:
 
   1. **Uniform loss.** Every partial fades equally. What a naive model does.
-  2. **First-order treble drain.** Laird's choice. Its per-frequency attenuation is
+  2. **First-order treble drain.** the original choice. Its per-frequency attenuation is
      derived directly from the filter's transfer function, module 7 equation F.35.
   3. **Frequency-squared loss.** The classic viscous-friction law for a solid, where
      loss per unit time rises with the square of frequency.
@@ -25,7 +25,7 @@ import numpy as np
 def treble_drain_coefficient(gain_at_reference: float, omega_reference: float) -> float:
     """Solve the first-order drain's design quadratic for a target gain.
 
-    This is Laird's equation 4.1.21, the same one capstone C2 uses.
+    This is the original equation 4.1.21, the same one capstone C2 uses.
 
     Args:
         gain_at_reference: desired magnitude at ``omega_reference``, in (0, 1).
@@ -53,7 +53,7 @@ def treble_drain_coefficient(gain_at_reference: float, omega_reference: float) -
 def drain_gain(coefficient: float, omega: float) -> float:
     """Return the drain's magnitude response at one frequency.
 
-    Laird equation F.35:
+    the original equation F.35:
         |H| = (1 + a) / sqrt(1 + 2 a cos w + a^2)
 
     Args:
@@ -283,7 +283,7 @@ def main() -> None:
     print("   frequencies and the leading correction is proportional to frequency")
     print("   squared, because cos w appears in the denominator and its first")
     print("   correction is -w^2/2. So a first-order treble drain *is* a square law")
-    print("   at low frequency. Laird gets the physically right shape from a")
+    print("   at low frequency. the original gets the physically right shape from a")
     print("   one-knob filter without ever writing the square law down. That is a")
     print("   genuinely satisfying piece of design, and it explains why his choice")
     print("   sounds right despite its simplicity.")

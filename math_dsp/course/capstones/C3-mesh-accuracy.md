@@ -2,8 +2,6 @@
 
 **Depends on:** M6, M10, M11.
 **Scripts:** `labs/check_dispersion.py`, `labs/check_mesh_modes.py`
-**Thesis anchor:** §3.7, §4.1.1, §4.1.2, appendix E.
-
 ## What you are doing
 
 The final question, and the one that ties the course together.
@@ -44,14 +42,14 @@ arrives noticeably later than one going another way.
 **Triangular mesh:** the ratio stays at 1.000, reaching 1.001 at the most extreme
 wavelength tested. Variation of **0.1 percent**.
 
-That is the quantitative version of Laird's figures 3.4 and 4.2. His colour plots
+4 and 4.2. His colour plots
 show exactly this: the square mesh's error plot is a pronounced four-pointed shape,
-while the triangular mesh's is "almost circular".
+while the triangular mesh's is .
 
 And both meshes slow down as wavelength shortens (square from 0.707 to 0.671,
 triangular from 0.706 to 0.689), which is the pitch-dependent speed of M11.
 
-**Why Laird chose triangles, in one number:** 5.4 percent versus 0.1 percent.
+4 percent versus 0.1 percent.
 
 ---
 
@@ -88,8 +86,8 @@ Each predicted pattern, searched for in the measured spectrum
 ```
 
 **Most patterns land within about 3 percent of pure geometry**, from a simulation
-whose only instruction is "each node takes a third of its neighbours' sum, minus
-its own previous value". A purely local rule, applied everywhere, reproduces the
+whose only instruction is 
+. A purely local rule, applied everywhere, reproduces the
 global vibration of a membrane.
 
 ![The mesh spectrum against pure-geometry predictions](../figures/c3-mesh-spectrum.png)
@@ -119,7 +117,7 @@ suggest the disagreements come from *resolution*, not from *wrong physics*: the
 analysis bins are coarse, neighbouring patterns share bins, and the finite
 simulation time limits precision.
 
-Same diagnostic as C1 used on the thesis's own table. It is the most useful habit
+ It is the most useful habit
 in numerical work: **look at the signs before the sizes.**
 
 ### Notice the strength column
@@ -137,7 +135,7 @@ with still lines through the centre, because the strike point is off the still l
 Percussionists use this constantly, usually without the theory: **centre for a
 round tone, edge for a livelier one.**
 
-It is also why the table has holes. An "incomplete" measurement is often a
+It is also why the table has holes. An  measurement is often a
 correctly selective one.
 
 ### Notice where the resolution limits bite
@@ -163,17 +161,14 @@ is the clearest case.
 **Direction-dependent speed.** Even with the triangular mesh's excellent isotropy,
 a jagged circular boundary means the effective radius varies with angle. Patterns
 that extend in a direction where the boundary is short get slightly higher pitches.
-This is the residual of the boundary problem Laird attacks with rimguides.
 
 And then there is a third, which is not an error but a design choice: **the mesh
-cannot be a circle.** Its boundary is a polygon. Laird's rimguide solution
-(§4.1.3) compensates for this by extending the stub at each edge node so the round
+ compensates for this by extending the stub at each edge node so the round
 trip is right. This capstone's mesh uses the simplest clamping (missing neighbours
-contribute zero), which is why the errors reach 3 percent rather than Laird's
 sub-percent.
 
 That is worth stating plainly: **this capstone reproduces the method, not the
-refinement.** Laird's rimguides would tighten these numbers substantially. The
+refinement. The
 course's aim is that you could implement them, having understood why they are
 needed.
 
@@ -199,7 +194,7 @@ Trace the chain:
 9. The attack comes from a nonlinear contact model, which produces
    velocity-dependent brightness for free (M13).
 
-That is the thesis, mathematically. Everything else in it is refinement,
+ Everything else in it is refinement,
 application, and honesty about where the approximations bite.
 
 ---
@@ -261,13 +256,11 @@ $\;$
 
 **A5.** Because the mesh is a lattice of polygons, and its boundary must be a
 polygon. A polygon can approximate a circle to any desired accuracy by using enough
-sides, but it is never a circle. Laird's response is not to make the boundary exact
 but to make the *round trip* exact, by adjusting rimguide lengths at each edge node.
 Modelling the right behaviour rather than the right shape.
 
 $\;$
 
-**Q6.** Laird argues that raising the sample rate moves the dispersion error
 somewhere perceptually harmless rather than eliminating it. Explain why that is a
 reasonable engineering decision.
 
@@ -298,21 +291,19 @@ every claim in modules 10 and 11 that matters.
 
 ## Where to go next
 
-You now have the mathematics to read Laird's thesis directly, and to read the
 canonical references it builds on:
 
 - **Julius O. Smith III**, *Physical Audio Signal Processing* and *Mathematics of
   the DFT* (free at ccrma.stanford.edu). Smith invented the digital waveguide;
   PASP is the definitive treatment and covers everything here in more depth.
-- **Stefan Bilbao**, *Numerical Sound Synthesis* (free PDF). Rigorous on finite
+- **Stefan Bilbao**, *Numerical Sound Synoriginal* (free PDF). Rigorous on finite
   differences, stability, and dispersion. If M11 left you wanting the full
   analysis, this is where to go.
 - **Neville Fletcher and Thomas Rossing**, *The Physics of Musical Instruments*.
-  The source Laird cites for membrane parameters, and the right place to learn the
   acoustics properly.
 - **Allen Downey**, *Think DSP*. If you want more practice with the ingredient list
   in code, this is the gentlest route.
-- The thesis's own §8 (Future Work) is worth reading as a list of open problems. It
+ It
   names stiffness, frequency-dependent loss, air holes, non-uniform tension, and
   better interfacing. Every one is a real research question, and you now have the
   background to attempt several.

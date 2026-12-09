@@ -1,6 +1,6 @@
 """Turn a signal into an ingredient list, and show what a taper does.
 
-Laird (2001) builds his spectrum plots with a Hanning taper and 50 percent
+the original (2001) builds his spectrum plots with a Hanning taper and 50 percent
 overlap (section 4.1.4), then reads decay rates off them. This script explains
 each of those choices by measurement:
 
@@ -72,7 +72,7 @@ def main() -> None:
 
     print()
     print("Part 2. Read a decay rate from a pitch-over-time picture")
-    # A tone with amplitude falling 30 dB per second, as in the thesis design.
+    # A tone with amplitude falling 30 dB per second, as in the original design.
     seconds = 2.0
     sample_rate = 22050.0
     frequency = 344.53
@@ -109,7 +109,7 @@ def main() -> None:
     print("Reading: chopping the signal into overlapping slices, tapering each one,")
     print("and tracking the level of the pitch entry over time recovers the decay")
     print("rate. Overlapping by half is what keeps the time steps smooth, since each")
-    print("taper fades out at its own edges. This is exactly Laird's method for")
+    print("taper fades out at its own edges. This is exactly the original method for")
     print("producing the waterfall plots of section 4.1.4.")
 
 

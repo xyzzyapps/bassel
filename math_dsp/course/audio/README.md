@@ -52,7 +52,7 @@ drops a fifth.
 
 **The cause is the trap from module 7 and capstone C2.** The treble drain sits inside the
 mesh's loop. A filter inside a loop delays, and a delay lowers the pitch unless the loop is
-shortened to compensate. Capstone C2 fixes this with Laird's equation 4.1.24; the render
+shortened to compensate.1.24; the render
 leaves it visible instead, because hearing the effect is more instructive than having it
 quietly corrected.
 

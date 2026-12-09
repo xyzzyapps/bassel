@@ -2,12 +2,10 @@
 
 **Depends on:** M5, M6.
 **Script:** `labs/check_membrane_modes.py`
-**Thesis anchor:** Table 4.1, Table 4.2, §4.1.1.
-
 ## What you are doing
 
 Take five properties of a drumskin. Predict seven pitches. Compare with the
-thesis's measured table. Agree to better than a quarter of a percent.
+original's measured table. Agree to better than a quarter of a percent.
 
 This capstone is short on purpose. It is the first point in the course where you
 can make a genuinely quantitative prediction and check it, and that moment is
@@ -17,7 +15,7 @@ worth having early.
 
 ## The inputs
 
-From Table 4.1:
+From :
 
 | quantity | symbol | value |
 |---|---|---|
@@ -31,7 +29,7 @@ From the radius and thickness, the areal density:
 
 $$\mu = \rho b = 2072 \times 0.0003 = 0.6216\ \text{kg/m}^2$$
 
-The thesis's Table 4.1 quotes 0.6217, a rounding difference in the fourth
+6217, a rounding difference in the fourth
 decimal. Either value gives the same pitches to the precision that matters.
 
 The wave speed:
@@ -58,7 +56,7 @@ $$2\pi r = 2\pi \times 0.16 = 1.00531\ \text{m}$$
 So every pitch is just crossing times 75.04 divided by 1.00531, which is crossing
 times 74.64:
 
-| pattern | crossing $j_{mn}$ | prediction (Hz) | Table 4.2 (Hz) | difference |
+| pattern | crossing $j_{mn}$ | prediction (Hz) |  (Hz) | difference |
 |---|---|---|---|---|
 | $(0,1)$ | 2.4048 | 179.50 | 179.5 | 0.00 |
 | $(1,1)$ | 3.8317 | 286.00 | 285.4 | +0.21 % |
@@ -79,7 +77,7 @@ Notice three things.
 **First, the source of the differences.** The residuals are scattered around
 zero rather than one-sided. If the model were systematically wrong, the errors
 would lean one way. Scattered residuals mean the disagreements come from rounding
-in the thesis's intermediate arithmetic, not from the physics. That is the right
+ That is the right
 diagnosis, and it is a general diagnostic skill: **look at the sign pattern of
 your errors before you look at their size.**
 
@@ -92,15 +90,12 @@ of list. The drum's ratios are irregular, and no amount of careful playing makes
 them harmonic. This is *why* a drum does not sound like a note, and it is the
 single most important thing to understand about drum acoustics.
 
-**Third, what the model ignores.** Laird's ideal membrane assumes:
-
 - uniform tension everywhere (a real drum is never quite even, which is why
-  timpani in §7.1 show "doubled peaks" from imperfect tuning);
-- perfect flexibility (real mylar has stiffness, discussed in §8.1);
-- no air loading (the air inside the drum is modelled separately in chapter 5);
+  timpani in  show  from imperfect tuning);
+- perfect flexibility (real mylar has stiffness, discussed in );
+- no air loading (the air inside the drum is modelled separately in );
 - small amplitude.
 
-Capstone's agreement is therefore not evidence that Laird's full model is
 accurate. It is evidence that the *ideal membrane* theory is exactly right, which
 is a necessary first step before you can judge everything else.
 
@@ -164,7 +159,7 @@ which contributes to the drum's characteristic hollowness.
 
 $\;$
 
-**Q5.** The thesis's Table 4.2 first entry reads 1179.5 in the scanned text.
+**Q5.5 in the scanned text.
 Explain in one sentence why that must be wrong.
 
 $\;$
@@ -181,7 +176,7 @@ It does not show that a digital waveguide mesh produces these pitches. That is a
 separate and harder claim, and it is capstone C3. The gap between the two is
 instructive: the ideal theory here is exact, and the mesh version of it in C3 is
 accurate to a few percent because a grid cannot represent a circle exactly. The
-difference between "the physics" and "the model of the physics" is the whole
+difference between  and  is the whole
 subject of Part III.
 
 ---

@@ -1,8 +1,5 @@
 # M2. The complex exponential, or the most useful arrow in mathematics
 
-**Thesis anchor:** appendix B.1 (trigonometric forms of complex exponentials),
-appendix B.2 (solving a quadratic).
-
 ## Names you will meet
 
 - **Complex number**: a pair of numbers, written $a + bj$, where $j^2 = -1$.
@@ -15,7 +12,7 @@ appendix B.2 (solving a quadratic).
 - **Roots of unity**: the angles that divide a full turn into equal parts.
 
 Plain words used after this box: **arrow**, **length**, **angle**, and
-"the spinning arrow".
+.
 
 ---
 
@@ -75,11 +72,11 @@ spinning arrow. Its length is the amplitude, its angle is the phase, and its
 rotation rate is the frequency. Everything in modules 7, 8, and 12 is a
 consequence of that sentence.
 
-### Why "complex" is a bad name
+### Why  is a bad name
 
 Nothing about $a + bj$ is complicated. It is two ordinary numbers with a rule
-for multiplying them. If they had been called "two-part numbers" or "arrow
-numbers", generations of students would have had less trouble.
+for multiplying them. If they had been called  or 
+, generations of students would have had less trouble.
 
 The rule for multiplication is worth knowing because it does something
 geometrically beautiful: **multiplying two arrows multiplies their lengths and
@@ -89,8 +86,8 @@ $$A e^{j\alpha} \cdot B e^{j\beta} = AB \, e^{j(\alpha + \beta)}$$
 
 Check it with the angle-addition formulas from M0 and it falls out immediately.
 
-Why should you care? Because a delay of one sample is "multiply by an arrow of
-length one, pointing backwards". So delay becomes multiplication, and a chain of
+Why should you care? Because a delay of one sample is 
+. So delay becomes multiplication, and a chain of
 delays becomes a product of arrows. That is module 7, and it is why filters are
 so easy to analyse.
 
@@ -107,9 +104,8 @@ a real number. So conjugates are how you extract a length from a complex
 expression. If you ever have a ratio of complex things and want its size,
 multiply top and bottom by the conjugate of the bottom.
 
-### Solving quadratics, including the ones that used to be "impossible"
+### Solving quadratics, including the ones that used to be 
 
-Laird needs this constantly, because filter design produces quadratics and only
 one root is usable.
 
 $$ax^2 + bx + c = 0 \quad\Longrightarrow\quad x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$$
@@ -131,11 +127,10 @@ $$z = e^{j 2\pi k / N}, \quad k = 0, 1, \ldots, N-1$$
 For $N = 4$: the four points are $1$, $j$, $-1$, $-j$, which is right, up, left,
 down.
 
-This is exactly what module 12 needs. Laird rotates a wave within a mesh by
 placing numbers like these on a circle and reading them off in order. The reason
 he uses roots of unity is that they all have length one, so the rotation loses
-no energy. He says it directly: stability is "ensured by distributing the
-eigenvalues of its coefficients along the unit circle." (His word for stretch
+no energy. He says it directly: stability is 
+ (His word for stretch
 factor is eigenvalue.)
 
 ### The two identities that save the most work
@@ -223,11 +218,10 @@ $\;$
 **A7.** $e^{j0} = 1$, $e^{j2\pi/3} = -0.5 + 0.866j$, and
 $e^{j4\pi/3} = -0.5 - 0.866j$. Three points evenly spaced on the unit circle.
 Add all three and you get zero, which is a general fact about roots of unity and
-is why Laird's rotation matrices conserve energy.
 
 $\;$
 
-**Q8.** Laird's equation 5.2.6 uses stretch factors $[1, e^{j\alpha}, e^{-j\alpha}]$
+**Q8.2.6 uses stretch factors $[1, e^{j\alpha}, e^{-j\alpha}]$
 for a three-port rotation. What is the length of each, and what does that tell
 you about the rotation?
 

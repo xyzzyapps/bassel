@@ -1,8 +1,5 @@
 # M10. Networks of junctions
 
-**Thesis anchor:** §3.7.1 (scattering junctions), §3.8 (stubbornness), appendix D
-(the lossless series junction), §4.1.5 (2D stubbornness), §6.1 (joining meshes).
-
 ## Names you will meet
 
 - **Scattering junction**: a point where several waveguides meet, which takes in
@@ -15,8 +12,8 @@
 - **Reflection** and **transmission**: the two things that can happen at a
   boundary.
 
-Plain words after this box: **junction**, **port**, **stubbornness**, "the pull
-balances".
+Plain words after this box: **junction**, **port**, **stubbornness**, 
+.
 
 ---
 
@@ -32,7 +29,7 @@ whatever direction it likes. To model a sheet you must join many short waveguide
 into a **mesh**, and where they meet you need to decide what happens.
 
 That decision is the **junction**, and it is the most beautiful bit of the whole
-thesis, because it is so simple that it is almost embarrassing.
+original, because it is so simple that it is almost embarrassing.
 
 ### Two statements and their consequences
 
@@ -40,7 +37,6 @@ At a junction where several guide ends meet, two things must be true.
 
 **Statement one: everything there moves together.** The connection is rigid; you
 cannot have one guide's end moving up while another's moves down at the same
-point. In Laird's notation, all the velocities equal one shared velocity:
 
 $$v_i = v_j \quad\text{for every port } i$$
 
@@ -65,10 +61,7 @@ The pull from a port relates its velocity to its force through its stubbornness:
 $$f_i = R_i v_i^+ \quad\text{and}\quad f_i = -R_i v_i^-$$
 
 Note the **minus sign** on the leaving wave. It is there because a wave travelling
-away pushes in the opposite direction to one travelling toward the junction. Laird
-makes a point of this: "Notice that there is an inversion for waves travelling to
-the left... This is because the direction of force is now opposite to the
-direction of wave travel."
+makes a point of this: 
 
 That single sign is the source of all the reflection behaviour. If you lose it,
 boundaries stop reflecting correctly and your model slowly leaks energy or
@@ -77,7 +70,7 @@ explodes.
 ### The result
 
 Substitute both statements into both conditions and eliminate the unknown shared
-velocity. What survives is Laird's equation 3.7.5:
+velocity.7.5:
 
 $$v_j = \frac{2 \sum_i R_i v_i^+}{\sum_i R_i}
 \qquad\text{and}\qquad
@@ -94,8 +87,6 @@ less, which can be negative (a reversal).
 
 ### The equal-stubbornness case, which is the heart of it
 
-Now the simplification that makes Laird's meshes work.
-
 Suppose every port has the same stubbornness. Then the $R$s cancel and
 
 $$v_j = \frac{2}{N}\sum_{i} v_i^+
@@ -109,7 +100,6 @@ Look at what this says for a junction with $N$ identical ports:
 That is it. That is the whole mesh algorithm. No stubbornness, no geometry, no
 trigonometry. **Add your neighbours, double the average, subtract yourself.**
 
-Let us make that concrete for the triangular mesh Laird chooses for the drumskin.
 Each node has six neighbours. Then
 
 $$v_j = \frac{2}{6}\sum_{\text{6 neighbours}} v_i = \frac{1}{3}\sum v_i$$
@@ -131,35 +121,13 @@ A membrane is the same everywhere. So every cell must present the same
 stubbornness to its neighbours, or waves would speed up and slow down as they
 crossed cell boundaries, which is nonsense for a uniform sheet.
 
-This is exactly why Laird has to fuss about edge nodes in §4.1.3. A node at the
+ A node at the
 edge has fewer than six neighbours: maybe four. Its stubbornness would therefore
 be lower, and waves would reflect off it wrongly.
 
 His fix is the natural one: **add a fake connection to make up the difference.**
-"Consider an edge-most node with $n$ waveguides attached, each of impedance $R$.
-If the nodes within the mesh have $N$ waveguides attached, then this edge node
-should have a rimguide of impedance $R(N-n)$ appended, to preserve the total
-impedance of $R$ times $N$." (Laird's word for stubbornness is impedance; the
-quotation keeps his wording, but throughout this course that quantity is
-stubbornness.)
 
-That is what a **rimguide** is: a stub that pretends to be the neighbours the
-node does not have. It reflects waves back (clamped boundary) and its length is
-tuned so that the round trip is right.
-
-Once you see rimguides as "making up the missing stubbornness", the whole of
-§4.1.3 becomes readable. He is not inventing an exotic device; he is fixing an
-accounting discrepancy.
-
-### The circular boundary problem
-
-There is a second, deeper difficulty at the edge, and it is worth understanding
-because it is a recurring theme.
-
-A real drum is a circle. A mesh made of triangles cannot be a circle: its
-boundary is a jagged polygon. Laird puts it bluntly: "this will only approximate
-the boundary shape as not all nodes will lie on this boundary, giving the model a
-jagged edge."
+making up the missing stubbornness
 
 So the model's effective radius depends on which direction you measure, which
 means its pitches are not quite right, which means the model is subtly
@@ -183,7 +151,7 @@ mesh's, so it needs less correction.
 ### Joining two different materials
 
 The last piece: what happens when you join two meshes of different stubbornness?
-This is §6.1, and it is where a drum gets interesting, because the skin (slow,
+This is , and it is where a drum gets interesting, because the skin (slow,
 stubborn) meets the air (fast, not very stubborn).
 
 The rule is the same as the equal case, but now the $R$s do not cancel:
@@ -196,7 +164,6 @@ stiffer material dominates the shared velocity. That is physically right: push a
 soft thing against a hard thing and the pair moves at nearly the hard thing's
 speed.
 
-At an interface between two meshes, Laird scales the connecting guides so the
 total stubbornness matches. His equation 6.1.1:
 
 $$R_{\text{connection}} = \frac{R_1}{M N}(N - n)$$
@@ -206,7 +173,7 @@ the ports the edge node actually has, and $M$ the number of connectors arriving
 at that node. Every symbol is doing bookkeeping: divide the shortfall by the
 number of connectors, so they share the job.
 
-He then measures the result and reports "a very small reflection". That is the
+He then measures the result and reports . That is the
 proof the matching worked: mismatched stubbornness would reflect strongly, and a
 small reflection means the numbers were right.
 
@@ -222,7 +189,7 @@ For a membrane there was nothing in the literature, for the reason from M5: a
 point force on a sheet gives infinite acceleration, so there is no clean
 point-wise definition.
 
-Laird's §4.1.5 derives it from the geometry of one cell. The argument, in plain
+ The argument, in plain
 words:
 
 1. One cell of the mesh represents a hexagonal patch of real membrane.
@@ -242,7 +209,6 @@ $f_s$, and a factor $6\sqrt{3}$ which is pure hexagon geometry.
 The important part is not the formula but the *method*: **when a quantity has no
 standard definition, define it from the smallest repeating unit, then check the
 answer against a case you already understand.** That is a transferable research
-skill and it is why this section of the thesis is cited.
 
 ---
 
@@ -301,9 +267,8 @@ one?
 
 $\;$
 
-**A5.** Because a square lattice's boundary deviates further from a circle. Laird
-notes the triangular mesh is "the densest 2D arrangement of nodes interconnected
-by unit length waveguides", so its boundary tracks a circle more closely, so the
+notes the triangular mesh is 
+, so its boundary tracks a circle more closely, so the
 shortfall that rimguides must make up is smaller and more uniform.
 
 $\;$
@@ -321,7 +286,7 @@ means strong reflection, which is why matching matters.
 
 $\;$
 
-**Q7.** In Laird's equation 6.1.1, why divide by $M$, the number of connectors?
+**Q7.1.1, why divide by $M$, the number of connectors?
 
 $\;$
 
@@ -345,8 +310,8 @@ rimguides exist to prevent.
 
 $\;$
 
-**Q9.** Why does the mesh update, "add neighbours, double the average, subtract
-yourself", reproduce the wave equation?
+**Q9.** Why does the mesh update, 
+, reproduce the wave equation?
 
 $\;$
 
@@ -369,7 +334,7 @@ Verify the junction rule and its two crucial properties:
 
 Its background-speed section prints that a triangle junction and a square junction
 both settle to `0.707107` for slow waves, matching $1/\sqrt{2}$. That number comes
-straight out of the junction rule, and it is the "slow-wave speed" that capstone
+straight out of the junction rule, and it is the  that capstone
 C3 uses to predict pitches.
 
 Then check the uniform-field property from Q2 directly:

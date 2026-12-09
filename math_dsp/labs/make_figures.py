@@ -579,7 +579,7 @@ def figure_loss_laws() -> None:
     fig, axis = plt.subplots(figsize=(6.8, 3.4))
     for law, colour, label in (
         ("uniform", MUTED, "uniform loss"),
-        ("first-order", COOL, "treble drain (Laird)"),
+        ("first-order", COOL, "treble drain (the original)"),
         ("frequency-squared", ACCENT, "square law"),
     ):
         rates = losses.decay_rates(base, law, sample_rate, 300.0, -20.0)

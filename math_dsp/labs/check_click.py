@@ -1,6 +1,6 @@
 """Show why changing a filter's coefficient mid-stream clicks, and how long it lasts.
 
-Laird (2001) section 3.4 states that if a first-order all-pass coefficient is kept
+the original (2001) section 3.4 states that if a first-order all-pass coefficient is kept
 in about (-0.5, 0.3), then the disturbance caused by changing that coefficient is
 "audibly insignificant after six samples". That is the justification for his
 six-sample warm-up buffer.
@@ -24,8 +24,8 @@ def allpass(
 ) -> np.ndarray:
     """Run a first-order all-pass filter with a per-sample coefficient.
 
-    The filter is  y[n] = a x[n] + x[n-1] - a y[n-1],  which is Laird's
-    appendix F.1 structure with transfer function (a + z^-1)/(1 + a z^-1).
+    The filter is  y[n] = a x[n] + x[n-1] - a y[n-1],  which is the original
+     structure with transfer function (a + z^-1)/(1 + a z^-1).
 
     Args:
         signal: input samples.
@@ -95,7 +95,7 @@ def main() -> None:
     print("Reading: the disturbance halves every sample, because the filter has only")
     print("one stored value and it re-converges geometrically. After six samples the")
     print("leftover is about half a percent of the signal, which is roughly 46 dB")
-    print("down: quiet enough to be inaudible under a drum sound, which is why Laird")
+    print("down: quiet enough to be inaudible under a drum sound, which is why the original")
     print("says it is 'audibly insignificant' rather than actually zero.")
     print()
     print("That short burst is the click. His fix is to hide it: keep the last few")

@@ -2,8 +2,6 @@
 
 **Depends on:** M10, M11, M15.
 **Script:** `labs/check_rimguides.py`
-**Thesis anchor:** §4.1.3, equations 4.1.7 to 4.1.9, and figure 4.4.
-
 ## What you are doing
 
 Capstone C3 showed that a mesh reproduces a membrane's pitches to within a few percent.
@@ -23,60 +21,8 @@ A triangular mesh cannot be a circle. Its boundary is a jagged polygon, and the 
 radius depends on which direction you measure. So every pitch is slightly wrong, and
 wrong by a different amount depending on the pattern's orientation.
 
-Laird's §4.1.3 states it plainly: clamping the edge nodes "will only approximate the
 boundary shape as not all nodes will lie on this boundary, giving the model a jagged
-edge."
-
-His fix is the **rimguide**, and the idea is elegant:
-
-> Instead of making the mesh fit the physical size, add a small piece of timing at the
-> edge so that the total round trip is right, whatever the mesh's exact diameter turns
-> out to be.
-
-Each edge node's stub is sized so that the path from that node out to the true circle and
-back is the right length. The stub's stubbornness is scaled to make up the ports the node
-is missing, so it still looks like a six-port interior node to its neighbours.
-
----
-
-## The trap you will fall into
-
-This capstone is written from experience, because the first two attempts at this lab were
-wrong, and the way they were wrong is instructive.
-
-**Attempt one: add the stub to the velocity recursion.**
-
-A first-order stub is a delayed, inverted feedback term:
-
-$$v_j(t+1) = \frac{2}{6}\left[\sum v_i(t) - s\,v_j(t-L-1)\right] - v_j(t-1)$$
-
-It looks harmless. It is unstable for any stub longer than one sample. The extra feedback
-path breaks a stability limit, and the energy grows past $10^{250}$ within a few thousand
-steps.
-
-**The lesson:** a second-order recursion with a delayed term in it is not automatically
-stable. If you add a feedback path, check that the system stays bounded before you measure
-anything else.
-
-**Attempt two: build the wave version and compare sample-for-sample with C3.**
-
-Wave variables fixed the stability. But the two formulations start from different initial
-states — the recursion starts from rest and is struck, the wave form starts from a static
-displacement — so their transients can never match sample for sample, even though the
-operators agree.
-
-**The lesson:** when two formulations differ in state encoding, compare *observable
-physics* (pitches), not samples. Measuring the wrong thing makes a correct implementation
-look broken.
-
----
-
-## What the lab does
-
-Three checks, in the only order that makes sense.
-
-**Step 1, self-check.** With no stubs, the wave formulation must find the same fundamental
-as C3's recursion. If it does not, the wave bookkeeping is wrong and nothing later counts.
+edge.
 
 ```
    predicted fundamental   0.013532
@@ -84,11 +30,6 @@ as C3's recursion. If it does not, the wave bookkeeping is wrong and nothing lat
    measured, recursion     0.013636
    disagreement            0.000 %
 ```
-
-**Step 2, boundedness.** A stub must not inject energy. The lab reports peak and final
-values and confirms they are finite, because a mis-scaled stub grows without limit.
-
-**Step 3, pitches.** Only now is the improvement measured.
 
 ```
    clamped jagged edge: 0 stubs
@@ -98,17 +39,7 @@ values and confirms they are finite, because a mis-scaled stub grows without lim
      mean absolute error     2.04 %
 ```
 
----
-
-## The result
-
-**3.11 percent down to 2.04 percent.** A one-third reduction in pitch error, from adding a
-one-sample stub to each edge node.
-
-And the residual is not zero, for a reason worth understanding. A stub is a single fixed
-length. A true circle needs a delay that varies with pitch, because the mesh's own wave
-speed varies with pitch (module 11). Laird says as much — a truly circular boundary "is not
-possible" — and treats his stubs as the best available approximation rather than an exact
+ — and treats his stubs as the best available approximation rather than an exact
 fix.
 
 So the honest summary is: **rimguides remove a third of the error, and the rest is a limit
@@ -145,7 +76,6 @@ $\;$
 **A3.** It is not, in this lab: the length is rounded to the nearest whole number. That is
 a real limitation, and it is why the improvement is a third rather than nearly all. The fix
 would be a fractional stub using the phase-only gate from module 9, which is exactly what
-Laird does for the rimguide delays in §4.1.3.
 
 **Q4.** Why does raising the mesh radius not reduce the error to zero?
 
@@ -155,8 +85,6 @@ $\;$
 boundary becomes smoother as the radius grows, so the geometric error falls, but the
 pitch-dependent wave speed of module 11 remains. A bigger mesh is more accurate but never
 exact, because a grid is not a continuum.
-
-**Q5.** If rimguides only fix a third of the error, why does Laird bother?
 
 $\;$
 
@@ -175,7 +103,7 @@ $\;$
 whether the stub is the cause. Second, set the stub length to one and confirm stability,
 which tests whether the problem is length-dependent. Third, check the stubbornness scaling —
 too much stubbornness in a feedback path is the commonest cause. That order goes from
-"is it the stub at all" to "is it the stub's size" to "is it the stub's gain", which
+ to  to , which
 localises the fault fastest.
 
 ---
@@ -192,8 +120,8 @@ have written them up as results.
 producing different sample streams. Checking pitches rather than samples turned a false
 alarm into a diagnosis.
 
-**Report the residual.** The honest headline is "a third of the error, the rest is
-methodological". A headline of "rimguides fix the boundary" would have been false, and
+**Report the residual.** The honest headline is 
+. A headline of  would have been false, and
 would have hidden the fractional-delay work still to do.
 
 ---

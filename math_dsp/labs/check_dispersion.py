@@ -1,4 +1,4 @@
-"""Verify the dispersion claims of Laird (2001), sections 3.7.2 and 4.1.2.
+"""Verify the dispersion claims of the original (2001), sections 3.7.2 and 4.1.2.
 
 A waveguide mesh is a network of scattering junctions. Each junction obeys
 the same balance law, so a single plane wave can be traced through it. The
@@ -9,12 +9,12 @@ wave of a given frequency and direction actually travels.
 We check three things:
 
   * The DC (slowly varying) speed of a mesh in N dimensions is 1/sqrt(N)
-    space-samples per time-sample. Laird states this as equations 4.1.4,
+    space-samples per time-sample. the original states this as equations 4.1.4,
     5.1.4 and E.40-E.42.
   * The square mesh is strongly direction dependent; the triangular mesh is
     nearly direction independent. This is the point of figures 3.4 and 4.2,
-    and the reason Laird chose the triangular mesh for the drumskin.
-  * Laird's closed form for the triangular mesh (equations 4.1.3-4.1.4) is
+    and the reason the original chose the triangular mesh for the drumskin.
+  * the original closed form for the triangular mesh (equations 4.1.3-4.1.4) is
     stated in coordinates rotated to the mesh axes, and the scanned text is
     corrupt. We therefore derive the equivalent relation directly from the
     six-port junction and confirm it reproduces the speed he reports.
@@ -143,7 +143,7 @@ def main() -> None:
     print("Reading: the square mesh's ratio climbs quickly away from 1, so a wave")
     print("travelling diagonally arrives at a different time than one travelling")
     print("along an axis. The triangular mesh's ratio stays far closer to 1 over")
-    print("the same band. That is the near-isotropy of Laird figure 4.2.")
+    print("the same band. That is the near-isotropy of the original figure 4.2.")
 
     print()
     print("Highest trustworthy spatial frequency per axis (the band edge)")

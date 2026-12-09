@@ -1,8 +1,5 @@
 # M6. Patterns, still lines, and drum-rim waviness
 
-**Thesis anchor:** §4.1.1 (the modes of an ideal circular membrane), appendix
-B.6 (the drum-rim waviness function), Table 4.1 and Table 4.2.
-
 ## Names you will meet
 
 - **Separation of variables**: guessing that a shape in space times a wobble in
@@ -33,7 +30,6 @@ Those shapes are **patterns**. Each pattern has:
 - a pitch, at which the whole shape breathes in and out;
 - **still lines** and **still rings**, where the skin never moves.
 
-Laird's Table 4.2 lists the pitches of the first seven patterns of a particular
 membrane. Getting those numbers right is the test of whether a model is any
 good, and it is what capstone C1 checks.
 
@@ -85,7 +81,7 @@ musical.
 
 ### Now bend the string into a circle
 
-A drumskin is a circle. The same argument applies, but "curviness" now includes
+A drumskin is a circle. The same argument applies, but  now includes
 going around, and the shapes must close up smoothly when you come back to where
 you started.
 
@@ -100,7 +96,6 @@ Two families of patterns appear:
 - **Still rings** at fixed distances from the centre, like the rings of a target.
   The count is called $n$ (counting the clamped rim itself as the outermost).
 
-Combining them, a pattern is labelled $(m, n)$. Laird's Table 4.2 lists them in
 order of pitch: $(0,1)$, $(1,1)$, $(2,1)$, $(0,2)$, $(3,1)$, $(1,2)$, $(4,1)$.
 
 ![Four membrane patterns](figures/m6-patterns.png)
@@ -113,7 +108,7 @@ Notice something already. The order is not simply by $m$ or by $n$. The $(0,2)$
 pattern, which has no still lines but two still rings, comes in between $(2,1)$
 and $(3,1)$. That interleaving is what gives a drum its characteristic
 inharmonic sound: the pitches are not neat multiples of each other. That is also
-why a drum goes "boing" rather than "ding".
+why a drum goes  rather than .
 
 ### From the centre outward: drum-rim waviness
 
@@ -129,10 +124,10 @@ more as it goes outward, so the shape is squeezed near the centre.
 
 The shape that satisfies the circular space problem is the **drum-rim
 waviness**, written $J_m(u)$, and its more formal name is given in the box at the
-top of this module. Think of it as "the sine of a circle": it wobbles, it crosses
+top of this module. Think of it as : it wobbles, it crosses
 zero, and its wobbles get closer together as you move outward.
 
-Its definition is a series (appendix B.6):
+Its definition is a series :
 
 $$J_m(u) = \sum_{k=0}^{\infty} \frac{(-1)^k}{k!\,\Gamma(k+m+1)}\left(\frac{u}{2}\right)^{2k+m}$$
 
@@ -142,7 +137,6 @@ Do not be alarmed. Read it structurally:
 - Every other term is negative, which is what makes it cross zero.
 - The factorial in the denominator crushes the later terms, so it converges fast.
 - The $\Gamma$ is only there because $k+m+1$ is not a whole number when $m$ is a
-  fraction; for whole $m$ it is just a factorial in disguise. Laird uses only
   whole $m$, so you can read $\Gamma(k+m+1)$ as $(k+m)!$ throughout.
 
 The three properties you actually need:
@@ -170,11 +164,11 @@ and dividing by $2\pi$ to get cycles per second:
 
 $$f_{mn} = \frac{j_{mn}\,c}{2\pi r}$$
 
-which is Laird's equation 4.1.1 exactly.
+1.1 exactly.
 
 That is the whole derivation. **The pitch is set by where the drum-rim waviness
 crosses zero, scaled by the wave speed and the radius.** No new physics; just
-"the edge cannot move, so it must be on a crossing".
+.
 
 The first few crossings, for reference:
 
@@ -189,7 +183,7 @@ The first few crossings, for reference:
 You can check the pattern of behaviour. The first crossing gets larger as $m$
 grows, which makes sense: more still lines means the shape has to work harder
 near the centre, so the first crossing is pushed outward. And within a fixed $m$,
-the crossings move apart by roughly $\pi$, which is the "sine of a circle"
+the crossings move apart by roughly $\pi$, which is the 
 settling into regular wobbles once you are well away from the centre.
 
 ![Drum-rim waviness and the resulting pitch ratios](figures/m6-waviness.png)
@@ -201,7 +195,7 @@ them, which is why it does not sound like a note.*
 
 ### Does this match a real drum?
 
-Laird's Table 4.1 gives the membrane's properties: radius 0.16 m, areal density
+16 m, areal density
 0.6217 kg/m², tension 3500 N/m. From M5:
 
 $$c = \sqrt{\frac{3500}{0.6217}} = 75.04\ \text{m/s}$$
@@ -210,14 +204,13 @@ Then pattern $(0,1)$:
 
 $$f_{01} = \frac{2.4048 \times 75.04}{2\pi \times 0.16} = 179.5\ \text{Hz}$$
 
-And Table 4.2 says 179.5 Hz. Pattern $(1,1)$:
+And  says 179.5 Hz. Pattern $(1,1)$:
 
 $$f_{11} = \frac{3.8317 \times 75.04}{1.0053} = 286.0\ \text{Hz}$$
 
-Table 4.2 says 285.4 Hz. Capstone C1 works through all seven and finds agreement
+ says 285.4 Hz. Capstone C1 works through all seven and finds agreement
 within 0.2 percent.
 
-**One warning about the scan.** The thesis PDF's text layer reads that first
 entry as `1179.5`. That is an OCR artefact: a stray `1` has been glued onto the
 front. The value must be 179.5, because it is the lowest pattern, and no other
 entry is anywhere near 1000 Hz. The lab confirms 179.5. If you see `1179.5`
@@ -236,122 +229,13 @@ it hears a thump with a spread of pitches. That is the sound of a drum, and it
 comes entirely from the irregular spacing of the crossings of the drum-rim
 waviness.
 
-Laird notes the model reproduces this well enough to "give the impression of a
-kettledrum". Getting a convincing drum is not about perfect accuracy; it is about
-getting the *relationships* between those pitches right.
+kettledrum
 
----
-
-## Questions and answers
-
-**Q1.** How many still lines and how many still rings does pattern $(2,1)$ have?
-
-$\;$
-
-**A1.** Two still lines (so four wedges) and one still ring, which is the clamped
-rim itself. The "1" in the second position always refers to the rim, so $(m,1)$
-patterns have no interior still rings.
-
-$\;$
-
-**Q2.** Why must $J_m(0) = 0$ for $m \ge 1$?
-
-$\;$
-
-**A2.** All $m$ still lines meet at the centre. A point lying on a still line
-cannot move. So the displacement at the centre must be zero for any pattern with
-still lines through the centre.
-
-$\;$
-
-**Q3.** A membrane has $c = 75$ m/s and $r = 0.16$ m. Compute $f_{21}$ using
-$j_{21} = 5.1356$.
-
-$\;$
-
-**A3.** $f = 5.1356 \times 75.04/(2\pi \times 0.16) = 385.4/1.0053 = 383.3$ Hz.
-Table 4.2 lists 384.1 Hz, a 0.2 percent difference which comes from rounding in
-the thesis's own intermediate values.
-
-$\;$
-
-**Q4.** Why does doubling the radius halve the pitch?
-
-$\;$
-
-**A4.** Because the rim must still be on a crossing, but now the crossing is
-further out. The argument at the rim is $\omega r/c$, and holding that fixed while
-doubling $r$ requires halving $\omega$. Physically: a bigger drum takes longer
-for a wave to cross, so it repeats less often per second. This is why bass drums
-are large.
-
-$\;$
-
-**Q5.** Give the ratio $f_{11}/f_{01}$ from the crossings, and say what it means.
-
-$\;$
-
-**A5.** $3.8317/2.4048 = 1.593$. So the second pattern is about a perfect fifth
-plus a bit above the first. Not a whole-number ratio, which is exactly why a drum
-does not sound like a single note. The interval is close to a fifth, which is why
-the first two patterns of a timpani sound vaguely harmonious while the rest do
-not.
-
-$\;$
-
-**Q6.** Sketch why a pattern with more still lines tends to have a higher first
-pitch.
-
-$\;$
-
-**A6.** More still lines means more places forced to zero, which means the shape
-must turn over more times across the same radius. Turning over more often in the
-same space means a shorter effective wavelength, and shorter wavelength means
-higher pitch. The table confirms it: first crossings climb $2.405, 3.832, 5.136,
-6.380, 7.588$ as $m$ goes $0, 1, 2, 3, 4$.
-
-$\;$
-
-**Q7.** In the drum-rim waviness series, why does the factorial in the
-denominator make it converge quickly?
-
-$\;$
-
-**A7.** Because factorials grow far faster than powers. At $k = 10$ the
-denominator carries $10! = 3.6$ million while the numerator's power is only
-$(u/2)^{20}$. For any reasonable $u$ the later terms are crushed to nothing. In
-practice a dozen terms give full double precision for the ranges used here.
-
-$\;$
-
-**Q8.** Why is $\Gamma$ mentioned at all if whole $m$ makes it a plain
-factorial?
-
-$\;$
-
-**A8.** Because the general formula must also work for non-whole orders, which
-appear in other problems (and in the half-integer orders that describe spherical
-waves). Laird's membranes only need whole $m$, so the $\Gamma$ is doing no work in
-his equations. It is there because the formula is quoted in its general form in
-appendix B.6.
-
----
-
-## Numerical sanity check
-
-Capstone C1 is the full check, but you can verify the key pieces immediately.
-
-The drum-rim waviness starts at one and crosses zero where it should:
+1
 
 ```powershell
 .\.venv\Scripts\python.exe -c "from scipy.special import jv, jn_zeros; print(jv(0,0.0), jv(0,1e-6), jn_zeros(0,3), jv(1,0.0))"
 ```
-
-It prints `1.0 1.0 [2.40482556 5.52007811 8.65372791] 0.0`. So $J_0$ starts at
-one, and its first three crossings are the values used in the table. And $J_1$
-starts at zero, confirming A2.
-
-The full pitch table, against the thesis:
 
 ```powershell
 .\.venv\Scripts\python.exe labs\check_membrane_modes.py
@@ -361,7 +245,7 @@ The full pitch table, against the thesis:
 areal density mu = 0.6216 kg/m^2
 wave speed c     = 75.04 m/s
 
-  mode  root j_mn     f (Hz)   thesis  error %
+  mode  root j_mn     f (Hz)   original  error %
   01        2.4048     179.50    179.5     -0.00
   11        3.8317     286.00    285.4      0.21
   21        5.1356     383.33    384.1     -0.20
@@ -370,16 +254,3 @@ wave speed c     = 75.04 m/s
   12        7.0156     523.65    524.1     -0.09
   41        7.5883     566.40    566.5     -0.02
 ```
-
-Every column agrees to better than a quarter of one percent. The leftover
-differences come from rounding in the thesis's own hand arithmetic, not from any
-modelling error, since an ideal membrane's pitches are exactly
-$j_{mn}c/(2\pi r)$.
-
-That is the strongest kind of confirmation available: a formula derived from
-geometry alone predicts seven measured numbers.
-
----
-
-Next: [Capstone C1](capstones/C1-membrane-pitches.md), then
-[M7. Filters](M07-filters.md)

@@ -10,10 +10,10 @@ Build tracking for the course. Status meanings:
 
 ## Phase 0: sourcing
 
-- [x] Retrieve the thesis (403 on the direct link; recovered via the Pure mirror)
+- [x] Retrieve the original (403 on the direct link; recovered via the Pure mirror)
 - [x] Identify the document from its content streams
 - [x] Extract all 187 pages of text to `reference/text/`
-- [x] Audit which mathematics the thesis actually requires
+- [x] Audit which mathematics the original actually requires
 - [x] Search for comparable public material (Smith PASP, Bilbao, Downey, Chalmers)
 - [x] Get user approval on scope, depth, format
 
@@ -24,7 +24,7 @@ Build tracking for the course. Status meanings:
 - [x] `check_filter_gain.py` — unity gain, design round-trip, phase delay
 - [x] `check_spectrum.py` — taper leakage, decay from picture
 - [x] `check_click.py` — coefficient-change transient duration
-- [x] `check_membrane_modes.py` — Table 4.2
+- [x] `check_membrane_modes.py` — 
 - [x] `check_decay.py` — decay target and the filter-delay trap
 - [x] `check_dispersion.py` — isotropy and the $1/\sqrt{N}$ law
 - [x] `check_mesh_modes.py` — full mesh against pure geometry
@@ -108,7 +108,7 @@ designed to catch.
    filter's own transient, so the first draft's envelope fit was meaningless. Fixed
    by driving the loop with a tone and using quadrature detection.
 4. **The decay design ignored the filter's delay.** Reproduced deliberately, then
-   fixed with eq. 4.1.24, and became the centrepiece of C2.
+   fixed with , and became the centrepiece of C2.
 5. **Mesh-mode peaks were matched to the wrong predictions.** The first draft sorted
    measured peaks and compared them positionally, and omitted the mesh's own wave
    speed. Fixed by searching a window around each prediction and including
@@ -135,7 +135,7 @@ All six optional extensions were implemented and verified.
 - [x] 2D-3D interfacing, with a measured reflection coefficient — `labs/check_interface.py`
 - [x] Stiffness and frequency-dependent loss module — `course/M14-stiffness.md`
 - [x] Room-acoustics module, mesh with different boundaries — `course/M15-rooms.md`
-- [x] Modal-synthesis comparison module — `course/M16-modal-comparison.md`
+- [x] Modal-synoriginal comparison module — `course/M16-modal-comparison.md`
 
 ### What each produced
 

@@ -1,9 +1,5 @@
 # M11. Grids, error, and pitch-dependent speed
 
-**Thesis anchor:** §3.7.2 (dispersion error), §4.1.2 (triangular mesh dispersion,
-equations 4.1.3 to 4.1.8), §5.1.1 and 5.1.2 (3D meshes), appendix E (the full
-calculation), figures 3.4 and 4.2.
-
 ## Names you will meet
 
 - **Finite difference**: replacing a slot with a difference of nearby values.
@@ -43,7 +39,7 @@ with a leftover tail of order $h^2$. And from M3, that leftover is not random: i
 is a specific set of terms.
 
 Apply the same reasoning to the mesh. Its update is a discretised version of
-"curviness", so its leftover tail contains higher-order curvature terms. Those
+, so its leftover tail contains higher-order curvature terms. Those
 terms are physically equivalent to the medium being slightly **stiff** in a way
 that depends on wavelength.
 
@@ -95,7 +91,7 @@ Taylor series from M3, and the leading terms give
 
 $$\omega \approx |k|/\sqrt{2} \quad\text{so}\quad c \to 1/\sqrt{2}$$
 
-for a 2D mesh. That is Laird's equation 4.1.4 area, and appendix E.40 to E.42
+for a 2D mesh.1.4 area, and  to E.42
 generalises it: **in $N$ dimensions the slow-wave speed is $1/\sqrt{N}$**.
 
 That is a wonderful result. It means a 2D mesh at 22,050 samples per second
@@ -107,16 +103,14 @@ without it every predicted pitch would be 41 percent wrong.
 Now increase $k$ (shorter wavelength). The higher-order terms enter and $c$ falls
 below $1/\sqrt{2}$. So **short wavelengths travel slower than long ones.** This is
 the opposite of a real stiff string, where short wavelengths travel faster, but it
-is the same phenomenon: speed depends on pitch. Laird says of the stiff medium
-that "Stiffness causes the speed of wave travel to become frequency dependent, a
-phenomenon known as dispersion" (his term for pitch-dependent speed), and the grid
+that 
+ (his term for pitch-dependent speed), and the grid
 does something analogous for a
 different reason.
 
 The practical consequence: **the highest pitches of a mesh model come out flat**,
 and the flatter the closer they are to the detail limit. That is why capstone C3's
-errors grow with pitch, and why Laird notes that raising the sample rate pushes the
-error "closer to the high end of the audible range".
+error .
 
 ![Wave speed falls as wavelength shortens](figures/m11-dispersion.png)
 
@@ -136,9 +130,9 @@ In a square mesh the ports point along the axes and diagonals. A wave travelling
 along an axis sees a different neighbour pattern than a wave travelling at 45
 degrees. The difference is dramatic at high frequencies.
 
-Laird's figure 3.4 shows this as a colour plot: dark where waves are slow, light
-where fast, plotted against direction and frequency. He notes "the dispersion
-error is noticeably direction dependent". In plain words: **the model is a
+4 shows this as a colour plot: dark where waves are slow, light
+where fast, plotted against direction and frequency. He notes 
+. In plain words: **the model is a
 different shape depending on which way you look at it.**
 
 For a drum that is a disaster. A drum is a circle; a direction-dependent mesh is
@@ -147,19 +141,15 @@ which pattern you are looking at, which means the *relationships* between pitche
 are wrong. Since the relationships are what make a drum sound like a drum (M6),
 this error is perceptually important even when it is numerically small.
 
-### Why Laird chose triangles
-
-His fix is a different grid, and it is the cleverest choice in the thesis.
-
 A **triangular mesh** has ports every 60 degrees rather than every 45. Six
 evenly-spaced directions sample the circle more uniformly than four, so a wave
 sees a more nearly direction-independent neighbourhood.
 
-Laird's figure 4.2 shows the result: the colour plot's shading is "almost circular
-in shape", demonstrating that the triangular mesh "has near direction independent
-dispersion error" (pitch-dependent speed that also depends on direction). He adds
-that it is "the densest 2D arrangement of nodes
-interconnected by unit length waveguides", because the minimum number of equal
+2 shows the result: the colour plot's shading is 
+, demonstrating that the triangular mesh 
+ (pitch-dependent speed that also depends on direction). He adds
+that it is 
+, because the minimum number of equal
 lines that enclose an area is three.
 
 So the choice is not arbitrary. It is the densest lattice, and it is the most
@@ -172,12 +162,10 @@ depending on direction, while the triangular mesh varies by 0.1 percent.
 *The radial axis is zoomed hard, because otherwise the difference is invisible.
 The square mesh traces a four-lobed clover: waves along the axes and waves along
 the diagonals travel at different speeds. The triangular mesh traces a nearly
-perfect circle. That picture is Laird's figures 3.4 and 4.2, and it is the entire
+perfect circle.4 and 4.2, and it is the entire
 reason he chose triangles.*
 
-### A mathematical footnote about the thesis's own equation
-
-Laird's equations 4.1.3 and 4.1.4 give the triangular mesh's speed rule as
+1.3 and 4.1.4 give the triangular mesh's speed rule as
 
 $$c(\omega) = \frac{\arctan(\sqrt{3}b)}{\sqrt{3}|k|}, \qquad
 b = -\frac{3}{4}\cos\omega_y + \frac{1}{4}\cos(2\omega_x - \omega_y)
@@ -200,16 +188,11 @@ are confirmed in `labs/check_dispersion.py`. When a source's formula is illegibl
 
 ### Why the answer is to raise the sample rate, not to fix the formula
 
-You might think Laird should simply correct for the error. He discusses this:
-others have worked on "correcting the dispersion" (§4.1.2), and interpolation
+ He discusses this:
+others have worked on  , and interpolation
 techniques reduce the angular error.
 
-But his judgment is more practical, and worth quoting: "more accurate models could
-also be achieved by increasing the sample rate of the model. Doing so increases the
-maximum possible frequency modelled by the mesh, and so the grid error
-affects frequencies closer to the high end of the audible range. In addition, as
-the higher frequency modes of 2D shapes are more dense in the spectrum this error
-may be imperceptible to the ear."
+But his judgment is more practical, and worth quoting: 
 
 That is a subtle argument and it is worth unpacking. The error is not being
 reduced; it is being *moved*. By raising the sample rate, the error stays at the
@@ -220,7 +203,6 @@ low pattern. The ear hears the former as noise and the latter as wrong notes.
 
 **This is the kind of argument that separates theory from practice.** The
 mathematically pure answer (reduce the error) is not the perceptually best answer
-(move the error somewhere harmless). Laird gets this right, and it is a good
 lesson in engineering judgment.
 
 ### The stability limit
@@ -244,22 +226,20 @@ reports a maximum usable wavenumber. Beyond it, the formula produces garbage
 
 ### The 3D version, and a lovely geometric fact
 
-Chapter 5 needs a 3D mesh for the air inside the drum. Laird considers several:
-
 - **Tetrahedral**: 4 ports, the 3D analogue of the triangular mesh. Speed
   $1/\sqrt{3}$.
 - **Rectilinear, 6-port**: a cubic lattice, ports along the axes. Direction
   dependent, like the square mesh.
 - **Dodecahedral**: 12 ports, very nearly isotropic. Speed $1/\sqrt{3}$.
 
-He chooses the dodecahedral, and appendix E.2 proves its speed. The proof is
+He chooses the dodecahedral, and  proves its speed. The proof is
 worth admiring: he shows the mesh update is equivalent to a finite difference
 along six axes, and uses a beautiful observation:
 
 $$c = \frac{1}{\sqrt{N}}$$
 
 where $N$ is the number of spatial dimensions. He asks, naturally, whether this
-holds for any mesh, and it does for the ones he checks. His equations E.40 to E.42
+holds for any mesh, and it does for the ones he checks. His  to E.42
 state it.
 
 The 3D coordinates of the dodecahedral nodes involve the golden ratio, which is a
@@ -282,7 +262,6 @@ $1/\sqrt{2}$. It is a consequence of the geometry: a diagonal step in a square g
 covers $\sqrt{2}$ cells, so a wave that moves one cell per sample along an axis
 moves $\sqrt{2}$ cells per sample diagonally, and the isotropic average comes out
 at $1/\sqrt{2}$. Note that the *same* value arises for the 4-port and 6-port
-meshes, which is why Laird can state $1/\sqrt{N}$ as a general rule.
 
 $\;$
 
@@ -308,7 +287,7 @@ mesh's speed depends on direction, then a pattern that extends north-south and o
 that extends east-west on the same circle get different pitches, even though they
 should be identical. That breaks the circular symmetry that defines the instrument.
 Pitch-dependent speed, by contrast, just makes high patterns flat, which is a
-uniform mistuning the ear tolerates as "slightly dull" rather than "wrong".
+uniform mistuning the ear tolerates as  rather than .
 
 $\;$
 
@@ -334,7 +313,7 @@ the sample rate makes cells smaller, so a given physical wavelength now spans mo
 cells, meaning it sits at a lower $k$ and gets less error. So the relative error
 *at a given physical pitch* does fall. But the *worst* error still occurs at the
 same fraction of the detail limit, so it moves to higher absolute pitches where
-patterns are denser. Both effects help; the second is what Laird emphasises.
+patterns are denser.
 
 $\;$
 
@@ -377,21 +356,7 @@ isotropic behaviour.
 
 $\;$
 
-**Q9.** Laird says the triangular mesh "supports the widest bandwidth of
-frequencies" (citing Fontana and Rocchesso). What does that mean in this context?
-
-$\;$
-
-**A9.** It means the usable band (where a real $\omega$ exists) extends furthest
-before hitting the band edge, so more of the detail-limit range is available for
-actual sound. A mesh with a narrow band would force you to oversample heavily to
-represent high pitches at all.
-
----
-
-## Numerical sanity check
-
-`labs/check_dispersion.py` is the module's evidence, and it reports three things.
+frequencies
 
 ```
 DC wave speed: limit as the plane wave becomes very slow
@@ -403,9 +368,6 @@ For a 1D chain the ports are left and right, giving exactly c = 1.
    measured c = 1.000000   1/sqrt(1) = 1.000000
 ```
 
-The $1/\sqrt{N}$ law, confirmed: 1 in 1D, $1/\sqrt{2}$ in 2D, and Laird's appendix
-E.40 gives $1/\sqrt{3}$ in 3D.
-
 ```
 Direction dependence at a fixed spatial frequency
    |k|  square min  square max  sq ratio     tri min   tri max  tri ratio
@@ -415,15 +377,3 @@ Direction dependence at a fixed spatial frequency
   1.20      0.6845      0.7071     1.033    0.6957    0.6960      1.000
   1.50      0.6706      0.7071     1.054    0.6886    0.6893      1.001
 ```
-
-Read the ratio columns. The square mesh's ratio climbs from 1.002 to 1.054: that
-5 percent is the direction dependence of figure 3.4. The triangular mesh stays at
-1.000 throughout, which is the near-isotropy of figure 4.2.
-
-Both meshes slow down as $|k|$ grows (0.707 down to 0.671 and 0.689), which is the
-pitch-dependent speed. The triangular mesh slows more gradually and more evenly,
-which is why it is the better choice.
-
----
-
-Next: [M12. Matrices and rotation](M12-matrices.md)

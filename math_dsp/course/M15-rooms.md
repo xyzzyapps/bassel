@@ -1,8 +1,5 @@
 # M15. Rooms as meshes, and where the technique stops
 
-**Thesis anchor:** §3.7.3 (applications of waveguide meshes), §2.2.3 (ray tracing and
-image-source methods, the alternative for large spaces), §2.2.4 (modal synthesis).
-
 **Depends on:** M5, M10, M11, M14.
 
 ## Names you will meet
@@ -32,9 +29,8 @@ Module 5 showed that a drumskin and the air inside a room obey the same wave equ
 Module 10 showed that a mesh of junctions reproduces it. So the machinery to model a room
 already exists.
 
-Laird says so in §3.7.3, listing room acoustics among the applications of waveguide
-meshes and citing work on "synthesis of acoustic spaces", where "preliminary listening
-tests were promising".
+meshes and citing work on , where 
+.
 
 The only difference is the boundary.
 
@@ -145,19 +141,16 @@ Because mesh cost rises with the volume in cells. To model a concert hall at aud
 wavelengths you would need millions of cells, at twenty-two thousand steps per second.
 That is out of reach, and not by a small margin.
 
-So practical room acoustics uses different methods, and Laird surveys them in chapter 2:
-
-**Ray tracing** (§2.2.3). Follow individual rays from source to listener, reflecting them
+**Ray tracing** . Follow individual rays from source to listener, reflecting them
 off surfaces. Cheap, and works for large spaces. Its weakness is that it ignores
 diffraction and treats a wall as infinitely thin.
 
-**Image sources** (§2.2.3). Reflect the source in each wall, then reflect again, building
+**Image sources** . Reflect the source in each wall, then reflect again, building
 a family of virtual sources. Each gives one early reflection. Accurate for the first few
-reflections, then the number of images grows explosively. Laird notes both methods
-"suffer from the problem of the response time having to be explicitly set", and that
+, and that
 extending the response means a lot more computation.
 
-**Modal synthesis** (§2.2.4). Compute the room's modes directly and drive them. Exact at
+**Modal synoriginal** . Compute the room's modes directly and drive them. Exact at
 low frequencies, intractable at high, so it is the complement of the statistical methods.
 
 **The pattern across all four.** No single method covers the whole range. Meshes and modes
@@ -178,8 +171,8 @@ on one coefficient. That is a useful thing to feel rather than read.
 **Measurement has regimes.** A number fitted in the wrong regime is worse than no number,
 because it invites trust. Knowing which regime you are in is part of the skill.
 
-**Every technique has a domain.** Meshes are not "the" method; they are one tool with a
-range. Laird's chapter 2 is a survey precisely because a working modeller needs several.
+**Every technique has a domain.** Meshes are not  method; they are one tool with a
+range.
 
 ---
 
@@ -205,8 +198,8 @@ everything, whatever the sign. The sign carries the inversion, not the loss.
 
 $\;$
 
-**A3.** Because it asks "how much energy is still to come", which is smoother than asking
-"how loud is it now". The envelope of a room's response is ragged; the accumulated energy
+**A3.** Because it asks , which is smoother than asking
+. The envelope of a room's response is ragged; the accumulated energy
 is not, because it averages over everything remaining. Smoothing the thing you fit gives a
 far more reliable slope.
 
@@ -245,7 +238,7 @@ $\;$
 
 **A7.** They are probably scaling the wall velocity rather than the reflected wave. Setting
 a wall's velocity to zero is a clamped boundary, which reflects perfectly, so maximum
-"absorption" produces zero loss. The diagnostic: check that the clamped setting gives a
+ produces zero loss. The diagnostic: check that the clamped setting gives a
 barely-decaying tail and the fully-absorbing setting gives an immediate cut-off. If those
 two are swapped, the boundary is wrong.
 

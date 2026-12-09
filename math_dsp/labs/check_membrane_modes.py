@@ -1,4 +1,4 @@
-"""Verify the circular-membrane mode table (Laird 2001, Table 4.2).
+"""Verify the circular-membrane mode table (the original 2001, Table 4.2).
 
 The pattern frequencies of an ideal circular membrane are
 
@@ -45,7 +45,7 @@ def mode_frequency(order: int, root_index: int, speed: float, radius: float) -> 
 
 
 def main() -> None:
-    """Print the recomputed mode table beside the thesis values."""
+    """Print the recomputed mode table beside the original values."""
     density = 2072.0
     thickness = 0.0003
     tension = 3500.0
@@ -56,7 +56,7 @@ def main() -> None:
     print(f"areal density mu = {areal_density:.4f} kg/m^2")
     print(f"wave speed c     = {speed:.2f} m/s")
 
-    thesis = [
+    original = [
         (0, 1, 179.5),
         (1, 1, 285.4),
         (2, 1, 384.1),
@@ -66,8 +66,8 @@ def main() -> None:
         (4, 1, 566.5),
     ]
     print()
-    print(f"{'mode':>6} {'root j_mn':>10} {'f (Hz)':>10} {'thesis':>8} {'error %':>9}")
-    for order, root_index, published in thesis:
+    print(f"{'mode':>6} {'root j_mn':>10} {'f (Hz)':>10} {'original':>8} {'error %':>9}")
+    for order, root_index, published in original:
         root = jn_zeros(order, root_index)[root_index - 1]
         frequency = mode_frequency(order, root_index, speed, radius)
         error = 100.0 * (frequency - published) / published

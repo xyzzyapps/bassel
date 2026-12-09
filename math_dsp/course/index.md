@@ -50,7 +50,7 @@ steps per second, and what goes wrong when you do.
 | **M13** | [Impacts](M13-impacts.md) | the felt force law, why loud is bright, and the honest limitations |
 | **M14** | [Stiffness, and how a real material loses energy](M14-stiffness.md) | why stiff materials sharpen high notes, why real objects lose brightness first, and how one filter gets the right shape free |
 | **M15** | [Rooms as meshes, and where the technique stops](M15-rooms.md) | one junction rule as drum and as room, and why a small mesh is not a room |
-| **M16** | [Two ways to model an instrument](M16-modal-comparison.md) | modal synthesis against a mesh, measured on cost and on accuracy |
+| **M16** | [Two ways to model an instrument](M16-modal-comparison.md) | modal synoriginal against a mesh, measured on cost and on accuracy |
 
 Then: [**C2. Hitting a decay target**](capstones/C2-decay.md) — design a damping
 rate, then discover and fix the trap.

@@ -1,11 +1,8 @@
 # M7. Filters and the delay bookkeeping
 
-**Thesis anchor:** appendix F in full; §3.5; §4.1.3 (rimguide filter); §4.1.4
-(loss filter design, equations 4.1.18 to 4.1.24).
-
 ## Names you will meet
 
-- **Delay operator**, $z^{-1}$: "hold this for one sample".
+- **Delay operator**, $z^{-1}$: .
 - **Transfer function**, $H(z)$: a description of what a system does to each
   frequency.
 - **Pole** and **zero**: values that make the response infinite or vanish.
@@ -25,13 +22,12 @@ gate**, **treble drain**, **hold for one sample**, **tapped once**.
 ### The problem: a delay is too blunt
 
 A waveguide is a list. Advancing time by one sample moves the read pointer by one
-position. That is called "hold for one sample".
+position. That is called .
 
 But a drum needs two things a plain whole-sample hold cannot give:
 
 1. **Damping.** Real skin loses energy, and high frequencies lose it faster. A
-   plain list never loses anything: the loop would ring forever, which Laird
-   points out is "a very unnatural noise for a drumskin."
+   points out is 
 2. **Lengths that are not whole numbers.** A drum's radius is not a whole number
    of cells, so the round trip is not a whole number of samples. A plain list can
    only hold whole numbers.
@@ -45,7 +41,7 @@ describe it without drowning in notation.
 Here is the single idea that makes filter analysis tractable, and it is only
 bookkeeping.
 
-Write $z^{-1}$ to mean "hold for one sample". Then:
+Write $z^{-1}$ to mean . Then:
 
 - Holding for two samples is $z^{-1} \cdot z^{-1} = z^{-2}$.
 - Holding for zero samples is $1$.
@@ -53,7 +49,7 @@ Write $z^{-1}$ to mean "hold for one sample". Then:
   in $z^{-1}$.
 
 That is it. **Everything becomes algebra**, with $z^{-1}$ behaving like an
-ordinary variable that just happens to mean "one sample late".
+ordinary variable that just happens to mean .
 
 The formal name for this bookkeeping is given in the box above. In this course we
 call the resulting polynomial a **behaviour card**: show it a frequency, it tells
@@ -73,32 +69,12 @@ Rearranged:
 
 $$y[n] = (1+a)x[n] - a\,y[n-1]$$
 
-So the card is just a compressed way of writing "take the input, add a bit of
-your own previous output, and that is your new output." That is Laird's equation
-F.30, and it is the treble drain he puts in the rimguide.
+So the card is just a compressed way of writing 
 
-The constant $a$ is the only knob. Its job is to set how much of the previous
-output is fed back.
+there will be only one coefficient that
+gives a stable filter, in the range: $-1 < a < 1$.
 
-### The runaway point, and why stability is a circle
-
-Feed a system its own output and you have built a loop. The loop multiplies by
-some factor each time round. From M3's geometric series, the total of all round
-trips is finite only if each round trip loses a little energy.
-
-So the condition is: **the feedback factor must have size less than one.** Laird
-writes this as $-1 < a < 1$ and says "there will be only one coefficient that
-gives a stable filter, in the range: $-1 < a < 1$."
-
-The general statement, for a system with several feedback paths, is: **every
-runaway point must lie strictly inside the unit circle.** A point on the circle
-means perpetual oscillation (a perfect tuning fork, which real drums are not); a
-point outside means exponential growth, which in audio terms is a loud bang
-followed by silence.
-
-Laird uses the circle language for his rotation matrices in §5.2: "The stability
-of any matrix can be ensured by distributing the eigenvalues of its coefficients
-along the unit circle" (his word for what this course calls stretch factors). Note
+ (his word for what this course calls stretch factors). Note
 the subtle difference. For a lossless rotation he
 wants the points **on** the circle, because he wants zero loss. For a lossy
 filter he wants them **inside**. Both are deliberate choices, and knowing which
@@ -111,9 +87,8 @@ one you want is most of the design.
 $$H(z) = \frac{1+a}{1 + a z^{-1}}, \quad -1 < a < 0$$
 
 With $a$ negative, the gain is one at zero frequency and falls toward zero at the
-detail limit. It drains the treble. This is the viscous friction model of §4.1.4:
-"the higher frequencies lose energy at a greater rate than the lower
-frequencies". Laird cites Morse and Ingard for that physical fact.
+detail limit. It drains the treble. This is the viscous friction model of :
+.
 
 **The phase-only gate (all-pass).** Card:
 
@@ -121,8 +96,7 @@ $$H(z) = \frac{a + z^{-1}}{1 + a z^{-1}}, \quad -1 < a < 1$$
 
 Its gain is exactly one at every frequency, no matter what $a$ is. It only
 changes timing. That makes it perfect for one job: **making a delay that is not a
-whole number of samples.** Laird uses it for fractional delays (§3.3) and for
-tuning the rimguide lengths (§4.1.3).
+tuning the rimguide lengths .
 
 The name is accurate. All frequencies pass at full strength. Nothing is filtered
 out. Only the timing is altered.
@@ -140,7 +114,7 @@ Split the exponential with M2's Euler formula and take lengths:
 
 $$|H| = \frac{1+a}{\sqrt{1 + 2a\cos\omega + a^2}}$$
 
-This is Laird's equation F.35. It looks like a mess and is one line of algebra:
+ It looks like a mess and is one line of algebra:
 numerator is real so its length is itself; denominator is a complex number whose
 length is the square root of (real part squared plus imaginary part squared).
 
@@ -162,7 +136,7 @@ is the tool for fractional delays.*
 
 ### Designing a filter: work backwards from what you want
 
-Laird does not pick $a$ and see what happens. He decides what decay he wants and
+ He decides what decay he wants and
 *solves* for $a$. This is the part worth following closely, because it is how
 real audio design works.
 
@@ -189,7 +163,7 @@ Multiply out:
 
 $$(G^2 - 1)a^2 + 2(G^2\cos\omega - 1)a + (G^2 - 1) = 0$$
 
-his equation F.42. A quadratic in $a$, with first and last coefficients equal.
+his . A quadratic in $a$, with first and last coefficients equal.
 From M3's Q6, that symmetry means the two roots are reciprocals, so exactly one
 is inside the unit circle. **That is why there is always exactly one stable
 choice**, and it is a satisfying thing to understand rather than take on faith.
@@ -206,7 +180,7 @@ length you calculated. But the filter is not just a volume control: it also hold
 the signal back a little. So the loop is effectively *longer* than you built it,
 and it sings **flat**.
 
-Laird handles this in his equation 4.1.24 by solving for the number of whole
+1.24 by solving for the number of whole
 samples *after* knowing the filter's own delay:
 
 $$D = \tau(0) - D_{\text{treble drain}}, \qquad n = \text{largest whole number} \le D - 0.5$$
@@ -226,29 +200,26 @@ common source of pitch errors in physical modelling.
 
 ### The same problem, one dimension up: fractional delay
 
-The phase-only gate solves the "length must be a whole number" problem the same
+The phase-only gate solves the  problem the same
 way. Its delay, at low frequencies, is
 
 $$\text{delay} \approx \frac{1-a}{1+a}\ \text{samples}$$
 
-which is Laird's equation F.1 area (his appendix F.1.2 derives it from the phase
 of the card).
 
 So by choosing $a$ anywhere in $(-1, 1)$ you get any delay in $(0, \infty)$.
 Combined with one whole sample, that covers every possible length. This is how a
-waveguide of "any length" is built, and it is why §3.3 says "a first-order allpass
-filter is usually sufficient".
+waveguide of  is built, and it is why  says 
+.
 
-There is a catch Laird mentions in §3.4, worth knowing: **changing $a$ while the
 filter is running injects a click.** The filter holds internal state, and changing
 its coefficient suddenly makes that state inconsistent. His fix is a warm-up
-buffer of six samples, noting that after six samples "the transient caused by a
-coefficient change is audibly insignificant". That is a real practical constraint,
+buffer of six samples, noting that after six samples 
+. That is a real practical constraint,
 and it is why pitch bending on a physical model is harder than it sounds.
 
 ### Why two first-order filters are enough
 
-You might expect to need something more sophisticated. Laird uses first-order
 filters for everything, and the reason is worth stating: each one provides
 **exactly two knobs**, and he needs exactly two behaviours.
 
@@ -260,7 +231,7 @@ filters for everything, and the reason is worth stating: each one provides
 
 Higher-order filters would give more precise control but cost more arithmetic per
 sample. For a mesh with thousands of nodes running at 22 kHz, that matters. His
-§3.6 notes that filters can be "commuted" (moved around and combined) precisely to
+ notes that filters can be  (moved around and combined) precisely to
 keep the cost down.
 
 ---
@@ -333,7 +304,7 @@ $\;$
 
 **A6.** The loop is really $64 + 1.0237 = 65.024$ samples long, so it sings at
 $22050/65.024 = 339.11$ Hz instead of 344.53. That is 1.57 percent flat, which is
-about a quarter of a semitone: audible. This is Laird's equation 4.1.24 in
+about a quarter of a semitone: audible.1.24 in
 action, and it is why he solves for the length rather than assuming it.
 
 $\;$
@@ -352,14 +323,12 @@ quantitatively: pattern 1 decays at $-30$ dB/s, pattern 13 at $-2067$ dB/s.
 
 $\;$
 
-**Q8.** Why does Laird keep $a$ in the range where the fractional delay is
 between 0.5 and 1.5 samples?
 
 $\;$
 
 **A8.** Because outside that range the phase-only gate's delay becomes very
 frequency dependent: it holds different frequencies back by different amounts, and
-the waveform distorts. Laird states this in §3.4 as the condition
 $-0.5 < a < 0.3$, corresponding to $0.5 < D < 1.5$. By keeping the fractional
 part in that band and using whole samples for the rest, he keeps the gate close
 to an ideal delay.

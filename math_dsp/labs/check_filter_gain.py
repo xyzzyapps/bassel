@@ -1,4 +1,4 @@
-"""Verify the two first-order filters of Laird (2001), Appendix F.
+"""Verify the two first-order filters of the original (2001), .
 
 Checks, in order:
   * the all-pass filter has unity magnitude for every frequency,
@@ -39,7 +39,7 @@ def lowpass_response(coefficient: float, omega: np.ndarray) -> np.ndarray:
 
 
 def lowpass_gain_closed_form(coefficient: float, omega: float) -> float:
-    """Return |H| using the thesis closed form (equation F.35).
+    """Return |H| using the original closed form (equation F.35).
 
     Args:
         coefficient: filter coefficient a.

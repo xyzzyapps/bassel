@@ -1,7 +1,5 @@
 # M4. Changing several things at once
 
-**Thesis anchor:** appendix C.1 (the 1D derivation uses exactly these moves).
-
 ## Names you will meet
 
 - **Partial derivative**: the slot with respect to one input, others frozen.
@@ -13,7 +11,7 @@
 - **Small-angle linearisation**: replacing a curve with a straight line over a
   short distance.
 
-Plain words after this box: **slot**, "slot in $x$ holding $t$ still", and
+Plain words after this box: **slot**, , and
 **curviness**.
 
 ---
@@ -23,15 +21,15 @@ Plain words after this box: **slot**, "slot in $x$ holding $t$ still", and
 ### The problem
 
 A drumskin's height depends on two things: where you are on the skin, and what
-time it is. Write $y(x, t)$. You cannot ask "how fast is it changing" without
+time it is. Write $y(x, t)$. You cannot ask  without
 saying *changing with respect to what*. Changing with time is one question;
 changing with position is a different question. The **slot** answers both, one
 at a time.
 
-$$\frac{\partial y}{\partial t} \quad\text{is "the slot in time"}$$
-$$\frac{\partial y}{\partial x} \quad\text{is "the slot in space, holding time still"}$$
+$$\frac{\partial y}{\partial t} \quad\text{is }$$
+$$\frac{\partial y}{\partial x} \quad\text{is }$$
 
-The curly symbol is pronounced "partial" and it is a reminder that other inputs
+The curly symbol is pronounced  and it is a reminder that other inputs
 exist and are being frozen.
 
 ### Reading a slot holding others still
@@ -76,7 +74,6 @@ along the depth gives the total tendency to be pulled upward:
 
 $$\frac{\partial^2 y}{\partial x^2} + \frac{\partial^2 y}{\partial y^2}$$
 
-This sum is called the **Laplacian**, and Laird needs it in appendix C.2 (two
 dimensions) and C.3 (three dimensions, for the air inside the drum). In plain
 words: **total curviness summed over all directions**.
 
@@ -100,14 +97,11 @@ Do it twice (once more for the second slot) and you get
 $$\frac{\partial^2 y}{\partial t^2} = c^2 S''(x-ct) = c^2 \frac{\partial^2 y}{\partial x^2}$$
 
 which is the wave equation. Notice that nowhere did we use which shape $S$ is.
-**Any shape obeying that relation works, at speed $c$.** That is why Laird can
-say the wave equation "is obeyed regardless of the travelling wave shapes", and
+say the wave equation , and
 it is why the digital waveguide can carry arbitrary signals rather than only
 sines.
 
 ### Linearisation: turning a curve into a straight line
-
-Laird's appendix C.1 does this twice, so follow the moves.
 
 A stretched string under tension carries force along its own direction. If the
 string is tilted at angle $\theta$, the vertical component of the pull is
@@ -125,8 +119,7 @@ That second one is the crucial substitution: **the sine of the tilt is the
 slope**. It converts trigonometry into calculus, and it is valid to about one
 percent for tilts under eight degrees.
 
-Is that a cheat? It is a deliberate restriction of scope, and the thesis says so:
-"if small-amplitude waves are assumed". Loud drum hits genuinely break the
+. Loud drum hits genuinely break the
 assumption, which is one reason real drum modelling is hard. But for the
 purposes of getting the pitches and the decay right, small amplitude is fine.
 
@@ -144,7 +137,7 @@ neighbours, and a subtraction.
 
 That five-value combination is *literally what a waveguide mesh computes*. Each
 node adds its neighbours, doubles, and subtracts itself. When module 11 says the
-mesh "is equivalent to a finite difference scheme", this is the equivalence. The
+mesh , this is the equivalence. The
 mesh is not an approximation of the wave equation; it is the wave equation,
 discretised, in a particularly elegant form.
 
@@ -236,7 +229,7 @@ one further out. Concretely:
 $f''(x) \approx [f(x+h) - 2f(x) + f(x-h)]/h^2$, which uses exactly three
 values. Extending to two dimensions adds the other direction's two neighbours
 plus the middle, giving five distinct values. The middle one is used twice, hence
-the "add neighbours, subtract double the centre" shape of the mesh update.
+the  shape of the mesh update.
 
 ---
 
@@ -250,7 +243,6 @@ Confirm the chain rule result and the five-value form:
 
 The exact second slot of $\sin(3t)$ is $-9\sin(3t)$, so the expression
 `d2 + 9*f` should be zero. It prints a number around `2e-5`, which is the
-leftover tail of the three-value formula. That is the error Laird's mesh carries,
 and it is why his model is accurate to a few percent rather than exactly.
 
 Also worth checking the symmetry claim from Q6:

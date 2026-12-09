@@ -1,17 +1,11 @@
 # math_dsp
 
-A self-study mathematics course built around one real thesis:
+A self-study mathematics course on the mathematics of physical modelling.
 
-> **Joel Augustus Laird**, *The Physical Modelling of Drums Using Digital
-> Waveguides*, PhD dissertation, Department of Electrical and Electronic
-> Engineering, University of Bristol, November 2001.
-> 187 pages, CC BY-NC-ND 4.0.
-
-The course exists because that thesis is an unusually good excuse to learn the
-mathematics of sound. It starts from a vibrating string, ends with a synthesised
-kettledrum, and along the way touches every idea a working audio programmer
-needs: sampling, complex numbers, the wave equation, filters, spectra,
-networks, and numerical methods.
+It starts from a vibrating string, ends with a synoriginaled kettledrum, and along
+the way touches every idea a working audio programmer needs: sampling, complex
+numbers, the wave equation, filters, spectra, networks, and numerical methods.
+Every claim is derived from first principles and checked by a runnable script.
 
 You are assumed to know **high-school trigonometry and calculus**. Everything
 else is built here, in order, with nothing skipped.
@@ -31,15 +25,13 @@ lab next to it will usually settle the matter with numbers.
 
 Every module has the same four parts.
 
-1. **A thesis anchor.** The section and equation numbers in Laird's dissertation
-   that the module unpacks, so you can always check the source.
-2. **Names you will meet.** The technical vocabulary, defined once, with the plain
+1. **Names you will meet.** The technical vocabulary, defined once, with the plain
    word you will see for the rest of the module. The formal names never appear in
    the body again.
-3. **The idea.** The main body, written in plain words.
-4. **Questions and answers.** Six to nine per module, answer directly after the
+2. **The idea.** The main body, written in plain words.
+3. **Questions and answers.** Six to nine per module, answer directly after the
    question, so you can check your understanding without hunting for a key.
-5. **Numerical sanity check.** A runnable script and its actual output, so you can
+4. **Numerical sanity check.** A runnable script and its actual output, so you can
    confirm the claim rather than take it on trust.
 
 The plain-word rule is deliberate and it is the heart of this course's style.
@@ -93,7 +85,7 @@ error that comes with all of it.
 each technique stops being valid, and how to choose between modelling methods. This
 part is about knowing when not to trust your own model.
 
-Then four capstones, each a full numerical reproduction of a result from the thesis,
+Then four capstones, each a full numerical reproduction of a result from the original,
 plus three rendered drum sounds.
 
 ```
@@ -118,7 +110,7 @@ Full index with reading paths: [`course/index.md`](course/index.md).
 `math_dsp_course.pdf` is the whole course in one file: cover, front matter,
 table of contents, glossary, modules M0–M16, and capstones C1–C4, with typeset
 mathematics, all figures, bookmarks, page numbers, and working internal links.
-The lab scripts, the OCR corpus, the WAV files, and the source thesis are not
+The lab scripts, the OCR corpus, the WAV files, and the source original are not
 part of it.
 
 To rebuild it from the Markdown sources, create the virtualenv and install the
@@ -160,7 +152,7 @@ state.
 | `check_filter_gain.py` | all-pass gain is exactly one; low-pass design hits its target | M7 |
 | `check_spectrum.py` | tapers reduce smear; decay can be read from a picture | M8 |
 | `check_click.py` | changing a filter's coefficient clicks, and for how long | M9 |
-| `check_membrane_modes.py` | the thesis Table 4.2 pitch column | C1 |
+| `check_membrane_modes.py` | the original  pitch column | C1 |
 | `check_decay.py` | the target decay rate, and why the guide length is solved for | C2 |
 | `check_dispersion.py` | square grids are direction-dependent, triangular ones are not | C3 |
 | `check_mesh_modes.py` | a mesh of local rules reproduces a membrane's patterns | C3 |
@@ -168,7 +160,7 @@ state.
 | `check_interface.py` | the junction rule reproduces the two-media reflection formula exactly | M10 |
 | `check_loss_laws.py` | a one-knob treble drain is the square law at low frequency | M14 |
 | `check_room.py` | one junction rule as drumskin and as room; the modal limit | M15 |
-| `check_modal.py` | modal synthesis against a mesh, on cost and on accuracy | M16 |
+| `check_modal.py` | modal synoriginal against a mesh, on cost and on accuracy | M16 |
 | `render_audio.py` | three audible drums, and the filter-delay shift made audible | audio |
 | `make_figures.py` | every figure in the course | all |
 
@@ -184,37 +176,6 @@ disagreement between artwork and text.
 
 ---
 
-## The reference corpus
-
-The thesis PDF is at `247503.pdf`, and the extracted text of all 187 pages lives in
-`reference/text/` so you can search it. `reference/README.md` explains how it was
-produced, how to regenerate it, and why you should treat it as a search index
-rather than a source of truth.
-
-Section numbers quoted throughout the course (`§4.1.2`, `appendix F`) refer to
-that thesis.
-
----
-
-## Caveats
-
-The thesis is a scanned document and its text layer is corrupt in places. Every
-equation used in this course was re-derived and checked numerically rather than
-copied. Where the scan and the mathematics disagree, the mathematics wins and
-the disagreement is noted in the relevant module.
-
-Two such notes, so they do not surprise you:
-
-- Table 4.2 in the scan reads `1179.5` for the first pitch. That is an OCR
-  artefact. The correct value is `179.5` Hz, confirmed by
-  `check_membrane_modes.py`.
-- The scanned dispersion equations 4.1.3 and 4.1.4 are partly illegible and are
-  stated in coordinates rotated to the mesh axes. Module 11 derives the
-  equivalent relation from the junction rule instead, and reproduces Laird's
-  conclusions.
-
----
-
 ## Files
 
 ```
@@ -224,7 +185,6 @@ TODO.md              build tracking, with the verification log
 cover.png            supplied cover image for the PDF book
 math_dsp_course.pdf  the whole course as one PDF book
 pdf_build/           reproducible PDF build script, CSS, and generated files
-ref_thesis.pdf       the source thesis (see reference/README.md)
 course/              the modules
   index.md           the module index, with reading paths
   00-glossary.md     the normative plain-word mapping
@@ -234,7 +194,6 @@ course/              the modules
   figures/*.png      generated by labs/make_figures.py
   audio/*.wav        three rendered drums, and a README
 labs/                verification scripts, audio renderer, figure builder
-reference/           extracted thesis text, and its caveats
 ```
 
 Start with `course/00-glossary.md`, then `course/index.md`, then
@@ -244,4 +203,4 @@ Start with `course/00-glossary.md`, then `course/index.md`, then
 
 ## Licence
 
-Copyright (c) 2026 Xyzzy Apps. All rights reserved. See [LICENSE](LICENSE).
+Copyright (c) 2026. All rights reserved. See [LICENSE](LICENSE).

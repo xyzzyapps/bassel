@@ -1,4 +1,0 @@
-# The extracted thesis text is generated verbatim from a scanned PDF by
-# extract.py. Do not normalise its line endings: rewriting 187 generated files
-# on checkout produces churn for no benefit and obscures real diffs.
-reference/text/* -text

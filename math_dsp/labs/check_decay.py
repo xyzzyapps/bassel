@@ -1,16 +1,16 @@
-"""Verify the lossy-waveguide design rules of Laird (2001), section 4.1.4.
+"""Verify the lossy-waveguide design rules of the original (2001), section 4.1.4.
 
-The thesis puts a first-order low-pass element inside the waveguide loop and
+the original puts a first-order low-pass element inside the waveguide loop and
 tunes it so a chosen mode decays at a chosen rate in decibels per second.
-There is a trap in this design, and the thesis quietly steps around it: the
+There is a trap in this design, and the original quietly steps around it: the
 filter is not only a volume control, it also *delays*. So a loop whose
 physical length is L samples actually resonates at a lower pitch than
-1/(L samples). Laird handles this by solving for the guide length *after*
+1/(L samples). the original handles this by solving for the guide length *after*
 choosing the filter (equation 4.1.24). We reproduce both the naive mistake and
 the correct fix, so the reason for that equation is visible rather than
 asserted.
 
-Design chain, all from the thesis:
+Design chain, all from the original:
 
     L_a   loss per round trip   = L(w) / (round trips per second)   eq 4.1.19
     G     gain per round trip   = 10 ** (L_a / 20)                  eq 4.1.20
@@ -30,7 +30,7 @@ import numpy as np
 def lowpass_response(coefficient: float, omega: float) -> complex:
     """Return H(e^{j omega}) = (1 + a) / (1 + a e^{-j omega}).
 
-    This is Laird equation F.30.
+    This is the original equation F.30.
 
     Args:
         coefficient: filter coefficient a with |a| < 1.
@@ -59,7 +59,7 @@ def lowpass_delay(coefficient: float, omega: float) -> float:
 
 
 def coefficient_for_gain(gain: float, omega: float) -> float:
-    """Solve Laird equation 4.1.21 for the stable low-pass coefficient.
+    """Solve the original equation 4.1.21 for the stable low-pass coefficient.
 
     Args:
         gain: desired magnitude at ``omega``, with 0 < gain <= 1.

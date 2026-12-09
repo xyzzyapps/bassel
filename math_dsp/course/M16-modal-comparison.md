@@ -1,13 +1,10 @@
 # M16. Two ways to model an instrument
 
-**Thesis anchor:** §2.2.4 (modal synthesis), §2.2.5 (Modalys), and by contrast §2.2.8
-(digital waveguide). Laird's choice of method is a judgement, and this module examines it.
-
 **Depends on:** M6, M7, M10, M11, M14.
 
 ## Names you will meet
 
-- **Modal synthesis**: building a sound as a sum of decaying sinusoids at known partial
+- **Modal synoriginal**: building a sound as a sum of decaying sinusoids at known partial
   pitches.
 - **Eigenvalue problem**: finding the patterns a shape naturally has.
 - **Closed form**: an exact formula you can write down.
@@ -25,14 +22,14 @@ and **behaviour nobody programmed**.
 There are two ways to make a drum sound with a computer, and they bet on opposite things.
 
 **The modal bet.** Work out the drum's patterns and pitches on paper (module 6 does
-exactly this), then synthesise the sound as a sum of decaying sinusoids at those pitches.
+exactly this), then synoriginale the sound as a sum of decaying sinusoids at those pitches.
 Four lines of code. Exact. Fast.
 
 **The waveguide bet.** Do not work anything out on paper. Write down what one point does
 when pushed by its neighbours (module 10), run it a million times, and let the patterns
 appear.
 
-Laird takes the second bet, and he has to justify it, which is what §2.2 is for. This
+ This
 module takes the comparison seriously by building the same drum both ways.
 
 ### The modal method, in full
@@ -51,28 +48,27 @@ handful of sinusoids.
 
 This is the crux, and it is where the two diverge.
 
-**Modal synthesis needs the answers.** It needs $f_k$, $A_k$ and $\tau_k$ before it can
+**Modal synoriginal needs the answers.** It needs $f_k$, $A_k$ and $\tau_k$ before it can
 run. For a circular drumskin those come from module 6's drum-rim crossings, and a strike
 amplitude comes from evaluating the pattern's shape at the strike point. All closed-form.
 
 For a drumskin with a **bearing edge** — the angled rim that real drums have — there is no
 closed form. The shape is no longer a circle, so the patterns are no longer drum-rim
 crossings, and you would have to solve a pattern problem numerically before you could
-start synthesising. Laird's §4.2 spends an entire section on the bearing edge precisely
 because it is one of the things that makes a drum a drum.
 
 **A waveguide mesh needs only a rule.** It needs to know what one point does, and nothing
 else. Then the pitch of every pattern comes out of running it. Nobody has to know the
 answer in advance.
 
-That is the trade, stated plainly: **modal synthesis wants knowledge; a mesh wants
+That is the trade, stated plainly: **modal synoriginal wants knowledge; a mesh wants
 computation.**
 
 ### The cost, measured rather than asserted
 
 The lab counts operations, crudely but honestly.
 
-For six partials, modal synthesis needs about eighteen operations per sample: three per
+For six partials, modal synoriginal needs about eighteen operations per sample: three per
 sinusoid, for the envelope, the oscillation and the accumulate.
 
 For a mesh at the same pitch, the lab needs 1733 nodes, and each node does about eight
@@ -91,7 +87,7 @@ The lab produces a result worth sitting with, because it complicates the story.
 **On the fundamental, the mesh is right.** Within a couple of percent once the damping
 shift of module 7 is discounted. From a local rule it found the drum's pitch.
 
-**On the higher partials, the mesh is worse than modal synthesis, and the reason is
+**On the higher partials, the mesh is worse than modal synoriginal, and the reason is
 specific.** The mesh's boundary is a polygon, not a circle. A polygon reflects in a way
 that favours a few **diametral standing waves** — waves bouncing straight across the
 diameter — over the membrane's true partials.
@@ -100,7 +96,6 @@ The lab measures the evidence: the mesh's upper peaks are evenly spaced, about 3
 apart. The predicted spacing for a diametral round trip is 354 Hz. **The measured comb is
 the diameter, not the membrane.**
 
-This is exactly the defect Laird attacks in §4.1.3 with rimguides, and
 `check_rimguides.py` measures the improvement: mean pitch error falls from 3.11 percent to
 2.04 percent when stubs are attached.
 
@@ -114,22 +109,21 @@ Because real drums are not circles in the ways that matter.
 - **A bearing edge** makes the rim a cone, not a plane. No closed form.
 - **Two skins of different thickness** joined by a shell. No closed form.
 - **A mallet resting on the surface** changes the boundary as it presses. No closed form.
-- **Non-uniform tension**, which Laird lists in §8.4, makes the wave speed vary across
   the skin. No closed form.
 - **Coupling to the air inside** joins a 2D problem to a 3D one. No closed form.
 
-Every one of those is natural in a mesh and awkward or impossible in modal synthesis. And
+Every one of those is natural in a mesh and awkward or impossible in modal synoriginal. And
 every one of them is part of what makes a real drum sound like a real drum.
 
-**Laird's bet is that the interesting drums are the ones without closed forms.** That is
-the argument of the whole thesis, and it is not a claim that meshes are more accurate. It
+** That is
+the argument of the whole original, and it is not a claim that meshes are more accurate. It
 is a claim about which problems have answers.
 
 ### The lesson about methods
 
 Three things worth carrying away.
 
-**A method is a bet about what you know.** Modal synthesis assumes you can write the
+**A method is a bet about what you know.** Modal synoriginal assumes you can write the
 answer down. A mesh assumes you cannot but can afford to search. Neither assumption is
 universally right.
 
@@ -143,15 +137,14 @@ which is a question about your problem and not about the methods.
 
 ### A hybrid is the practical answer
 
-Real software does not choose one. It uses modal synthesis for the parts it can solve and
-sampling or meshes for the parts it cannot, and switches by register. Laird's §2.2 surveys
+Real software does not choose one. It uses modal synoriginal for the parts it can solve and
 five techniques because a working modeller needs a repertoire, not a favourite.
 
 ---
 
 ## Questions and answers
 
-**Q1.** Write modal synthesis in one line. What information does that line require?
+**Q1.** Write modal synoriginal in one line. What information does that line require?
 
 $\;$
 
@@ -168,7 +161,7 @@ and a fixed path length gives evenly spaced resonances. It matters because even 
 the signature of a one-dimensional path, not a two-dimensional membrane, so the mesh is
 producing the wrong kind of sound up there. It is the audible cost of a jagged edge.
 
-**Q3.** Why is modal synthesis unable to model a bearing edge?
+**Q3.** Why is modal synoriginal unable to model a bearing edge?
 
 $\;$
 
@@ -206,7 +199,7 @@ mesh's loop, so it delays every partial and lowers every pitch. `render_audio.py
 the same shift and shows the undamped pitch landing within one percent of prediction,
 which isolates the cause. It is the same trap capstone C2 documents, in a higher dimension.
 
-**Q7.** What does "emergent behaviour" mean here, and why is it both the mesh's strength
+**Q7.** What does  mean here, and why is it both the mesh's strength
 and its weakness?
 
 $\;$
@@ -214,15 +207,14 @@ $\;$
 **A7.** It means the output follows from the rule without being put in by hand. It is a
 strength because a rule you did not design the answer for can produce the right answer
 anyway, which is how the fundamental comes out correct. It is a weakness because it can
-also produce the wrong answer, which is how the diametral comb appears. Modal synthesis has
+also produce the wrong answer, which is how the diametral comb appears. Modal synoriginal has
 neither property: it gives exactly what you asked for and nothing else.
 
 **Q8.** If you were building a commercial drum plug-in, which would you use?
 
 $\;$
 
-**A8.** Probably a hybrid, and Laird's §2.2 survey is the reason the question is even
-answerable. Modal synthesis or sample layers for the body, where the pitches are known,
+answerable. Modal synoriginal or sample layers for the body, where the pitches are known,
 and a mesh or a nonlinear model for the attack and the mallet interaction, where they are
 not. The engineering choice follows from which parts of the sound have closed forms, which
 is a fact about drums rather than about software.
@@ -231,7 +223,7 @@ is a fact about drums rather than about software.
 
 $\;$
 
-**A9.** What they treat as given. Modal synthesis takes the spectrum as input, so it can
+**A9.** What they treat as given. Modal synoriginal takes the spectrum as input, so it can
 only produce spectra somebody already derived. A mesh takes a local rule as input, so it
 can produce behaviour nobody anticipated, including behaviour you did not want. That single
 difference explains the cost, the accuracy on circles, and the flexibility on everything
@@ -244,7 +236,7 @@ else.
 `labs/check_modal.py` builds the same drum both ways:
 
 ```
-Modal synthesis
+Modal synoriginal
    partials computed        6
    operations per sample    about 18 (three per partial)
    peaks in the output      [271.5 432.  579.5 622.5 719.5 791.5]

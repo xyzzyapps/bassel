@@ -1,6 +1,6 @@
 """Build a real 2D triangular waveguide mesh and listen for its modes.
 
-This is the capstone check for the whole course. Laird (2001) claims two
+This is the capstone check for the whole course. the original (2001) claims two
 things that are easy to state and hard to believe:
 
   1. A mesh of scattering junctions, each obeying a purely local balance law,
@@ -13,7 +13,7 @@ We test both at once. We build a hexagonal (triangular) mesh, clamp it to a
 circle, hit it with an impulse, take a spectrum, and compare the peaks we find
 against the prediction. Nothing is fitted; every number comes from geometry.
 
-The mesh update, for a junction with 6 neighbours, is Laird equation 3.7.5
+The mesh update, for a junction with 6 neighbours, is the original equation 3.7.5
 reduced to equal impedances:
 
     v_j(n+1) = (2/6) * sum over neighbours of v_i(n) - v_j(n-1)
@@ -136,7 +136,7 @@ def predicted_modes(
     """Return the lowest clamped-circle pattern frequencies in mesh units.
 
     A wave in this mesh travels at c0 = 1/sqrt(2) lattice steps per time step
-    (Laird equation E.40 for a 2D triangular mesh). A clamped circle supports a
+    (the original equation E.40 for a 2D triangular mesh). A clamped circle supports a
     pattern when its rim wavelength fits, which fixes the spatial frequency at
     k = j_mn / R. Therefore
 
@@ -228,7 +228,7 @@ def main() -> None:
     print("2. Dispersion. The errors are scattered around zero rather than one-sided,")
     print("   which is what the theory predicts: a grid wave runs slightly slow,")
     print("   and the shortfall worsens as wavelength shrinks toward lattice spacing.")
-    print("   Laird maps this in section 3.7.2 and mitigates it with rimguides.")
+    print("   the original maps this in section 3.7.2 and mitigates it with rimguides.")
     print()
     print("3. Selectivity. Patterns marked with near-zero strength are simply not")
     print("   excited by a strike at this point. Rings at a nodal line of a pattern")

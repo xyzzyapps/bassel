@@ -1,7 +1,7 @@
 """Model a room as a mesh, and find where the technique stops being a room.
 
 The same junction rule that models a drumskin models a room, because both obey the same
-wave equation. Laird notes this in section 3.7.3, listing room acoustics among the
+wave equation. the original notes this in section 3.7.3, listing room acoustics among the
 applications of waveguide meshes.
 
 The difference is the boundary. A drumskin's rim is clamped: waves reflect and stay. A
@@ -308,7 +308,7 @@ def main() -> None:
     print("What would make it a room")
     print()
     print("   1. Far more cells. Mesh cost rises with volume, so a real room at")
-    print("      audible wavelengths is out of reach on a desktop. This is why Laird's")
+    print("      audible wavelengths is out of reach on a desktop. This is why the original")
     print("      section 3.7.3 describes room modelling as promising, not solved.")
     print("   2. Frequency-dependent walls. Real walls absorb treble far more than")
     print("      bass, which is why a carpeted room sounds dull. That means a treble")
@@ -316,7 +316,7 @@ def main() -> None:
     print("   3. Three dimensions. A 2D room has a different mode density, so even")
     print("      the ratios differ from a real space.")
     print()
-    print("   The practical conclusion, and Laird's: meshes suit small spaces, and")
+    print("   The practical conclusion, and the original: meshes suit small spaces, and")
     print("   geometric methods suit large ones. Choosing the right tool is the skill.")
 
 

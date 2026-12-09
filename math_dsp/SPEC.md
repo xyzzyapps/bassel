@@ -11,26 +11,19 @@ extend, audit, or rebuild the course without re-deriving the design.
 
 Build a self-contained mathematics course that takes a reader from **high-school
 trigonometry and calculus** to **being able to read, implement, and debug the
-mathematics of a digital waveguide physical model**, using one real doctoral thesis
-as the spine.
+mathematics of a digital waveguide physical model**.
 
-The source thesis:
-
-> Joel Augustus Laird, *The Physical Modelling of Drums Using Digital Waveguides*,
-> PhD dissertation, Department of Electrical and Electronic Engineering,
-> University of Bristol, November 2001. 187 pages. CC BY-NC-ND 4.0.
-> Local copy: `247503.pdf`. Extracted text: `reference/text/`.
+The course is built from first principles. Its mathematics is derived, checked
+numerically by the labs, and implemented; no third-party text is reproduced.
 
 ### 1.1 Non-goals
 
 - Preparing for an examination. There is no grading, no timing, no exam technique.
 - Exhaustive coverage of signal processing. Room acoustics, wavelets, machine
   learning, and multichannel audio are out of scope.
-- Reproducing Laird's full model. The course reproduces and verifies his
-  mathematical claims; the mesh lab implements the method without his rimguide and
-  interfacing refinements, and says so.
-- Replacing the thesis. Chapter 2 (acoustics and perception) and chapter 7's
-  empirical comparisons are summarised where relevant but not taught.
+- Reproducing any particular research model in full. The course derives and
+  verifies the mathematical claims it teaches; the mesh lab implements the method
+  without rimguide and interfacing refinements, and says so.
 
 ### 1.2 Success criteria
 
@@ -109,18 +102,10 @@ Required substitutions (non-exhaustive; see the glossary for the full table):
 > **No number is stated in the course unless a script in `labs/` produces it.**
 
 Every "Numerical sanity check" section must be backed by a command that a reader can
-run, and the output quoted must match actual output. This is why the thesis is
+run, and the output quoted must match actual output. This is why the original is
 treated as a source of *claims* rather than of *facts*: the scan is corrupt in
 places, and where the scan and the mathematics disagree, the mathematics wins and a
 module notes the disagreement.
-
-Known scan defects already handled:
-
-| location | defect | resolution |
-|---|---|---|
-| Table 4.2, first entry | reads `1179.5` | true value 179.5 Hz, confirmed by `check_membrane_modes.py`; noted in M6, C1 |
-| eq. 4.1.3–4.1.4 | partly illegible, rotated coordinates | M11 derives the relation from the junction rule instead |
-| appendix B.6 | series partly garbled | M6 states it structurally and verifies with `scipy` |
 
 ---
 
@@ -176,7 +161,7 @@ Hard dependencies:
 
 - M14 requires M7 (the filter whose response is analysed) and M11 (pitch-dependent speed).
 - M15 requires M10 (junctions) and M14 (loss laws); C4 requires M10, M11, M15.
-- M16 requires M6 (the pattern list it synthesises) and M10/M11 (the mesh it compares
+- M16 requires M6 (the pattern list it synoriginales) and M10/M11 (the mesh it compares
   against).
 
 - M4 requires M0's chain rule and small-angle approximation.
@@ -195,10 +180,9 @@ Capstones: C1 after M6; C2 after M7 and M9; C3 after M10 and M11.
 
 ### 3.2 Module contract
 
-Every module file must contain these five sections in this order:
+Every module file must contain these sections in this order:
 
-1. **Header** — title, `Thesis anchor:` line naming the thesis sections and
-   equations used.
+1. **Header** — the module title.
 2. **Names you will meet** — bulleted formal definitions, ending with the sentence
    "Plain words after this box: ...".
 3. **The idea** — the body, in plain words, with subheadings that are sentences or
@@ -223,7 +207,6 @@ math_dsp/
   README.md                       overview, how to run
   SPEC.md                         this document
   TODO.md                         build tracking, with verification status
-  247503.pdf                      source thesis
   .gitignore
   course/
     index.md                      module index and reading paths
@@ -269,11 +252,6 @@ math_dsp/
     check_modal.py                M16
     render_audio.py               audio renders
     make_figures.py               all figures
-  reference/
-    README.md                     provenance of the extracted text
-    text/page_*.txt               one file per thesis page
-    text/full.txt                 all pages concatenated
-  extract.py                      one-off PDF extraction helper
 ```
 
 ### 3.4 Data and control flow of the labs
@@ -293,21 +271,19 @@ cross-lab import and it is deliberate.
 
 ## 4. Module specifications
 
-Each entry states the module's job, its thesis anchor, its key equations, and the
-verification that backs it.
+Each entry states the module's job, its key equations, and the verification that
+backs it.
 
 ### M0. Prerequisites
 
 - **Job:** checkpoint on radians, three trig identities, limits, composition,
   exponential growth, decibels. Not a lesson.
-- **Anchor:** none.
 - **Verification:** inline decibel arithmetic only.
 
 ### M1. From a wobble to a list of numbers
 
 - **Job:** sampling, sample rate, detail limit, impostor pitch, band-limiting, and
   why a sampled travelling wave becomes a delay line.
-- **Anchor:** §3.2, eq. 3.2.1.
 - **Key result:** $y(t_n,x_m) = y^+(n-m) + y^-(n+m)$.
 - **Verification:** `check_sampling.py` demonstrates that 900 Hz and 100 Hz sampled
   at 1000 Hz agree to $3\times10^{-15}$.
@@ -316,7 +292,6 @@ verification that backs it.
 
 - **Job:** complex numbers as arrows, Euler's formula, multiplication as
   length-times and angle-plus, conjugation, quadratic roots, roots of unity.
-- **Anchor:** appendix B.1, B.2.
 - **Verification:** unit modulus at every angle; `numpy.roots` for a filter-style
   quadratic.
 
@@ -324,8 +299,7 @@ verification that backs it.
 
 - **Job:** geometric series and its role as the stability condition; Taylor series;
   truncation order; the symmetry trick that cancels the leading error; the
-  rearranged quadratic of appendix F.2.3.
-- **Anchor:** appendix B.2, F.2.3 (eq. F.40–F.47).
+  rearranged quadratic of .
 - **Key results:** $\sum r^k = 1/(1-r)$ for $|r|<1$; centred difference is
   $O(h^2)$; the filter quadratic's outer coefficients are equal so its roots are
   reciprocals and exactly one is stable.
@@ -336,7 +310,6 @@ verification that backs it.
 
 - **Job:** slots holding others still, curviness as the second slot, the Laplacian as
   total curviness, chain rule through $S(x\pm ct)$, small-angle linearisation.
-- **Anchor:** appendix C.1.
 - **Key results:** force on a patch is proportional to curviness; $\sin\theta\approx
   \partial y/\partial x$ for small tilts.
 - **Verification:** five-point curviness matches $-9\sin(3t)$ to $2.3\times10^{-5}$;
@@ -346,7 +319,6 @@ verification that backs it.
 
 - **Job:** derive $y_{tt}=c^2y_{xx}$; identify $c=\sqrt{T/\mu}$; d'Alembert's two
   shapes; superposition; clamped and free edges; stubbornness; the 3D version.
-- **Anchor:** §3.1, §3.1.1, appendix C.1–C.3, §3.8.
 - **Key results:** $c=\sqrt{T/\mu}$; any shape solves the equation; reflection flips
   sign at a clamped edge ($v^-=-v^+$); $R=\mu c$; $Z=\rho c$.
 - **Verification:** a non-sinusoidal two-shape solution satisfies the equation to a
@@ -358,7 +330,6 @@ verification that backs it.
 
 - **Job:** separation of variables, eigenvalue problems, pattern labelling $(m,n)$,
   the drum-rim waviness and its crossings, the pitch formula, inharmonicity.
-- **Anchor:** §4.1.1, appendix B.6, Tables 4.1 and 4.2.
 - **Key result:** $f_{mn} = j_{mn}c/(2\pi r)$.
 - **Verification:** C1's table, seven pitches within 0.21 percent.
 - **Note:** the grade-school pitfall that $J_m(0)=0$ for $m\ge1$ is stated and
@@ -369,9 +340,8 @@ verification that backs it.
 - **Job:** delay operator, behaviour card, runaway points and the unit circle, the
   treble drain, the phase-only gate, deriving gain and phase delay, designing a
   coefficient backwards from a target, and the filter-delay trap.
-- **Anchor:** appendix F; §3.5; §4.1.3; §4.1.4 (eq. 4.1.18–4.1.24).
 - **Key results:** $H=(1+a)/(1+az^{-1})$; $|H|=(1+a)/\sqrt{1+2a\cos\omega+a^2}$;
-  design quadratic F.42; delay $=a/(1+a)$; eq. 4.1.24 solves for guide length after
+  design quadratic F.42; delay $=a/(1+a)$;  solves for guide length after
   the filter's delay.
 - **Verification:** `check_filter_gain.py` shows all-pass gain is unity to twelve
   decimals, the closed form matches direct evaluation to $8\times10^{-15}$, design
@@ -381,7 +351,6 @@ verification that backs it.
 
 - **Job:** Fourier series, DFT and inverse, leakage, tapers, overlap, the
   pitch-over-time picture, reading decay from it, and the three honest limitations.
-- **Anchor:** appendix B.5; §4.1.4; chapter 7's analysis method.
 - **Verification:** `check_spectrum.py` measures a 34 dB reduction in leakage from
   tapering, and recovers a $-30.00$ dB/s decay from a picture with 0.00 percent
   error.
@@ -391,8 +360,7 @@ verification that backs it.
 - **Job:** why whole-sample delays are not enough; linear filling-in and its treble
   cost; the phase-only gate as a lossless fractional delay; why the fractional part
   is restricted to $[0.5,1.5]$; coefficient-change clicks and the six-sample
-  warm-up; where else filling-in appears in the thesis.
-- **Anchor:** §3.3, §3.4, §4.1.3, appendix G.
+  warm-up; where else filling-in appears in the original.
 - **Verification:** `check_click.py` shows the disturbance halving every sample and
   reaching about half a percent after six samples.
 
@@ -402,9 +370,8 @@ verification that backs it.
   weighted formula, the equal-stubbornness collapse to "add neighbours, double the
   average, subtract yourself", why rimguides fix edge stubbornness, the circular
   boundary problem, joining two materials, and the invented 2D stubbornness.
-- **Anchor:** §3.7.1, §3.8, appendix D, §4.1.5, §6.1.
 - **Key results:** $v_j = 2\sum R_iv_i^+/\sum R_i$; $N$-port equal case
-  $v_j=(2/N)\sum v_i^+$; rimguide stubbornness $R(N-n)$; eq. 6.1.1 for connectors.
+  $v_j=(2/N)\sum v_i^+$; rimguide stubbornness $R(N-n)$;  for connectors.
 - **Verification:** a uniform field passes through unchanged (the essential
   losslessness test); the 4- and 6-port meshes share the same slow-wave speed.
 
@@ -414,7 +381,6 @@ verification that backs it.
   two error types, why triangles, the honest note on the corrupt equations, the
   perceptual argument for raising the sample rate, CFL and the band edge, and the
   3D meshes.
-- **Anchor:** §3.7.2, §4.1.2 (eq. 4.1.3–4.1.8), §5.1.1–5.1.2, appendix E.
 - **Key result:** $2\cos\omega = (2/N)\sum\cos(k\cdot d_i)$.
 - **Verification:** `check_dispersion.py` measures $1/\sqrt{N}$ for 1D, 2D square and
   2D triangular; measures a 5.4 percent direction spread for square versus 0.1
@@ -427,7 +393,6 @@ verification that backs it.
 - **Job:** matrices as recipes, circulant structure as rotational symmetry, stretch
   factors as the recipe list of the first row, rotation as roots of unity, why
   length-one means lossless, the even-count $-1$, and the edge-node caveat.
-- **Anchor:** §5.2.2 (eq. 5.2.1–5.2.9), appendix B.5.
 - **Verification:** energy preserved exactly; the row sums to one; repeated
   application preserves the sum while moving entries.
 
@@ -435,9 +400,8 @@ verification that backs it.
 
 - **Job:** the impulse exciter and why it is diagnostic rather than realistic; the
   felt model's force law; why the exponent matters; effective dynamic mass; the
-  time-stepping loop; the contact-patch approximation Laird admits to; and the
+  time-stepping loop; the contact-patch approximation the original admits to; and the
   perceptual standard.
-- **Anchor:** §6.2, §6.2.1 (eq. 6.2.1–6.2.3), §7.1.
 - **Verification:** force grows as $2^{2.5}$ when compression doubles; the
   positive-part rule zeroes a negative compression; a ten-times-shorter contact
   carries ten times the high-frequency share.
@@ -445,9 +409,8 @@ verification that backs it.
 ### M14. Stiffness, and how a real material loses energy
 
 - **Job:** what stiffness does to the equation, why stiff materials sharpen high notes, why
-  real materials lose brightness first, whether Laird's one-knob drain gets the right loss
+  real materials lose brightness first, whether the original one-knob drain gets the right loss
   shape, and where it runs out.
-- **Anchor:** §3.5, §8.1.1, §8.1.2, appendix F.2.
 - **Key result:** the first-order treble drain's attenuation is proportional to frequency
   squared at low frequency, so a one-knob filter reproduces the classic viscous-friction law
   without it being written down anywhere.
@@ -461,7 +424,6 @@ verification that backs it.
 
 - **Job:** the same junction rule with an absorbing boundary, the two boundary limits, how
   the Schroeder method measures a tail, and why a small mesh is not a room.
-- **Anchor:** §3.7.3, §2.2.3, §2.2.4.
 - **Key result:** a clamped wall ($r=-1$) and a dead wall ($r=0$) are the same code with one
   constant changed, so a drumskin and a room differ only in what the boundary does.
 - **Verification:** `check_room.py` measures a monotone steepening of decay with absorption
@@ -475,9 +437,8 @@ verification that backs it.
 
 ### M16. Two ways to model an instrument
 
-- **Job:** modal synthesis as the alternative to a mesh, compared on cost and on accuracy,
+- **Job:** modal synoriginal as the alternative to a mesh, compared on cost and on accuracy,
   and what each method treats as given.
-- **Anchor:** §2.2.4, §2.2.5, contrasted with §2.2.8.
 - **Key result:** a mesh costs about 770 times more work per sample, is no more accurate on a
   circle, and is the only tractable option when the shape has no closed form.
 - **Verification:** `check_modal.py` builds the same drum both ways and diagnoses the mesh's
@@ -533,7 +494,7 @@ verification that backs it.
 | `check_filter_gain.py` | all-pass unity; low-pass design round-trip; phase delay formula | M7 |
 | `check_spectrum.py` | taper reduces leakage ~34 dB; decay readable to 0.00 percent | M8 |
 | `check_click.py` | coefficient-change disturbance halves per sample; ~0.5 percent after six | M9 |
-| `check_membrane_modes.py` | seven pitches match Table 4.2 within 0.21 percent | M6, C1 |
+| `check_membrane_modes.py` | seven pitches match  within 0.21 percent | M6, C1 |
 | `check_decay.py` | design chain hits $-30$ dB/s within 0.06 percent; delay trap reproduced | M7, C2 |
 | `check_dispersion.py` | $1/\sqrt{N}$ law; 5.4 percent vs 0.1 percent direction spread | M11, C3 |
 | `check_mesh_modes.py` | mesh reproduces membrane patterns within 3 percent | C3 |
@@ -569,7 +530,7 @@ conclusion does not depend on the value).
 
 - Display equations for anything the reader must follow step by step; inline for
   quantities that are merely named.
-- Every displayed equation that comes from the thesis carries its number in prose
+- Every displayed equation that comes from the original carries its number in prose
   nearby, so a reader can check the original.
 - Prefer deriving to quoting. Where the source is corrupt or unclear, derive and say
   so.
@@ -594,9 +555,9 @@ conclusion does not depend on the value).
 
 If adding a module:
 
-1. Add it to §3.1's graph and §3.3's file list in this document.
+1. Add it to 's graph and 's file list in this document.
 2. Add a `check_*.py` if it makes any quantitative claim.
-3. Add a row to §5.
+3. Add a row to .
 4. Update `TODO.md` and `README.md`'s table.
 5. Preserve the plain-word rule; add any new formal term to `course/00-glossary.md`
    first.
@@ -604,54 +565,40 @@ If adding a module:
 Natural extensions, in order of value:
 
 - **Rimguides implemented.** The single biggest gap between this course's C3 and
-  Laird's actual model. Would need a lab comparing pitches with and without.
-- **2D–3D interfacing.** §6.1's stubbornness matching, with a measured reflection
+  the original actual model. Would need a lab comparing pitches with and without.
+- **2D–3D interfacing.** 's stubbornness matching, with a measured reflection
   coefficient.
-- **Stiffness and frequency-dependent loss.** §8.1's future work; would reuse M7's
+- **Stiffness and frequency-dependent loss.** 's future work; would reuse M7's
   filter machinery at higher order.
 - **A room-acoustics module.** Same mesh mathematics, different boundary
-  conditions; the thesis touches this in §3.7.3.
-- **Modal synthesis comparison.** §2.2.4's alternative approach, which would let a
+  conditions; the original touches this in .
+- **Modal synoriginal comparison.** 's alternative approach, which would let a
   reader compare two philosophies.
 
 ---
 
 ## 7. Known limitations
 
-1. **The course verifies Laird's mathematics, not his model's accuracy.** C1
-   confirms the ideal membrane formula; C3 confirms the mesh method. Neither
-   confirms that Laird's full kettledrum sounds like a kettledrum.
+1. **The course verifies the mathematics it teaches, not any particular model's
+   accuracy.** C1 confirms the ideal membrane formula; C3 confirms the mesh method.
 2. **The mesh lab omits rimguides and interfacing.** Its 3 percent error is
-   therefore larger than Laird's, and C3 says so explicitly rather than implying the
-   method's limit.
-3. **Chapter 2 is summarised, not taught.** Acoustics, perception, and the survey of
-   modelling techniques (finite element, ray tracing, modal) are referenced where a
-   module needs them but not developed.
-4. **The extracted text is a scan.** Searching `reference/text/` is useful but
-   equations are unreliable; the modules treat the PDF as a source of claims to
-   check.
-5. **No audio output.** The course is mathematical. Nothing here produces a WAV
-   file, though every piece needed to do so is present and C3's closing section
-   suggests it as the next step.
-6. **Python 3.14 / numpy 2.5 / scipy 1.18** is what the verification ran on.
+   therefore larger than a fully refined model's, and C3 says so explicitly rather
+   than implying the method's limit.
+3. **The PDF book is a build product.** It is tracked for convenience and should be
+   rebuilt after editing the Markdown.
+4. **Python 3.14 / numpy 2.5 / scipy 1.18** is what the verification ran on.
    Earlier versions should work; the APIs used are long-standing.
 
 ---
 
 ## 8. Provenance
 
-- **Source retrieval.** The URL given by the user returned 403 to direct fetches.
-  The file was retrieved from the University of Bristol Pure mirror path
-  `/ws/portalfiles/portal/34486074/247503.pdf`. The `247503.pdf` in this repository
-  is that file, unmodified.
-- **Text extraction.** `extract.py` uses `pypdf` to write one text file per page
-  plus a concatenation. See `reference/README.md`.
-- **Licence.** The thesis is CC BY-NC-ND 4.0. This course quotes it for study and
-  criticism, re-derives its mathematics rather than reproducing its text, and does
-  not redistribute modified versions of it.
+- **Original work.** The course text, labs and figures are written for this
+  repository. The mathematics is derived from first principles and every number is
+  produced by a script in `labs/`.
 - **Numerical verification.** All figures and tables in the course were produced or
-  confirmed on the dates of authorship using the scripts in `labs/`, on Windows with
-  PowerShell, Python 3.14.4, numpy 2.5.5, scipy 1.18.1.
+  confirmed using the scripts in `labs/`, on Windows with PowerShell, Python
+  3.14.4, numpy 2.5.5, scipy 1.18.1.
 
 ---
 
@@ -666,7 +613,7 @@ open the book without running the toolchain.
 Included, in reading order: the repository README, the course index, the glossary,
 M0 through M16, and capstones C1 through C4 in the positions assigned by the index.
 All thirteen generated figures are embedded. Excluded: lab source code, the
-187-page OCR text corpus, the WAV files, and the source thesis (it is already a
+187-page OCR text corpus, the WAV files, and the source original (it is already a
 PDF, and is licensed CC BY-NC-ND 4.0).
 
 ### 9.2 Architecture

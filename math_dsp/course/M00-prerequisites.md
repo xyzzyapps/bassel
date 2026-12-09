@@ -22,7 +22,7 @@ The five things on this page, in formal language:
   proportion per unit time.
 
 Plain words used after this box: **angle in radians**, **sum**, **leftover tail**,
-**pulling one thing into another**, and "loses a fixed fraction per step".
+**pulling one thing into another**, and .
 
 ---
 
@@ -64,7 +64,7 @@ $(\cos\theta, \sin\theta)$, and its distance from the centre is one.
 $$\sin(a \pm b) = \sin a\cos b \pm \cos a\sin b$$
 $$\cos(a \pm b) = \cos a\cos b \mp \sin a\sin b$$
 
-These are how two waves combine. Every "two waves add up" result in the course
+These are how two waves combine. Every  result in the course
 comes from these two lines.
 
 $$\sin\theta \approx \theta \quad\text{and}\quad \cos\theta \approx 1 - \tfrac{1}{2}\theta^2 \quad\text{for small } \theta$$
@@ -102,8 +102,8 @@ straight one over a very short distance.
 $f(g(x)) = \sin(x^2)$.
 
 The reason it matters: the wave equation's solution is built from a shape that
-gets fed a moving argument. Write a shape $S(u)$, meaning "the height of this
-shape at position $u$ along it". Then a wave travelling right at speed $c$ is
+gets fed a moving argument. Write a shape $S(u)$, meaning 
+. Then a wave travelling right at speed $c$ is
 
 $$y(x,t) = S(x - ct)$$
 
@@ -127,7 +127,7 @@ Decibels measure this on a compressed scale:
 $$\text{level in dB} = 20 \log_{10}\left(\frac{A}{A_0}\right)$$
 
 So a ratio of 0.99 is $20\log_{10} 0.99 = -0.0873$ dB. A ratio of 0.5 is
-$-6.02$ dB, which is why people say "half the amplitude is minus six dB".
+$-6.02$ dB, which is why people say .
 
 Two facts you will use constantly:
 

@@ -1,8 +1,5 @@
 # M3. Series, and the leftover tail
 
-**Thesis anchor:** appendix B.2 (quadratic solution), appendix F.2.3 (the long
-quadratic rearrangement in equations F.40 to F.47).
-
 ## Names you will meet
 
 - **Series**: a sum of many terms, usually infinitely many.
@@ -13,10 +10,10 @@ quadratic rearrangement in equations F.40 to F.47).
 - **Truncation error**: what you lose by stopping a series early.
 - **Remainder**: the leftover tail you did not keep.
 - **Order of an approximation**: how fast the leftover tail shrinks. Written
-  $O(h^2)$ and spoken "on the order of $h$-squared".
+  $O(h^2)$ and spoken .
 
-Plain words after this box: **sum**, **leftover tail**, and "how fast the
-leftover tail shrinks".
+Plain words after this box: **sum**, **leftover tail**, and 
+.
 
 ---
 
@@ -27,13 +24,13 @@ leftover tail shrinks".
 Three places in this course need series, and each would be blocked without them.
 
 1. **Turning a curve into a straight line.** Over a very short distance a curved
-   string looks straight. The Taylor series makes "very short" precise, and that
+   string looks straight. The Taylor series makes  precise, and that
    is how the wave equation is derived in module 5.
 2. **Working out how accurate a grid model is.** A finite difference replaces a
    slot (a rate of change) with a difference of neighbouring values. The Taylor
    series says exactly how much error that substitution introduces. That is
-   module 11, and it is where the phrase "grid error" comes from.
-3. **Designing a filter coefficient.** Laird's equation F.42 to F.47 is a
+   module 11, and it is where the phrase  comes from.
+3. **Designing a filter coefficient.47 is a
    quadratic rearranged step by step. It looks intimidating and is nothing more
    than collecting terms. Module 7 walks it.
 
@@ -52,8 +49,7 @@ factor is below one, the sum of all the round trips is finite, and the filter is
 safe. If it is at or above one, the round trips add up forever and the model
 explodes.
 
-Laird states the condition for his filters as $-1 < a < 1$ (appendix F.2.3, and
-again in §4.1.3). That is the geometric series condition in disguise: the
+again in ). That is the geometric series condition in disguise: the
 filter's feedback coefficient must be smaller than one.
 
 ### Deriving it once, so you own it
@@ -98,8 +94,8 @@ Rather than computing it, we describe how big it is. Write
 
 $$f(x_0 + h) = f(x_0) + h f'(x_0) + O(h^2)$$
 
-The $O(h^2)$ means "plus a leftover whose size is comparable to $h^2$, and
-smaller if $h$ is smaller". If $h = 0.01$, then $h^2 = 0.0001$, a hundred times
+The $O(h^2)$ means 
+. If $h = 0.01$, then $h^2 = 0.0001$, a hundred times
 smaller. That is the sense in which the approximation is good.
 
 **The important skill is reading the order.** Bigger power means the leftover
@@ -120,13 +116,13 @@ and the $h^2$ terms cancel. Divide by $2h$:
 $$f'(x) \approx \frac{f(x+h) - f(x-h)}{2h}, \quad\text{leftover } O(h^2)$$
 
 Notice what happened. The even-order terms cancelled because they appear with
-the same sign in both expansions. This "the error cancels by symmetry" trick
+the same sign in both expansions. This  trick
 appears throughout numerical work and is worth recognising: whenever you see a
 symmetric formula, suspect that something cancelled.
 
 ### The quadratic, collected carefully
 
-Laird's equations F.40 to F.47 rearrange a quadratic to solve for a filter
+47 rearrange a quadratic to solve for a filter
 coefficient. The wall of algebra looks alarming. Here is what it actually is:
 
 Start from $G^2 (1 + 2a\cos\omega + a^2) = 1 + 2a + a^2$ (his F.40). Collect
@@ -139,7 +135,7 @@ discriminant by factoring, and you reach his F.47. Every line between is
 collecting terms and factoring, no cleverness required.
 
 The reason it is worth doing once by hand is that the same shape recurs: filter
-design always ends as "solve a quadratic, keep the stable root". Capstone C2
+design always ends as . Capstone C2
 does exactly this and checks it numerically.
 
 ---
@@ -163,7 +159,7 @@ $\;$
 **A2.** The total of all round trips is $1/(1 - 0.99) = 100$ times the first
 one. So an impulse decays away but the *total energy* that passes is a hundred
 times one impulse. With gain 1.0 the total is infinite, which is why exactly 1.0
-is the boundary between "safe" and "runs forever".
+is the boundary between  and .
 
 $\;$
 
@@ -203,7 +199,6 @@ $O(h^2)$. Confirmed.
 
 $\;$
 
-**Q6.** In Laird's filter quadratic, why are the first and last coefficients
 equal?
 
 $\;$
@@ -212,51 +207,16 @@ $\;$
 $(G^2-1)/(G^2-1) = 1$. So the roots are a reciprocal pair: if one is $a$, the
 other is $1/a$. Exactly one of them has size below one (unless both are exactly
 one, the degenerate case). That is *why* there is always exactly one stable
-choice, and why Laird can say "there will be only one coefficient that gives a
-stable filter". The stability is not luck; it falls out of the symmetry of the
-quadratic.
-
-$\;$
-
-**Q7.** A model's spatial error goes as $O(h^2)$ with $h = 1/50$. How much does
-the error change if you double the resolution to $h = 1/100$?
-
-$\;$
-
-**A7.** It falls by a factor of four, since $(1/100)^2$ is a quarter of
-$(1/50)^2$. This is the practical meaning of the order: doubling resolution
-quartering the error is the signature of a second-order method. Module 11 uses
-this to explain why Laird's mesh gives about three percent accuracy rather than
-thirty.
-
----
-
-## Numerical sanity check
-
-Check the geometric series and the truncated sine against reality:
+stable filter
 
 ```powershell
 .\.venv\Scripts\python.exe -c "print(sum(0.5**k for k in range(60)))"
 ```
 
-Prints `2.0` to the last digit your machine carries.
-
 ```powershell
 .\.venv\Scripts\python.exe -c "import math; t=0.1; print(t-t**3/6, math.sin(t), abs(math.sin(t)-(t-t**3/6)))"
 ```
 
-Prints `0.09983333333333333 0.09983341664682815 8.33e-08`. The two-term series is
-wrong by eight parts in a hundred million. That is the leftover tail, measured.
-
-For the reciprocal-roots claim in Q6:
-
 ```powershell
 .\.venv\Scripts\python.exe -c "import numpy as np; G=0.99; w=0.1; q=[G*G-1, 2*(G*G*np.cos(w)-1), G*G-1]; r=np.roots(q); print(r, r[0]*r[1])"
 ```
-
-The product prints as `1.0`, confirming the roots are reciprocals and that only
-one can be inside the unit circle.
-
----
-
-Next: [M4. Changing several things at once](M04-multivariable.md)

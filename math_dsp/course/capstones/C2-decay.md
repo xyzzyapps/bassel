@@ -2,12 +2,9 @@
 
 **Depends on:** M3, M7, M9.
 **Script:** `labs/check_decay.py`
-**Thesis anchor:** §4.1.4, equations 4.1.18 to 4.1.24.
-
 ## What you are doing
 
 Choose a decay rate: $-30$ dB per second. Build a loop that achieves it. Measure
-it. Discover a trap you would otherwise hit, and understand why the thesis has an
 extra equation to deal with it.
 
 This capstone is about **design**, not analysis. You decide a behaviour, work
@@ -19,9 +16,9 @@ backwards to numbers, and check that the numbers deliver.
 
 | quantity | value | where it comes from |
 |---|---|---|
-| sample rate | 22,050 Hz | thesis §4.1.4 |
+| sample rate | 22,050 Hz | original  |
 | wanted pitch | 344.53 Hz | a 64-sample loop round trip |
-| wanted decay | $-30$ dB/s | thesis §4.1.4 |
+| wanted decay | $-30$ dB/s | original  |
 
 The pitch is not arbitrary: a loop of $L$ samples sings at $f_s/L$, and
 $22050/64 = 344.53$.
@@ -35,7 +32,7 @@ over that second, it must lose
 
 $$\frac{-30}{344.53} = -0.0871\ \text{dB per round trip}$$
 
-which is Laird's equation 4.1.19 in different notation. (He writes the loss
+1.19 in different notation. (He writes the loss
 per radian and divides by $2\pi$; the logic is the same.)
 
 Convert to a gain using M0's decibel rule:
@@ -55,7 +52,7 @@ $$\frac{(1+a)^2}{1 + 2a\cos\omega + a^2} = G^2$$
 
 with $\omega = 2\pi \times 344.53/22050 = 0.098175$ radians.
 
-Multiply out, collect, and you get his equation F.42:
+Multiply out, collect, and you get his :
 
 $$(G^2-1)a^2 + 2(G^2\cos\omega - 1)a + (G^2-1) = 0$$
 
@@ -99,7 +96,6 @@ a feedback loop changes both gain and timing, and you must account for both.**
 
 ## Step 4: the fix
 
-Solve for the guide length *after* knowing the filter's delay. Laird's equation
 4.1.24:
 
 $$n = \text{largest whole number} \le \tau(0) - D_{\text{treble drain}} - 0.5$$
@@ -173,7 +169,6 @@ uniform decay would sound like an organ pipe, not a drum. And notice: this order
 was not designed in. It came free, because the treble drain's gain falls with
 frequency, which is what a physical filter does.
 
-This is a good moment to appreciate why Laird's choice of a one-knob filter is
 sound engineering. He sets one decay rate and gets the whole frequency ordering as
 a consequence of the filter's shape. A more flexible filter would give more
 control and cost more arithmetic, and the ordering would not be automatic.
@@ -230,13 +225,12 @@ suspect component and see whether the symptom persists.**
 
 $\;$
 
-**Q5.** Why does Laird put the loss filter in the rimguides rather than inside the
 mesh?
 
 $\;$
 
-**A5.** He says it directly: putting it inside the mesh "would make the calculation
-of the dispersion error unwieldy". The dispersion analysis of M11 assumes a clean
+**A5.** He says it directly: putting it inside the mesh 
+. The dispersion analysis of M11 assumes a clean
 junction rule; adding a filter to every node would complicate the relation beyond
 usefulness. Putting it at the boundary keeps the mesh mathematically tractable and
 costs almost nothing, since there are far fewer edge nodes than interior ones.
@@ -259,7 +253,7 @@ the rate itself.
 
 Three transferable skills, beyond the arithmetic.
 
-**Work backwards from behaviour.** You started with "this should fade in a second"
+**Work backwards from behaviour.** You started with 
 and ended with a specific coefficient. Design flows that direction, not from
 parameters to behaviour.
 

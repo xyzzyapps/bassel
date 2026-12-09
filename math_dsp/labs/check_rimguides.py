@@ -1,6 +1,6 @@
 """Implement rimguides in wave variables and measure their effect on pitch.
 
-Laird (2001) section 4.1.3 solves a problem capstone C3 side-steps: a triangular
+the original (2001) section 4.1.3 solves a problem capstone C3 side-steps: a triangular
 mesh cannot be a circle, so its boundary is a jagged polygon and every pattern sits
 at a pitch the pure-geometry formula does not predict. His fix is the **rimguide**:
 a short stub at each edge node, sized to make up the distance from that node out to
@@ -11,11 +11,11 @@ Why wave variables rather than a velocity recursion. A first attempt at this lab
 added the stub as an extra delayed term inside the second-order velocity recursion.
 The self-check below caught that it diverges for any stub longer than one sample:
 the extra feedback path breaks a numerical stability limit. So this lab uses the
-formulation Laird uses, where each port carries an explicit outgoing wave and the
+formulation the original uses, where each port carries an explicit outgoing wave and the
 junction is a weighted average. That formulation is stable by construction, because
 every junction is a passive average, and passivity is checked directly in step 2.
 
-Junction rules, Laird equations 3.7.5 and 3.7.6:
+Junction rules, the original equations 3.7.5 and 3.7.6:
 
     v_j       = 2 * sum(R_i p_i^+) / sum(R_i)
     p_i^-     = v_j - p_i^+
@@ -133,7 +133,7 @@ def build(radius: float, stub_gain: float) -> dict:
                     break
 
     neighbour_count = (table >= 0).sum(axis=1)
-    # Stubbornness of the stub is whatever is missing to make six: Laird's R(N-n)
+    # Stubbornness of the stub is whatever is missing to make six: the original R(N-n)
     # with R = 1 and N = 6.
     stub_stubbornness = (PORTS - neighbour_count).astype(float)
 
@@ -467,7 +467,7 @@ def main() -> None:
     print(f"   change                            {stubbed - base:+.2f} points")
     print()
     if stubbed < base - 0.3:
-        print("   Stubs sized to the true circle reduce the error, as Laird's")
+        print("   Stubs sized to the true circle reduce the error, as the original")
         print("   section 4.1.3 predicts. Each stub lengthens the path from its node")
         print("   out to the circle, so the round trip that sets the pitch comes")
         print("   closer to the ideal.")
@@ -484,7 +484,7 @@ def main() -> None:
     print()
     print("   The residual is not zero in any case, and cannot be. A stub is one")
     print("   fixed length, but a true circle needs a delay that varies with pitch,")
-    print("   because the mesh's own wave speed varies with pitch. Laird says a")
+    print("   because the mesh's own wave speed varies with pitch. the original says a")
     print("   truly circular boundary 'is not possible' and treats his stubs as the")
     print("   best available approximation, not an exact fix.")
 

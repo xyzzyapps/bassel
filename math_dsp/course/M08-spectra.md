@@ -1,8 +1,5 @@
 # M8. The ingredient list
 
-**Thesis anchor:** appendix B.5 (discrete transforms); §4.1.4 and chapter 7 (the
-analysis method, waterfall plots, Hanning taper, 50 percent overlap).
-
 ## Names you will meet
 
 - **Fourier series**: writing a repeating shape as a sum of sines and cosines.
@@ -29,7 +26,7 @@ form: **any repeating wobble at all can be built by adding up pure sine waves at
 whole-number multiples of a base pitch.** One sine for the base, one for twice,
 one for three times, and so on, each with its own loudness.
 
-Laird's thesis runs on this. A drum's sound is a pile of pure tones (its
+ A drum's sound is a pile of pure tones (its
 patterns, from M6). To check a model against reality, you compare the piles. The
 tool that separates a pile into its members is the **recipe finder**, and its
 output is the **ingredient list**.
@@ -46,8 +43,6 @@ For a finite list of $N$ samples $x[n]$, the ingredient list is
 
 $$X[k] = \sum_{n=0}^{N-1} x[n]\, e^{-j 2\pi k n/N}$$
 
-Laird writes the same thing with an index shift in appendix B.5, equation B.1:
-
 $$X(k) = \sum_{n=1}^{N} x(n)\exp\!\left[\frac{-j2\pi(k-1)(n-1)}{N}\right]$$
 
 Read it structurally:
@@ -62,7 +57,7 @@ whole mechanism: **agreement adds, disagreement cancels.**
 
 ### The funny zero at the start of the list
 
-A real signal has no "minus one" frequency, so its ingredient list comes out
+A real signal has no  frequency, so its ingredient list comes out
 symmetric: entry $k$ and entry $N-k$ are mirror images. People usually read only
 the first half, because the second half carries no new information. That is why
 the detail limit of M1 appears here too: the first half of the list covers zero to
@@ -75,7 +70,7 @@ way, divided by the count:
 
 $$x[n] = \frac{1}{N}\sum_{k=0}^{N-1} X[k]\,e^{+j2\pi k n/N}$$
 
-his equation B.2. So the round trip loses nothing. Nothing is approximated; the
+his . So the round trip loses nothing. Nothing is approximated; the
 list and the wobble are the same information in two costumes.
 
 That is worth pausing on. Chopping a signal into an ingredient list is not
@@ -85,11 +80,11 @@ next section.
 ### The problem with cutting
 
 You cannot analyse an infinite signal, so you take a block: say 1024 samples.
-That means you have implicitly said "the signal repeats every 1024 samples", which
+That means you have implicitly said , which
 it does not.
 
 Where the block starts and stops, the signal usually jumps from something to
-something else. That jump is not in the original sound; you created it. And a
+something else. And a
 jump, as M1 explains, is made of very high frequencies. So your ingredient list
 now contains high-frequency rubbish that is entirely your own doing.
 
@@ -107,82 +102,9 @@ That hump is a **taper**. The commonest is the Hanning taper:
 $$w[n] = \frac{1}{2}\left(1 - \cos\frac{2\pi n}{N-1}\right)$$
 
 which rises smoothly from zero at the start, to one in the middle, back to zero.
-Laird uses exactly this: "performing a Fourier analysis of 2048 points with Hanning
-window and 50% overlap."
+window and 50% overlap.
 
-Why 50 percent overlap? Because the taper throws away information at its edges: it
-multiplies by nearly zero there, so those samples hardly contribute. If you only
-analyse non-overlapping blocks, the edge samples are effectively lost. By
-analysing blocks that overlap by half, every sample gets a fair hearing in at
-least one block's middle.
-
-The cost is real: you do twice as many analyses. The benefit is a clean
-pitch-over-time picture. The lab measures the improvement and finds roughly 34 dB
-less smear.
-
-![Taper, leakage, and decay](figures/m8-taper.png)
-
-*Left: the taper is a smooth hump that reaches zero at both ends. Middle: the
-ingredient list around a tone that does not fit its block. Without a taper (red)
-the energy smears far to either side; with one (blue) the skirt collapses by
-about 34 dB. Right: a decaying tone plotted on a decibel scale is a straight
-line, and its slope is the decay rate.*
-
-### The trade-off you cannot avoid
-
-Tapering is not free. A wide block gives fine frequency resolution but coarse
-time resolution; a narrow block gives the reverse. This is not a limitation of any
-particular method; it is fundamental. You cannot know exactly when something
-happened and exactly what pitch it was, to unlimited precision, at the same time.
-
-The practical rule: **choose the block length to match the feature you care
-about.** Laird wants to watch a mode's *level* over time and does not need
-fine detail in pitch, so 2048 samples (about 93 ms at 22 kHz) is a sensible
-compromise: it resolves pitches about 11 Hz apart, which is plenty for a drum
-whose patterns are tens of Hz apart.
-
-### The pitch-over-time picture, and reading decay from it
-
-Do the analysis on a sliding block: analyse samples 0 to 2047, then 1024 to 3071,
-then 2048 to 4095, and so on. Stack the results side by side and you have a
-picture with time across and pitch up, with brightness showing loudness.
-
-Laird calls this a waterfall plot (§4.1.4) and uses it to demonstrate three
-things at once:
-
-- which patterns are present;
-- that high patterns fade before low ones, showing the treble drain works;
-- the actual decay rate, which he reads off and compares with the design target.
-
-**Reading a decay rate.** Pick one pattern. Follow its brightness down the page. If
-it starts at 0 dB and reaches $-30$ dB after one second, the decay is
-$-30$ dB/s. That is the measurement, and it is how Laird verifies his equation
-4.1.19 arithmetic.
-
-In numbers: amplitude falls as $10^{-t/\tau}$ for some time constant $\tau$, so on
-a decibel plot it is a straight line, and the slope *is* the decay rate. Fitting a
-straight line to the log of the brightness is exactly what the lab does, and it
-recovers $-30.00$ dB/s from a signal built with $-30$ dB/s.
-
-### What the ingredient list cannot tell you
-
-Three honest limitations, worth knowing before you trust a picture.
-
-**Phase is invisible.** The ingredient list has a phase for every entry, but
-almost all plots show only the size. Two sounds with identical size lists and
-different phases sound different (this is why a transient and a steady tone can
-have the same spectrum) but look the same on a magnitude plot.
-
-**It assumes things that are not true.** The listing assumes the signal repeats at
-the block boundary. If it does not, the list is an approximation, which is why the
-taper exists.
-
-**It cannot distinguish a genuine tone from a ringing artefact.** A sharp transient
-produces broad energy across many entries, which looks a lot like a broad
-resonance. Telling them apart needs the pitch-over-time picture: a resonance stays
-at its pitch while fading; a transient's energy is everywhere and fades quickly.
-Laird runs into exactly this in §4.1.4, noting "a faint high frequency ring
-throughout the sample" and wondering whether it was a coding mistake.
+ and wondering whether it was a coding mistake.
 
 ---
 
@@ -219,8 +141,6 @@ $\;$
 taper removes the jump by fading the signal to zero before the edge arrives.
 
 $\;$
-
-**Q4.** Why does Laird use 50 percent overlap rather than 0 percent?
 
 $\;$
 
@@ -271,7 +191,7 @@ $\;$
 
 $\;$
 
-**A8.** Because a real signal has no separate "negative frequency" content, so
+**A8.** Because a real signal has no separate  content, so
 entry $k$ and entry $N-k$ must be mirror images. Only $N/2$ distinct values exist,
 which is M1's detail limit reappearing: half the sample rate is all the distinct
 information a sample rate can carry.
@@ -304,7 +224,7 @@ Part 2 reads a decay rate from a pitch-over-time picture:
 ```
 
 Zero percent error on the measurement method. That matters because the whole of
-Laird's chapter 7 rests on being able to read decay rates off these plots. If the
+ If the
 reading method were biased, his conclusions would be too.
 
 You can also confirm the symmetry claim of Q8:
