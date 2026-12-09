@@ -1300,12 +1300,36 @@ const char *path();
 
 } // namespace bassel::core::log
 </code></pre>
-<p>This file turns the abstract <code>(n, m)</code> pair into the shape <code>J_n(j_nm rho)</code>,
-normalised over the head, and into the excitation a strike at radius <code>rho_s</code>
-gives each mode. A centre strike excites only <code>n = 0</code> because <code>J_n(0) = 0</code> for
-<code>n &gt; 0</code>, which is why it sounds like a boom while a rim strike sounds bright.
-Separation of variables and the pattern labels are M05 and M06; the strike
-amplitude is M13's impact picture; C1 computes the same pitches independently.</p>
+<h3 id="the-membrane-basis-membranecpp-membranehpp">The membrane basis (membrane.cpp, membrane.hpp)</h3>
+<p>This is the plain circular membrane: a clamped edge, and the patterns</p>
+<pre><code>J_n(j_nm rho) * cos(n(phi - phi_s))
+</code></pre>
+<p>where <code>J_n</code> is the drum-rim waviness function and <code>j_nm</code> is its m-th positive
+zero. The pair <code>(n, m)</code> labels a pattern: <code>n</code> counts still lines through the
+diameter and <code>m - 1</code> counts still rings inside the rim. Frequency is fixed by the
+zero, so the partials are ratios of zeros and the head is inharmonic - the whole
+reason a drum does not sound like a string. The derivation is math_dsp M05 (the
+wave equation) and M06 (separation of variables and the pitch formula); C1 checks
+the same pitches numerically. For the special functions themselves see Morse and
+Ingard and Rossing and Fletcher in RESEARCH.md.</p>
+<p>The code has four jobs, in order:</p>
+<ol>
+<li><strong>Normalise.</strong> <code>radial_norm</code> finds the largest |J_n| over the head for each
+pattern so a drawn shape fits in [-1, 1]. For n = 0 that maximum is 1 at the
+centre; for n &gt; 0 a short scan locates the first extremum.</li>
+<li><strong>Build the table.</strong> <code>build_table</code> fills all 24 (n, m) pairs, divides each
+zero by j_01 so the fundamental is exactly 1, sorts by frequency, and stores
+the normalising factors with the table.</li>
+<li><strong>Read once, lock-free.</strong> <code>mode_table()</code> initialises it with a function-local
+static, which C++ guarantees happens once and is thread-safe.</li>
+<li><strong>Evaluate.</strong> <code>radial_shape</code> returns the normalised basis at a radius,
+<code>strike_excitation</code> samples it at the strike radius, and <code>displacement_at</code>
+sums the modes with their angular factors - the same sum the renderer
+evaluates on its grid.</li>
+</ol>
+<p>A centre strike excites only n = 0, because J_n(0) = 0 for n &gt; 0; that is why it
+sounds like a boom while a rim strike sounds bright. The strike amplitude is the
+impact picture of math_dsp M13.</p>
 <p><a id="chunk-membrane"></a>
 <strong><a href="#chunk-membrane"><code>&lt;&lt;membrane&gt;&gt;</code></a></strong> · <code>src/core/membrane.cpp</code></p>
 <pre><code>#include &quot;core/membrane.hpp&quot;
@@ -1320,10 +1344,6 @@ namespace {
 
 constexpr double kTwoPi = 6.283185307179586476925;
 
-// Normalising factor: the maximum |J_n(j_nm rho)| over rho in [0,1]. For n = 0
-// it is 1 (the first extremum sits at the centre); for n &gt; 0 the largest
-// extremum is the first one, which we locate by a short scan. Cached in the
-// table build.
 double radial_norm(int n, int m)
 {
     if (n == 0) return 1.0;
@@ -1355,8 +1375,6 @@ void build_table(ModeTable &amp;t)
     t.ratio_min = t.modes[0].ratio;
     t.ratio_max = t.modes[kModeCount - 1].ratio;
 
-    // Normalising factors are part of the table, so drawing a mode never takes
-    // a lock or triggers a lazy build on the GUI thread.
     for (int n = 0; n &lt;= kMaxN; ++n)
         for (int m = 1; m &lt;= kMaxM; ++m) t.norm[n][m] = radial_norm(n, m);
 }
@@ -1365,8 +1383,6 @@ void build_table(ModeTable &amp;t)
 
 const ModeTable &amp;mode_table()
 {
-    // Function-local static: initialised exactly once, thread-safe, and with no
-    // mutex header needed (the table is immutable afterwards).
     static const ModeTable table = [] {
         ModeTable t;
         build_table(t);
@@ -10753,95 +10769,95 @@ bool window_should_close();
       
       <tr><td><a href="#chunk-log-2"><code>&lt;&lt;log-2&gt;&gt;</code></a></td><td>src/core/log.hpp</td><td></td><td>1055</td></tr>
       
-      <tr><td><a href="#chunk-membrane"><code>&lt;&lt;membrane&gt;&gt;</code></a></td><td>src/core/membrane.cpp</td><td></td><td>1093</td></tr>
+      <tr><td><a href="#chunk-membrane"><code>&lt;&lt;membrane&gt;&gt;</code></a></td><td>src/core/membrane.cpp</td><td></td><td>1120</td></tr>
       
-      <tr><td><a href="#chunk-membrane-2"><code>&lt;&lt;membrane-2&gt;&gt;</code></a></td><td>src/core/membrane.hpp</td><td></td><td>1205</td></tr>
+      <tr><td><a href="#chunk-membrane-2"><code>&lt;&lt;membrane-2&gt;&gt;</code></a></td><td>src/core/membrane.hpp</td><td></td><td>1224</td></tr>
       
-      <tr><td><a href="#chunk-params"><code>&lt;&lt;params&gt;&gt;</code></a></td><td>src/core/params.cpp</td><td></td><td>1261</td></tr>
+      <tr><td><a href="#chunk-params"><code>&lt;&lt;params&gt;&gt;</code></a></td><td>src/core/params.cpp</td><td></td><td>1280</td></tr>
       
-      <tr><td><a href="#chunk-params-2"><code>&lt;&lt;params-2&gt;&gt;</code></a></td><td>src/core/params.hpp</td><td></td><td>1430</td></tr>
+      <tr><td><a href="#chunk-params-2"><code>&lt;&lt;params-2&gt;&gt;</code></a></td><td>src/core/params.hpp</td><td></td><td>1449</td></tr>
       
-      <tr><td><a href="#chunk-presets"><code>&lt;&lt;presets&gt;&gt;</code></a></td><td>src/core/presets.cpp</td><td></td><td>1507</td></tr>
+      <tr><td><a href="#chunk-presets"><code>&lt;&lt;presets&gt;&gt;</code></a></td><td>src/core/presets.cpp</td><td></td><td>1526</td></tr>
       
-      <tr><td><a href="#chunk-presets-2"><code>&lt;&lt;presets-2&gt;&gt;</code></a></td><td>src/core/presets.hpp</td><td></td><td>1655</td></tr>
+      <tr><td><a href="#chunk-presets-2"><code>&lt;&lt;presets-2&gt;&gt;</code></a></td><td>src/core/presets.hpp</td><td></td><td>1674</td></tr>
       
-      <tr><td><a href="#chunk-synth"><code>&lt;&lt;synth&gt;&gt;</code></a></td><td>src/core/synth.cpp</td><td></td><td>1725</td></tr>
+      <tr><td><a href="#chunk-synth"><code>&lt;&lt;synth&gt;&gt;</code></a></td><td>src/core/synth.cpp</td><td></td><td>1744</td></tr>
       
-      <tr><td><a href="#chunk-synth-2"><code>&lt;&lt;synth-2&gt;&gt;</code></a></td><td>src/core/synth.hpp</td><td></td><td>2345</td></tr>
+      <tr><td><a href="#chunk-synth-2"><code>&lt;&lt;synth-2&gt;&gt;</code></a></td><td>src/core/synth.hpp</td><td></td><td>2364</td></tr>
       
-      <tr><td><a href="#chunk-capture"><code>&lt;&lt;capture&gt;&gt;</code></a></td><td>src/gui/capture.cpp</td><td></td><td>2557</td></tr>
+      <tr><td><a href="#chunk-capture"><code>&lt;&lt;capture&gt;&gt;</code></a></td><td>src/gui/capture.cpp</td><td></td><td>2576</td></tr>
       
-      <tr><td><a href="#chunk-display"><code>&lt;&lt;display&gt;&gt;</code></a></td><td>src/gui/display.cpp</td><td></td><td>2577</td></tr>
+      <tr><td><a href="#chunk-display"><code>&lt;&lt;display&gt;&gt;</code></a></td><td>src/gui/display.cpp</td><td></td><td>2596</td></tr>
       
-      <tr><td><a href="#chunk-display-2"><code>&lt;&lt;display-2&gt;&gt;</code></a></td><td>src/gui/display.hpp</td><td></td><td>2605</td></tr>
+      <tr><td><a href="#chunk-display-2"><code>&lt;&lt;display-2&gt;&gt;</code></a></td><td>src/gui/display.hpp</td><td></td><td>2624</td></tr>
       
-      <tr><td><a href="#chunk-font"><code>&lt;&lt;font&gt;&gt;</code></a></td><td>src/gui/font.cpp</td><td></td><td>2632</td></tr>
+      <tr><td><a href="#chunk-font"><code>&lt;&lt;font&gt;&gt;</code></a></td><td>src/gui/font.cpp</td><td></td><td>2651</td></tr>
       
-      <tr><td><a href="#chunk-font-2"><code>&lt;&lt;font-2&gt;&gt;</code></a></td><td>src/gui/font.hpp</td><td></td><td>2733</td></tr>
+      <tr><td><a href="#chunk-font-2"><code>&lt;&lt;font-2&gt;&gt;</code></a></td><td>src/gui/font.hpp</td><td></td><td>2752</td></tr>
       
-      <tr><td><a href="#chunk-gui"><code>&lt;&lt;gui&gt;&gt;</code></a></td><td>src/gui/gui.cpp</td><td></td><td>2770</td></tr>
+      <tr><td><a href="#chunk-gui"><code>&lt;&lt;gui&gt;&gt;</code></a></td><td>src/gui/gui.cpp</td><td></td><td>2789</td></tr>
       
-      <tr><td><a href="#chunk-gui-2"><code>&lt;&lt;gui-2&gt;&gt;</code></a></td><td>src/gui/gui.hpp</td><td></td><td>3568</td></tr>
+      <tr><td><a href="#chunk-gui-2"><code>&lt;&lt;gui-2&gt;&gt;</code></a></td><td>src/gui/gui.hpp</td><td></td><td>3587</td></tr>
       
-      <tr><td><a href="#chunk-platform"><code>&lt;&lt;platform&gt;&gt;</code></a></td><td>src/gui/platform.hpp</td><td></td><td>3728</td></tr>
+      <tr><td><a href="#chunk-platform"><code>&lt;&lt;platform&gt;&gt;</code></a></td><td>src/gui/platform.hpp</td><td></td><td>3747</td></tr>
       
-      <tr><td><a href="#chunk-plot2d"><code>&lt;&lt;plot2d&gt;&gt;</code></a></td><td>src/gui/plot2d.cpp</td><td></td><td>3783</td></tr>
+      <tr><td><a href="#chunk-plot2d"><code>&lt;&lt;plot2d&gt;&gt;</code></a></td><td>src/gui/plot2d.cpp</td><td></td><td>3802</td></tr>
       
-      <tr><td><a href="#chunk-plot2d-2"><code>&lt;&lt;plot2d-2&gt;&gt;</code></a></td><td>src/gui/plot2d.hpp</td><td></td><td>3856</td></tr>
+      <tr><td><a href="#chunk-plot2d-2"><code>&lt;&lt;plot2d-2&gt;&gt;</code></a></td><td>src/gui/plot2d.hpp</td><td></td><td>3875</td></tr>
       
-      <tr><td><a href="#chunk-plot2d_draw"><code>&lt;&lt;plot2d_draw&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.cpp</td><td></td><td>3919</td></tr>
+      <tr><td><a href="#chunk-plot2d_draw"><code>&lt;&lt;plot2d_draw&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.cpp</td><td></td><td>3938</td></tr>
       
-      <tr><td><a href="#chunk-plot2d_draw-2"><code>&lt;&lt;plot2d_draw-2&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.hpp</td><td></td><td>4467</td></tr>
+      <tr><td><a href="#chunk-plot2d_draw-2"><code>&lt;&lt;plot2d_draw-2&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.hpp</td><td></td><td>4486</td></tr>
       
-      <tr><td><a href="#chunk-prop_shader"><code>&lt;&lt;prop_shader&gt;&gt;</code></a></td><td>src/gui/prop_shader.cpp</td><td></td><td>4516</td></tr>
+      <tr><td><a href="#chunk-prop_shader"><code>&lt;&lt;prop_shader&gt;&gt;</code></a></td><td>src/gui/prop_shader.cpp</td><td></td><td>4535</td></tr>
       
-      <tr><td><a href="#chunk-prop_shader-2"><code>&lt;&lt;prop_shader-2&gt;&gt;</code></a></td><td>src/gui/prop_shader.hpp</td><td></td><td>4679</td></tr>
+      <tr><td><a href="#chunk-prop_shader-2"><code>&lt;&lt;prop_shader-2&gt;&gt;</code></a></td><td>src/gui/prop_shader.hpp</td><td></td><td>4698</td></tr>
       
-      <tr><td><a href="#chunk-render"><code>&lt;&lt;render&gt;&gt;</code></a></td><td>src/gui/render.cpp</td><td></td><td>4755</td></tr>
+      <tr><td><a href="#chunk-render"><code>&lt;&lt;render&gt;&gt;</code></a></td><td>src/gui/render.cpp</td><td></td><td>4774</td></tr>
       
-      <tr><td><a href="#chunk-render-2"><code>&lt;&lt;render-2&gt;&gt;</code></a></td><td>src/gui/render.hpp</td><td></td><td>5329</td></tr>
+      <tr><td><a href="#chunk-render-2"><code>&lt;&lt;render-2&gt;&gt;</code></a></td><td>src/gui/render.hpp</td><td></td><td>5348</td></tr>
       
-      <tr><td><a href="#chunk-ui"><code>&lt;&lt;ui&gt;&gt;</code></a></td><td>src/gui/ui.cpp</td><td></td><td>5461</td></tr>
+      <tr><td><a href="#chunk-ui"><code>&lt;&lt;ui&gt;&gt;</code></a></td><td>src/gui/ui.cpp</td><td></td><td>5480</td></tr>
       
-      <tr><td><a href="#chunk-ui-2"><code>&lt;&lt;ui-2&gt;&gt;</code></a></td><td>src/gui/ui.hpp</td><td></td><td>5679</td></tr>
+      <tr><td><a href="#chunk-ui-2"><code>&lt;&lt;ui-2&gt;&gt;</code></a></td><td>src/gui/ui.hpp</td><td></td><td>5698</td></tr>
       
-      <tr><td><a href="#chunk-w32_host"><code>&lt;&lt;w32_host&gt;&gt;</code></a></td><td>src/gui/w32_host.cpp</td><td></td><td>5795</td></tr>
+      <tr><td><a href="#chunk-w32_host"><code>&lt;&lt;w32_host&gt;&gt;</code></a></td><td>src/gui/w32_host.cpp</td><td></td><td>5814</td></tr>
       
-      <tr><td><a href="#chunk-glfw_iat_shim"><code>&lt;&lt;glfw_iat_shim&gt;&gt;</code></a></td><td>src/platform/glfw_iat_shim.cpp</td><td></td><td>5962</td></tr>
+      <tr><td><a href="#chunk-glfw_iat_shim"><code>&lt;&lt;glfw_iat_shim&gt;&gt;</code></a></td><td>src/platform/glfw_iat_shim.cpp</td><td></td><td>5981</td></tr>
       
-      <tr><td><a href="#chunk-plugin"><code>&lt;&lt;plugin&gt;&gt;</code></a></td><td>src/plugin/plugin.cpp</td><td></td><td>6058</td></tr>
+      <tr><td><a href="#chunk-plugin"><code>&lt;&lt;plugin&gt;&gt;</code></a></td><td>src/plugin/plugin.cpp</td><td></td><td>6077</td></tr>
       
-      <tr><td><a href="#chunk-test_bessel"><code>&lt;&lt;test_bessel&gt;&gt;</code></a></td><td>tests/test_bessel.cpp</td><td></td><td>7053</td></tr>
+      <tr><td><a href="#chunk-test_bessel"><code>&lt;&lt;test_bessel&gt;&gt;</code></a></td><td>tests/test_bessel.cpp</td><td></td><td>7072</td></tr>
       
-      <tr><td><a href="#chunk-test_display"><code>&lt;&lt;test_display&gt;&gt;</code></a></td><td>tests/test_display.cpp</td><td></td><td>7139</td></tr>
+      <tr><td><a href="#chunk-test_display"><code>&lt;&lt;test_display&gt;&gt;</code></a></td><td>tests/test_display.cpp</td><td></td><td>7158</td></tr>
       
-      <tr><td><a href="#chunk-test_loading"><code>&lt;&lt;test_loading&gt;&gt;</code></a></td><td>tests/test_loading.cpp</td><td></td><td>7221</td></tr>
+      <tr><td><a href="#chunk-test_loading"><code>&lt;&lt;test_loading&gt;&gt;</code></a></td><td>tests/test_loading.cpp</td><td></td><td>7240</td></tr>
       
-      <tr><td><a href="#chunk-test_membrane"><code>&lt;&lt;test_membrane&gt;&gt;</code></a></td><td>tests/test_membrane.cpp</td><td></td><td>7496</td></tr>
+      <tr><td><a href="#chunk-test_membrane"><code>&lt;&lt;test_membrane&gt;&gt;</code></a></td><td>tests/test_membrane.cpp</td><td></td><td>7515</td></tr>
       
-      <tr><td><a href="#chunk-test_params"><code>&lt;&lt;test_params&gt;&gt;</code></a></td><td>tests/test_params.cpp</td><td></td><td>7619</td></tr>
+      <tr><td><a href="#chunk-test_params"><code>&lt;&lt;test_params&gt;&gt;</code></a></td><td>tests/test_params.cpp</td><td></td><td>7638</td></tr>
       
-      <tr><td><a href="#chunk-test_plot2d"><code>&lt;&lt;test_plot2d&gt;&gt;</code></a></td><td>tests/test_plot2d.cpp</td><td></td><td>7729</td></tr>
+      <tr><td><a href="#chunk-test_plot2d"><code>&lt;&lt;test_plot2d&gt;&gt;</code></a></td><td>tests/test_plot2d.cpp</td><td></td><td>7748</td></tr>
       
-      <tr><td><a href="#chunk-test_presets"><code>&lt;&lt;test_presets&gt;&gt;</code></a></td><td>tests/test_presets.cpp</td><td></td><td>7935</td></tr>
+      <tr><td><a href="#chunk-test_presets"><code>&lt;&lt;test_presets&gt;&gt;</code></a></td><td>tests/test_presets.cpp</td><td></td><td>7954</td></tr>
       
-      <tr><td><a href="#chunk-test_synth"><code>&lt;&lt;test_synth&gt;&gt;</code></a></td><td>tests/test_synth.cpp</td><td></td><td>8395</td></tr>
+      <tr><td><a href="#chunk-test_synth"><code>&lt;&lt;test_synth&gt;&gt;</code></a></td><td>tests/test_synth.cpp</td><td></td><td>8414</td></tr>
       
-      <tr><td><a href="#chunk-test_ui"><code>&lt;&lt;test_ui&gt;&gt;</code></a></td><td>tests/test_ui.cpp</td><td></td><td>8968</td></tr>
+      <tr><td><a href="#chunk-test_ui"><code>&lt;&lt;test_ui&gt;&gt;</code></a></td><td>tests/test_ui.cpp</td><td></td><td>8987</td></tr>
       
-      <tr><td><a href="#chunk-embed_font"><code>&lt;&lt;embed_font&gt;&gt;</code></a></td><td>tools/embed_font.cmake</td><td></td><td>9313</td></tr>
+      <tr><td><a href="#chunk-embed_font"><code>&lt;&lt;embed_font&gt;&gt;</code></a></td><td>tools/embed_font.cmake</td><td></td><td>9332</td></tr>
       
-      <tr><td><a href="#chunk-gen_glfw_shim"><code>&lt;&lt;gen_glfw_shim&gt;&gt;</code></a></td><td>tools/gen_glfw_shim.ps1</td><td></td><td>9382</td></tr>
+      <tr><td><a href="#chunk-gen_glfw_shim"><code>&lt;&lt;gen_glfw_shim&gt;&gt;</code></a></td><td>tools/gen_glfw_shim.ps1</td><td></td><td>9401</td></tr>
       
-      <tr><td><a href="#chunk-host"><code>&lt;&lt;host&gt;&gt;</code></a></td><td>tools/host.cpp</td><td></td><td>9446</td></tr>
+      <tr><td><a href="#chunk-host"><code>&lt;&lt;host&gt;&gt;</code></a></td><td>tools/host.cpp</td><td></td><td>9465</td></tr>
       
-      <tr><td><a href="#chunk-render_wav"><code>&lt;&lt;render_wav&gt;&gt;</code></a></td><td>tools/render_wav.cpp</td><td></td><td>9822</td></tr>
+      <tr><td><a href="#chunk-render_wav"><code>&lt;&lt;render_wav&gt;&gt;</code></a></td><td>tools/render_wav.cpp</td><td></td><td>9841</td></tr>
       
-      <tr><td><a href="#chunk-standalone"><code>&lt;&lt;standalone&gt;&gt;</code></a></td><td>tools/standalone.cpp</td><td></td><td>9961</td></tr>
+      <tr><td><a href="#chunk-standalone"><code>&lt;&lt;standalone&gt;&gt;</code></a></td><td>tools/standalone.cpp</td><td></td><td>9980</td></tr>
       
-      <tr><td><a href="#chunk-standalone_audio"><code>&lt;&lt;standalone_audio&gt;&gt;</code></a></td><td>tools/standalone_audio.cpp</td><td></td><td>10376</td></tr>
+      <tr><td><a href="#chunk-standalone_audio"><code>&lt;&lt;standalone_audio&gt;&gt;</code></a></td><td>tools/standalone_audio.cpp</td><td></td><td>10395</td></tr>
       
-      <tr><td><a href="#chunk-standalone_audio-2"><code>&lt;&lt;standalone_audio-2&gt;&gt;</code></a></td><td>tools/standalone_audio.hpp</td><td></td><td>10478</td></tr>
+      <tr><td><a href="#chunk-standalone_audio-2"><code>&lt;&lt;standalone_audio-2&gt;&gt;</code></a></td><td>tools/standalone_audio.hpp</td><td></td><td>10497</td></tr>
       
     </table>
   </details>

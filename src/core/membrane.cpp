@@ -10,10 +10,6 @@ namespace {
 
 constexpr double kTwoPi = 6.283185307179586476925;
 
-// Normalising factor: the maximum |J_n(j_nm rho)| over rho in [0,1]. For n = 0
-// it is 1 (the first extremum sits at the centre); for n > 0 the largest
-// extremum is the first one, which we locate by a short scan. Cached in the
-// table build.
 double radial_norm(int n, int m)
 {
     if (n == 0) return 1.0;
@@ -45,8 +41,6 @@ void build_table(ModeTable &t)
     t.ratio_min = t.modes[0].ratio;
     t.ratio_max = t.modes[kModeCount - 1].ratio;
 
-    // Normalising factors are part of the table, so drawing a mode never takes
-    // a lock or triggers a lazy build on the GUI thread.
     for (int n = 0; n <= kMaxN; ++n)
         for (int m = 1; m <= kMaxM; ++m) t.norm[n][m] = radial_norm(n, m);
 }
@@ -55,8 +49,6 @@ void build_table(ModeTable &t)
 
 const ModeTable &mode_table()
 {
-    // Function-local static: initialised exactly once, thread-safe, and with no
-    // mutex header needed (the table is immutable afterwards).
     static const ModeTable table = [] {
         ModeTable t;
         build_table(t);

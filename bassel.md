@@ -1083,12 +1083,39 @@ const char *path();
 } // namespace bassel::core::log
 >>
 
-This file turns the abstract `(n, m)` pair into the shape `J_n(j_nm rho)`,
-normalised over the head, and into the excitation a strike at radius `rho_s`
-gives each mode. A centre strike excites only `n = 0` because `J_n(0) = 0` for
-`n > 0`, which is why it sounds like a boom while a rim strike sounds bright.
-Separation of variables and the pattern labels are M05 and M06; the strike
-amplitude is M13's impact picture; C1 computes the same pitches independently.
+### The membrane basis (membrane.cpp, membrane.hpp)
+
+This is the plain circular membrane: a clamped edge, and the patterns
+
+    J_n(j_nm rho) * cos(n(phi - phi_s))
+
+where `J_n` is the drum-rim waviness function and `j_nm` is its m-th positive
+zero. The pair `(n, m)` labels a pattern: `n` counts still lines through the
+diameter and `m - 1` counts still rings inside the rim. Frequency is fixed by the
+zero, so the partials are ratios of zeros and the head is inharmonic - the whole
+reason a drum does not sound like a string. The derivation is math_dsp M05 (the
+wave equation) and M06 (separation of variables and the pitch formula); C1 checks
+the same pitches numerically. For the special functions themselves see Morse and
+Ingard and Rossing and Fletcher in RESEARCH.md.
+
+The code has four jobs, in order:
+
+1. **Normalise.** `radial_norm` finds the largest |J_n| over the head for each
+   pattern so a drawn shape fits in [-1, 1]. For n = 0 that maximum is 1 at the
+   centre; for n > 0 a short scan locates the first extremum.
+2. **Build the table.** `build_table` fills all 24 (n, m) pairs, divides each
+   zero by j_01 so the fundamental is exactly 1, sorts by frequency, and stores
+   the normalising factors with the table.
+3. **Read once, lock-free.** `mode_table()` initialises it with a function-local
+   static, which C++ guarantees happens once and is thread-safe.
+4. **Evaluate.** `radial_shape` returns the normalised basis at a radius,
+   `strike_excitation` samples it at the strike radius, and `displacement_at`
+   sums the modes with their angular factors - the same sum the renderer
+   evaluates on its grid.
+
+A centre strike excites only n = 0, because J_n(0) = 0 for n > 0; that is why it
+sounds like a boom while a rim strike sounds bright. The strike amplitude is the
+impact picture of math_dsp M13.
 
 <<membrane>>= file: src/core/membrane.cpp
 #include "core/membrane.hpp"
@@ -1103,10 +1130,6 @@ namespace {
 
 constexpr double kTwoPi = 6.283185307179586476925;
 
-// Normalising factor: the maximum |J_n(j_nm rho)| over rho in [0,1]. For n = 0
-// it is 1 (the first extremum sits at the centre); for n > 0 the largest
-// extremum is the first one, which we locate by a short scan. Cached in the
-// table build.
 double radial_norm(int n, int m)
 {
     if (n == 0) return 1.0;
@@ -1138,8 +1161,6 @@ void build_table(ModeTable &t)
     t.ratio_min = t.modes[0].ratio;
     t.ratio_max = t.modes[kModeCount - 1].ratio;
 
-    // Normalising factors are part of the table, so drawing a mode never takes
-    // a lock or triggers a lazy build on the GUI thread.
     for (int n = 0; n <= kMaxN; ++n)
         for (int m = 1; m <= kMaxM; ++m) t.norm[n][m] = radial_norm(n, m);
 }
@@ -1148,8 +1169,6 @@ void build_table(ModeTable &t)
 
 const ModeTable &mode_table()
 {
-    // Function-local static: initialised exactly once, thread-safe, and with no
-    // mutex header needed (the table is immutable afterwards).
     static const ModeTable table = [] {
         ModeTable t;
         build_table(t);

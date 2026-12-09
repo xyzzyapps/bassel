@@ -193,6 +193,59 @@ After that: 2.4 (kettle resonator), then 2.5 (vessel modal body as a sibling eng
 - [x] 19.3 Tests: body changes the sound, stays finite and bounded.
 - [ ] 19.4 Remaining: a true shell modal model as a sibling engine, a `Preset` body field, and the Ghatam preset wiring.
 
+## Approved next batch (not started)
+
+- [ ] 4.1 Two sticks: additive strike, per-stick radius/azimuth, per-mode angular phase in the snapshot, two mallets drawn.
+- [ ] 2.3 Eccentric loading and palm pressure (2D solver).
+- [ ] 2.1 Draw the loaded mode shapes in the 3D view and the Bessel disc.
+- [ ] RESEARCH.md: study each core source and reproduce one key figure per source as a lab.
+- [ ] Reorganise math_dsp as atomic -> molecular -> cell -> tissue (see below).
+- [ ] Reorganise bassel.md in the same layers.
+
+### Layered structure (agreed)
+
+Each level is built only from the level before:
+atom -> molecule -> cell -> tissue -> organ -> organ system -> organism ->
+population -> ecosystem.
+
+math_dsp:
+- atom: glossary, M0, and single ideas (a sample, an arrow, a series term, one
+  mode, one pole, one delay, one junction).
+- molecule: first combinations (M1-M3 language; M4-M6 continuous physics;
+  M7-M9 discrete pieces).
+- cell: a working mechanism (M10 networks, M11 dispersion, M12 matrices,
+  M13 impact).
+- tissue: mechanisms cooperating in a material (M14 loss, M15 rooms, M16 modal
+  comparison).
+- organ: one complete result (capstones C1-C4).
+- organ system: the course as a whole (index and reading paths).
+- organism: the book (PDF export).
+- population: the family of models the course can describe (membrane, mesh,
+  modal, room).
+- ecosystem: this repository with its labs, figures, audio and RESEARCH.md.
+
+bassel.md:
+- atom: bessel evaluation, one mode, one parameter, one noise generator.
+- molecule: the membrane basis, the loading solver, one phasor bank.
+- cell: the Synth (heads, body, kettle, wires).
+- tissue: presets and the instrument as a whole.
+- organ: the CLAP plugin.
+- organ system: plugin + standalone + tools.
+- organism: the application and its GUI.
+- population: the preset family / drum types.
+- ecosystem: the project plus math_dsp and RESEARCH.md.
+
+Exposition runs top-down even though the code is tangled bottom-up (Knuth's
+point): each section says what it is for and which module or paper explains the
+mathematics, and comments live in the prose, not the code.
+
+### Progress
+
+- [x] membrane.cpp / membrane.hpp converted as the first exemplar.
+- [ ] Convert the remaining core chunks (bessel, loading, synth, presets).
+- [ ] Convert the GUI and plugin chunks.
+- [ ] Reorder math_dsp modules into the nine levels.
+
 ## Future work (documented, not started)
 - Two sticks on one membrane at different points.
 - Eccentric loading (`load_offset`) for the bayan's pitch glide.
