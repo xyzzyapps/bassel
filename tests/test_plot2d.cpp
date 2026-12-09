@@ -31,10 +31,11 @@ int main()
                 if (mode_colour(n) != mode_colour(n)) same_within = false;
         check(same_within, "a family has one stable colour");
 
+        // The palette cycles after six families, so only adjacent ones must
+        // differ; there are now more angular orders than colours.
         bool distinct = true;
-        for (int a = 0; a <= bassel::core::kMaxN && distinct; ++a)
-            for (int b = a + 1; b <= bassel::core::kMaxN; ++b)
-                if (mode_colour(a) == mode_colour(b)) distinct = false;
+        for (int n = 0; n < bassel::core::kMaxN; ++n)
+            if (mode_colour(n) == mode_colour(n + 1)) distinct = false;
         check(distinct, "adjacent families are distinguishable");
 
         const unsigned int a = mode_colour(-1);

@@ -80,6 +80,10 @@ private:
 
     double ratios_[kModeN] = {};
     Mode shapes_[kModeN] = {};
+    // Identity of each sounding partial, from the solver. The loaded order can
+    // differ from the unloaded one, so excitation and display follow these.
+    int loaded_n_[kModeN] = {};
+    int loaded_m_[kModeN] = {};
 
     std::atomic<double> load_radius_{0.0};
     std::atomic<double> load_density_{1.0};
@@ -87,6 +91,8 @@ private:
 
     std::atomic<std::uint32_t> ratio_seq_{0};
     double published_ratios_[kModeN] = {};
+    int published_n_[kModeN] = {};
+    int published_m_[kModeN] = {};
     std::uint32_t adopted_seq_ = 0;
     double solved_radius_ = -1.0;
     double solved_density_ = -1.0;
@@ -96,6 +102,9 @@ private:
     double tuning_hz_ = 55.0;
     double bend_ = 1.0;
     double coupling_ = 0.0;
+    // Palm pressure: a decaying tension change after the strike. A global pitch
+    // scale, not a local 2D deformation (see LIMITATIONS.md 2.3).
+    double pressure_env_ = 0.0;
 
     double kettle_k_ = 0.0;
     double kettle_vol_[kModeN] = {};

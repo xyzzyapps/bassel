@@ -282,7 +282,8 @@ void Gui::render_frame()
     last_frame_time_ = GetFrameTime();
     const StickPlacement stick = stick_placement();
     const StickPlacement stick2 = stick_placement2();
-    renderer_.update(snap_, last_frame_time_, stick);
+    const core::Loading load = loading();
+    renderer_.update(snap_, last_frame_time_, stick, load);
 
     if (tab_ == Tab::Membrane) {
         const unsigned int plot_tex = renderer_.draw_to_target(
@@ -298,7 +299,7 @@ void Gui::render_frame()
     } else {
         DrawRectangleRec(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h},
                          Color{252, 252, 254, 255});
-        draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_,
+        draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_, load,
                          bessel_show_loudest_,
                          bessel_normalise_curves_ ? CurveScale::Normalised
                                                   : CurveScale::Amplitude);
@@ -344,6 +345,19 @@ StickPlacement Gui::stick_placement2() const
     s.tilt_deg = static_cast<float>(physical(core::ParamId::StickTilt));
     s.load_radius = static_cast<float>(physical(core::ParamId::LoadRadius));
     return s;
+}
+
+core::Loading Gui::loading() const
+{
+    core::Loading l;
+    if (!cb_.param_get) return l;
+    l.load_radius = core::param_from_normalised(
+        core::ParamId::LoadRadius, cb_.param_get(cb_.user, core::ParamId::LoadRadius));
+    l.density_ratio = core::param_from_normalised(
+        core::ParamId::LoadDensity, cb_.param_get(cb_.user, core::ParamId::LoadDensity));
+    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
+    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
+    return l;
 }
 
 void Gui::draw_ui()

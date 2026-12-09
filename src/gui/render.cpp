@@ -159,7 +159,7 @@ void MembraneRenderer::build_geometry()
 }
 
 void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
-                             const StickPlacement &stick)
+                             const StickPlacement &stick, const core::Loading &loading)
 {
     if (!positions_) return;
 
@@ -178,12 +178,19 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
 
     float peak = 0.0f;
 
+    if (!loaded_valid_ || cached_loading_.load_radius != loading.load_radius ||
+        cached_loading_.density_ratio != loading.density_ratio) {
+        loaded_valid_ = core::build_loaded_shapes(loading, core::kMaxN, core::kMaxM, loaded_);
+        cached_loading_ = loading;
+    }
+
     float radial[kMaxV + 1][core::kModeCount];
     for (int v = 0; v <= grid_v_; ++v) {
         const float rho = static_cast<float>(v) / static_cast<float>(grid_v_);
         for (int i = 0; i < core::kModeCount; ++i)
-            radial[v][i] =
-                static_cast<float>(core::radial_shape(table.modes[i].n, table.modes[i].m, rho));
+            radial[v][i] = static_cast<float>(
+                loaded_valid_ ? loaded_.at(i, rho)
+                              : core::radial_shape(table.modes[i].n, table.modes[i].m, rho));
     }
 
     for (int v = 0; v <= grid_v_; ++v) {

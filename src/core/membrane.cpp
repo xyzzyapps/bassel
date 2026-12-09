@@ -24,20 +24,24 @@ double radial_norm(int n, int m)
 
 void build_table(ModeTable &t)
 {
-    int idx = 0;
+    constexpr int kCandidates = (kMaxN + 1) * kMaxM;
+    Mode candidates[kCandidates];
+    int count = 0;
     const double j01 = bessel_zero(0, 1);
     for (int n = 0; n <= kMaxN; ++n) {
         for (int m = 1; m <= kMaxM; ++m) {
             const double j = bessel_zero(n, m);
-            Mode &md = t.modes[idx++];
+            Mode &md = candidates[count++];
             md.n = n;
             md.m = m;
             md.bessel_zero = j;
             md.ratio = j / j01;
         }
     }
-    std::sort(t.modes, t.modes + kModeCount,
+    std::sort(candidates, candidates + count,
               [](const Mode &a, const Mode &b) { return a.ratio < b.ratio; });
+    for (int i = 0; i < kModeCount; ++i) t.modes[i] = candidates[i];
+
     t.ratio_min = t.modes[0].ratio;
     t.ratio_max = t.modes[kModeCount - 1].ratio;
 

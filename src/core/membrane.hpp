@@ -9,9 +9,12 @@ struct Mode {
     double bessel_zero;
 };
 
-inline constexpr int kMaxN = 5;
-inline constexpr int kMaxM = 4;
-inline constexpr int kModeCount = (kMaxN + 1) * kMaxM;
+// The table holds the lowest kModeCount modes. Candidates are generated on this
+// wider (n, m) grid because the lowest 24 are not a rectangle in (n, m): the set
+// reaches (6,1) and (1,5) while excluding e.g. (5,4).
+inline constexpr int kMaxN = 6;
+inline constexpr int kMaxM = 5;
+inline constexpr int kModeCount = 24;
 
 struct ModeTable {
     Mode modes[kModeCount];

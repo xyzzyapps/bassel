@@ -548,12 +548,12 @@ checks the resulting pitches. RESEARCH.md lists the composite-membrane sources.
 namespace bassel::core {
 namespace {
 
-double integrate_to_rim(int n, double k, double from, double u0, double du0)
+double integrate_bessel(int n, double k, double from, double to, double u0, double du0)
 {
-    if (!(from < 1.0)) return u0;
+    if (!(from < to)) return u0;
 
     constexpr double kStepsPerUnit = 16.0 * 15.0;
-    const double span = 1.0 - from;
+    const double span = to - from;
     const int steps = std::max(8, static_cast<int>(span * kStepsPerUnit));
     const double h = span / static_cast<double>(steps);
 
@@ -617,7 +617,7 @@ double rim_value(int n, double k, double sigma, double b)
 
     if (b >= 1.0 - 1e-12) return u0;
 
-    return integrate_to_rim(n, k, b, u0, du0);
+    return integrate_bessel(n, k, b, 1.0, u0, du0);
 }
 
 double bisect_root(int n, double lo, double hi, double sigma, double b)
@@ -705,8 +705,116 @@ double loaded_fundamental_ratio(const Loading &loading)
     return best / reference;
 }
 
+double loaded_radial_shape(const Loading &loading, int n, int m, double rho)
+{
+    if (n < 0) n = -n;
+    if (m < 1 || m > 24) return 0.0;
+    if (rho < 0.0) rho = 0.0;
+    if (rho > 1.0) rho = 1.0;
+
+    const double sigma = loading.density_ratio > 1.0 ? loading.density_ratio : 1.0;
+    double b = loading.load_radius;
+    if (b < 0.0) b = 0.0;
+    if (b > 1.0) b = 1.0;
+    const bool unloaded = !(sigma > 1.0) || !(b > 1e-6);
+
+    // Loading only lowers a mode's k, so the unloaded zero is a safe bound.
+    const double k_max = bessel_zero(n, m) * 1.10;
+    LoadedMode found[24];
+    const int count = solve_loaded_modes(n, loading, m, k_max, found);
+    if (count < m) return 0.0;
+    const double k = found[m - 1].k;
+    const double k_in = k * std::sqrt(sigma);
+
+    const auto value = [&](double x) {
+        if (x < 0.0) x = 0.0;
+        if (unloaded || x <= b) return bessel_j(n, (unloaded ? k : k_in) * x);
+        return integrate_bessel(n, k, b, x, bessel_j(n, k_in * b),
+                                k_in * bessel_j_prime(n, k_in * b));
+    };
+
+    // Normalise to peak 1, on the same grid membrane.cpp uses, so the unloaded
+    // limit matches radial_shape exactly.
+    double peak = 0.0;
+    for (int i = 0; i <= 200; ++i) {
+        const double x = static_cast<double>(i) / 200.0;
+        peak = std::max(peak, std::fabs(value(x)));
+    }
+    if (!(peak > 0.0)) return 0.0;
+    return value(rho) / peak;
+}
+
+double LoadedShapes::at(int mode, double rho) const
+{
+    if (mode < 0 || mode >= count) return 0.0;
+    if (rho < 0.0) rho = 0.0;
+    if (rho > 1.0) rho = 1.0;
+
+    const double sigma = loading.density_ratio > 1.0 ? loading.density_ratio : 1.0;
+    double b = loading.load_radius;
+    if (b < 0.0) b = 0.0;
+    if (b > 1.0) b = 1.0;
+    const bool unloaded = !(sigma > 1.0) || !(b > 1e-6);
+
+    const int n = this->n[mode];
+    const double k = this->k[mode];
+    const double k_in = k * std::sqrt(sigma);
+
+    double v = 0.0;
+    if (unloaded || rho <= b) {
+        v = bessel_j(n, (unloaded ? k : k_in) * rho);
+    } else {
+        v = integrate_bessel(n, k, b, rho, bessel_j(n, k_in * b),
+                             k_in * bessel_j_prime(n, k_in * b));
+    }
+    return norm[mode] > 0.0 ? v / norm[mode] : 0.0;
+}
+
+bool build_loaded_shapes(const Loading &loading, int max_n, int max_m, LoadedShapes &out)
+{
+    out = LoadedShapes{};
+    out.loading = loading;
+    if (max_n < 0 || max_m < 1) return false;
+
+    constexpr int kCap = 128;
+    double ratios[kCap];
+    double ks[kCap];
+    int ids_n[kCap];
+    int ids_m[kCap];
+    int count = 0;
+    loaded_partial_ratios(loading, max_n, max_m, ratios, &count, ids_n, ids_m, ks);
+    if (count < kMaxLoadedShapes) return false;
+
+    const double sigma = loading.density_ratio > 1.0 ? loading.density_ratio : 1.0;
+    double b = loading.load_radius;
+    if (b < 0.0) b = 0.0;
+    if (b > 1.0) b = 1.0;
+    const bool unloaded = !(sigma > 1.0) || !(b > 1e-6);
+
+    for (int i = 0; i < kMaxLoadedShapes; ++i) {
+        out.n[i] = ids_n[i];
+        out.m[i] = ids_m[i];
+        out.k[i] = ks[i];
+
+        const int n = ids_n[i];
+        const double k_in = ks[i] * std::sqrt(sigma);
+        double peak = 0.0;
+        for (int q = 0; q <= 200; ++q) {
+            const double x = static_cast<double>(q) / 200.0;
+            const double v = (unloaded || x <= b)
+                                 ? bessel_j(n, (unloaded ? ks[i] : k_in) * x)
+                                 : integrate_bessel(n, ks[i], b, x, bessel_j(n, k_in * b),
+                                                    k_in * bessel_j_prime(n, k_in * b));
+            peak = std::max(peak, std::fabs(v));
+        }
+        out.norm[i] = peak;
+    }
+    out.count = kMaxLoadedShapes;
+    return true;
+}
+
 void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double *out,
-                           int *out_count)
+                           int *out_count, int *out_n, int *out_m, double *out_k)
 {
     if (out_count) *out_count = 0;
     if (!out || !out_count || max_n < 0 || max_m < 1) return;
@@ -743,7 +851,12 @@ void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double 
     const double fundamental = raw[0].k;
     const int wanted = (max_n + 1) * max_m;
     const int take = std::min(n_raw, std::min(wanted, 64));
-    for (int i = 0; i < take; ++i) out[i] = raw[i].k / fundamental;
+    for (int i = 0; i < take; ++i) {
+        out[i] = raw[i].k / fundamental;
+        if (out_n) out_n[i] = raw[i].n;
+        if (out_m) out_m[i] = raw[i].m;
+        if (out_k) out_k[i] = raw[i].k;
+    }
     *out_count = take;
 }
 
@@ -771,8 +884,33 @@ int solve_loaded_modes(int n, const Loading &loading, int count, double k_max, L
 
 double loaded_fundamental_ratio(const Loading &loading);
 
+// Radial shape of the loaded (n, m) mode at rho in [0,1], normalised to peak 1:
+// J_n inside the patch, Bessel's equation integrated outward beyond it. Meant
+// for display setup, not per-pixel use, since it solves for the root each call.
+double loaded_radial_shape(const Loading &loading, int n, int m, double rho);
+
 void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double *out,
-                           int *out_count);
+                           int *out_count, int *out_n = nullptr, int *out_m = nullptr,
+                           double *out_k = nullptr);
+
+// Precomputed radial shapes for one loading, so a display can evaluate many
+// points without re-solving. Build once per loading change.
+inline constexpr int kMaxLoadedShapes = 24;
+struct LoadedShapes {
+    Loading loading{};
+    int count = 0;
+    int n[kMaxLoadedShapes] = {};
+    int m[kMaxLoadedShapes] = {};
+    double k[kMaxLoadedShapes] = {};
+    double norm[kMaxLoadedShapes] = {};
+
+    // Normalised shape of `mode` at rho in [0,1]; 0 if the table is empty.
+    double at(int mode, double rho) const;
+};
+
+// Fills `out` with the sounding mode set for this loading. Returns false if the
+// solver could not produce a full set.
+bool build_loaded_shapes(const Loading &loading, int max_n, int max_m, LoadedShapes &out);
 
 }
 >>
@@ -1011,20 +1149,24 @@ double radial_norm(int n, int m)
 
 void build_table(ModeTable &t)
 {
-    int idx = 0;
+    constexpr int kCandidates = (kMaxN + 1) * kMaxM;
+    Mode candidates[kCandidates];
+    int count = 0;
     const double j01 = bessel_zero(0, 1);
     for (int n = 0; n <= kMaxN; ++n) {
         for (int m = 1; m <= kMaxM; ++m) {
             const double j = bessel_zero(n, m);
-            Mode &md = t.modes[idx++];
+            Mode &md = candidates[count++];
             md.n = n;
             md.m = m;
             md.bessel_zero = j;
             md.ratio = j / j01;
         }
     }
-    std::sort(t.modes, t.modes + kModeCount,
+    std::sort(candidates, candidates + count,
               [](const Mode &a, const Mode &b) { return a.ratio < b.ratio; });
+    for (int i = 0; i < kModeCount; ++i) t.modes[i] = candidates[i];
+
     t.ratio_min = t.modes[0].ratio;
     t.ratio_max = t.modes[kModeCount - 1].ratio;
 
@@ -1100,9 +1242,12 @@ struct Mode {
     double bessel_zero;
 };
 
-inline constexpr int kMaxN = 5;
-inline constexpr int kMaxM = 4;
-inline constexpr int kModeCount = (kMaxN + 1) * kMaxM;
+// The table holds the lowest kModeCount modes. Candidates are generated on this
+// wider (n, m) grid because the lowest 24 are not a rectangle in (n, m): the set
+// reaches (6,1) and (1,5) while excluding e.g. (5,4).
+inline constexpr int kMaxN = 6;
+inline constexpr int kMaxM = 5;
+inline constexpr int kModeCount = 24;
 
 struct ModeTable {
     Mode modes[kModeCount];
@@ -1177,6 +1322,8 @@ const ParamInfo kParams[kParamCount] = {
     {ParamId::Stick2Azimuth, "stick2_azimuth", "Stick 2 Angle", "deg", 0.0, 360.0, 45.0, false,
      ParamInfo::Curve::Linear},
     {ParamId::Stick2Velocity, "stick2_velocity", "Stick 2 Vel", "%", 0.0, 1.0, 1.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Pressure, "pressure", "Pressure", "%", 0.0, 1.0, 0.0, false,
      ParamInfo::Curve::Linear},
 };
 
@@ -1331,6 +1478,7 @@ enum class ParamId : std::uint32_t {
     Stick2Radius,
     Stick2Azimuth,
     Stick2Velocity,
+    Pressure,      // palm pressure after the strike, a decaying tension change
     Count
 };
 
@@ -1619,7 +1767,11 @@ Synth::Synth()
     tuning_hz_ = params_[static_cast<int>(ParamId::Tune)];
 
     const ModeTable &table = mode_table();
-    for (int i = 0; i < kModeN; ++i) ratios_[i] = table.modes[i].ratio;
+    for (int i = 0; i < kModeN; ++i) {
+        ratios_[i] = table.modes[i].ratio;
+        loaded_n_[i] = table.modes[i].n;
+        loaded_m_[i] = table.modes[i].m;
+    }
 
     load_radius_.store(params_[static_cast<int>(ParamId::LoadRadius)], std::memory_order_relaxed);
     load_density_.store(params_[static_cast<int>(ParamId::LoadDensity)], std::memory_order_relaxed);
@@ -1679,6 +1831,8 @@ void Synth::recalc_modes()
     for (int i = 0; i < kModeN; ++i) {
         const Mode &md = table.modes[i];
         shapes_[i] = md;
+        shapes_[i].n = loaded_n_[i];
+        shapes_[i].m = loaded_m_[i];
 
         freq_[i] = tuning_hz_ * ratios_[i];
 
@@ -1748,17 +1902,25 @@ bool Synth::solve_loading()
     load.load_radius = radius > 0.0 ? radius : 0.0;
     load.density_ratio = density > 1.0 ? density : 1.0;
 
-    double ratios[kModeCount];
+    constexpr int kCandidates = (kMaxN + 1) * kMaxM;
+    double ratios[kCandidates];
+    int ids_n[kCandidates];
+    int ids_m[kCandidates];
     int count = 0;
-    loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count);
+    loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count, ids_n, ids_m);
     if (count < kModeN) {
         clear_request();
         return false;
     }
+    if (count > kModeN) count = kModeN; // already ascending: keep the lowest
 
     ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
-    for (int i = 0; i < kModeN; ++i) published_ratios_[i] = ratios[i];
+    for (int i = 0; i < kModeN; ++i) {
+        published_ratios_[i] = ratios[i];
+        published_n_[i] = ids_n[i];
+        published_m_[i] = ids_m[i];
+    }
     std::atomic_thread_fence(std::memory_order_release);
     ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 
@@ -1775,11 +1937,21 @@ void Synth::adopt_ratios()
 
     std::atomic_thread_fence(std::memory_order_acquire);
     double ratios[kModeN];
-    for (int i = 0; i < kModeN; ++i) ratios[i] = published_ratios_[i];
+    int ids_n[kModeN];
+    int ids_m[kModeN];
+    for (int i = 0; i < kModeN; ++i) {
+        ratios[i] = published_ratios_[i];
+        ids_n[i] = published_n_[i];
+        ids_m[i] = published_m_[i];
+    }
     std::atomic_thread_fence(std::memory_order_acquire);
     if (ratio_seq_.load(std::memory_order_relaxed) != s0) return;
 
-    for (int i = 0; i < kModeN; ++i) ratios_[i] = ratios[i];
+    for (int i = 0; i < kModeN; ++i) {
+        ratios_[i] = ratios[i];
+        loaded_n_[i] = ids_n[i];
+        loaded_m_[i] = ids_m[i];
+    }
     adopted_seq_ = s0;
     modes_dirty_ = true;
 }
@@ -1835,7 +2007,6 @@ void Synth::strike(double velocity)
         body_y2_[i] = 0.0;
     }
 
-    const ModeTable &table = mode_table();
     const double radius = params_[static_cast<int>(ParamId::StrikeRadius)];
     const double beater = params_[static_cast<int>(ParamId::Beater)];
     const double drop_st = params_[static_cast<int>(ParamId::PitchDrop)];
@@ -1853,17 +2024,16 @@ void Synth::strike(double velocity)
 
     double total_weight = 0.0;
     for (int i = 0; i < kModeN; ++i) {
-        const Mode &md = table.modes[i];
-        double exc = strike_excitation(md.n, md.m, radius);
-        mode_angle_[i] = md.n * strike_phi_;
+        double exc = strike_excitation(loaded_n_[i], loaded_m_[i], radius);
+        mode_angle_[i] = loaded_n_[i] * strike_phi_;
         if (stick2_level > 0.0) {
-            const double exc2 =
-                stick2_level * stick2_vel * strike_excitation(md.n, md.m, stick2_radius);
+            const double exc2 = stick2_level * stick2_vel * strike_excitation(
+                                    loaded_n_[i], loaded_m_[i], stick2_radius);
             if (exc2 > 0.0) {
-                const double a =
-                    exc * std::cos(md.n * strike_phi_) + exc2 * std::cos(md.n * stick2_phi);
-                const double b =
-                    exc * std::sin(md.n * strike_phi_) + exc2 * std::sin(md.n * stick2_phi);
+                const double a = exc * std::cos(loaded_n_[i] * strike_phi_) +
+                                 exc2 * std::cos(loaded_n_[i] * stick2_phi);
+                const double b = exc * std::sin(loaded_n_[i] * strike_phi_) +
+                                 exc2 * std::sin(loaded_n_[i] * stick2_phi);
                 exc = std::sqrt(a * a + b * b);
                 mode_angle_[i] = std::atan2(b, a);
             }
@@ -1888,6 +2058,7 @@ void Synth::strike(double velocity)
 
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
+    pressure_env_ = 1.0; // the hand lands with the stroke, then relaxes
     ++strike_count_;
     noise_state_ = 0x9E3779B9u ^ (strike_count_ * 2654435761u);
     active_ = true;
@@ -1912,6 +2083,7 @@ void Synth::reset()
     dc_y1_ = 0.0;
     kettle_p_ = 0.0;
     kettle_pv_ = 0.0;
+    pressure_env_ = 0.0;
     std::fill(std::begin(body_y1_), std::end(body_y1_), 0.0);
     std::fill(std::begin(body_y2_), std::end(body_y2_), 0.0);
     bend_ = 1.0;
@@ -1937,11 +2109,18 @@ void Synth::process(float *out, std::uint32_t frames)
         const double bend_smooth = 1.0 - std::pow(1.0 - bend_coeff_, static_cast<double>(chunk));
         bend_ += (1.0 - bend_) * bend_smooth;
 
+        // Palm pressure relaxes with a 0.4 s half-life and lowers the pitch by
+        // up to five percent. This is a global tension scale, not the local
+        // deformation of a real hand (LIMITATIONS.md 2.3).
+        pressure_env_ *= std::pow(0.5, static_cast<double>(chunk) / (0.4 * sample_rate_));
+        const double pitch_scale =
+            1.0 - params_[static_cast<int>(ParamId::Pressure)] * 0.05 * pressure_env_;
+
         double cosw[kModeN];
         double sinw[kModeN];
         double mag[kModeN];
         for (int i = 0; i < kModeN; ++i) {
-            const double w = kTwoPi * freq_[i] * bend_ * inv_sample_rate_;
+            const double w = kTwoPi * freq_[i] * bend_ * pitch_scale * inv_sample_rate_;
             cosw[i] = std::cos(w);
             sinw[i] = std::sin(w);
             mag[i] = decay_[i];
@@ -1949,7 +2128,7 @@ void Synth::process(float *out, std::uint32_t frames)
         double coswb[kModeN];
         double sinwb[kModeN];
         for (int i = 0; i < kModeN; ++i) {
-            const double wb = kTwoPi * freq_b_[i] * bend_ * inv_sample_rate_;
+            const double wb = kTwoPi * freq_b_[i] * bend_ * pitch_scale * inv_sample_rate_;
             coswb[i] = std::cos(wb);
             sinwb[i] = std::sin(wb);
         }
@@ -2186,6 +2365,10 @@ private:
 
     double ratios_[kModeN] = {};
     Mode shapes_[kModeN] = {};
+    // Identity of each sounding partial, from the solver. The loaded order can
+    // differ from the unloaded one, so excitation and display follow these.
+    int loaded_n_[kModeN] = {};
+    int loaded_m_[kModeN] = {};
 
     std::atomic<double> load_radius_{0.0};
     std::atomic<double> load_density_{1.0};
@@ -2193,6 +2376,8 @@ private:
 
     std::atomic<std::uint32_t> ratio_seq_{0};
     double published_ratios_[kModeN] = {};
+    int published_n_[kModeN] = {};
+    int published_m_[kModeN] = {};
     std::uint32_t adopted_seq_ = 0;
     double solved_radius_ = -1.0;
     double solved_density_ = -1.0;
@@ -2202,6 +2387,9 @@ private:
     double tuning_hz_ = 55.0;
     double bend_ = 1.0;
     double coupling_ = 0.0;
+    // Palm pressure: a decaying tension change after the strike. A global pitch
+    // scale, not a local 2D deformation (see LIMITATIONS.md 2.3).
+    double pressure_env_ = 0.0;
 
     double kettle_k_ = 0.0;
     double kettle_vol_[kModeN] = {};
@@ -2738,7 +2926,8 @@ void Gui::render_frame()
     last_frame_time_ = GetFrameTime();
     const StickPlacement stick = stick_placement();
     const StickPlacement stick2 = stick_placement2();
-    renderer_.update(snap_, last_frame_time_, stick);
+    const core::Loading load = loading();
+    renderer_.update(snap_, last_frame_time_, stick, load);
 
     if (tab_ == Tab::Membrane) {
         const unsigned int plot_tex = renderer_.draw_to_target(
@@ -2754,7 +2943,7 @@ void Gui::render_frame()
     } else {
         DrawRectangleRec(Rectangle{ui_.plot.x, ui_.plot.y, ui_.plot.w, ui_.plot.h},
                          Color{252, 252, 254, 255});
-        draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_,
+        draw_bessel_plot(ui_.plot, ui_.scale, snap_, last_frame_time_, load,
                          bessel_show_loudest_,
                          bessel_normalise_curves_ ? CurveScale::Normalised
                                                   : CurveScale::Amplitude);
@@ -2800,6 +2989,19 @@ StickPlacement Gui::stick_placement2() const
     s.tilt_deg = static_cast<float>(physical(core::ParamId::StickTilt));
     s.load_radius = static_cast<float>(physical(core::ParamId::LoadRadius));
     return s;
+}
+
+core::Loading Gui::loading() const
+{
+    core::Loading l;
+    if (!cb_.param_get) return l;
+    l.load_radius = core::param_from_normalised(
+        core::ParamId::LoadRadius, cb_.param_get(cb_.user, core::ParamId::LoadRadius));
+    l.density_ratio = core::param_from_normalised(
+        core::ParamId::LoadDensity, cb_.param_get(cb_.user, core::ParamId::LoadDensity));
+    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
+    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
+    return l;
 }
 
 void Gui::draw_ui()
@@ -3264,6 +3466,8 @@ private:
 
     StickPlacement stick_placement() const;
     StickPlacement stick_placement2() const;
+    // Current loading from the parameter mirror, for the loaded-shape displays.
+    core::Loading loading() const;
 
     bool created_ = false;
     bool embedded_ = false;
@@ -3568,7 +3772,8 @@ enum class DiscMode {
     Loudest,
 };
 
-void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, DiscMode mode)
+void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s,
+                       const core::Loading &loading, DiscMode mode)
 {
     const core::ModeTable &table = core::mode_table();
 
@@ -3597,13 +3802,24 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
 
     static int band_index[kDiscResolution * kDiscResolution];
 
+    static core::LoadedShapes loaded;
+    static core::Loading cached;
+    static bool loaded_valid = false;
+    if (!loaded_valid || cached.load_radius != loading.load_radius ||
+        cached.density_ratio != loading.density_ratio) {
+        loaded_valid = core::build_loaded_shapes(loading, core::kMaxN, core::kMaxM, loaded);
+        cached = loading;
+    }
+
     constexpr int kRadialLut = 256;
     float radial_lut[core::kModeCount][kRadialLut];
     for (int k = 0; k < core::kModeCount; ++k)
-        for (int q = 0; q < kRadialLut; ++q)
-            radial_lut[k][q] = static_cast<float>(core::radial_shape(
-                table.modes[k].n, table.modes[k].m,
-                static_cast<double>(q) / static_cast<double>(kRadialLut - 1)));
+        for (int q = 0; q < kRadialLut; ++q) {
+            const double rho = static_cast<double>(q) / static_cast<double>(kRadialLut - 1);
+            radial_lut[k][q] = static_cast<float>(
+                loaded_valid ? loaded.at(k, rho)
+                             : core::radial_shape(table.modes[k].n, table.modes[k].m, rho));
+        }
 
     constexpr int kNoCell = -32768;
 
@@ -3808,7 +4024,7 @@ void draw_legend(const UiRect &plot, float s)
 }
 
 void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, float,
-                      bool loudest_only, CurveScale curve_scale)
+                      const core::Loading &loading, bool loudest_only, CurveScale curve_scale)
 {
     const float margin_top = 30.0f * s;
     const float axis_label_h = 20.0f * s;
@@ -3887,7 +4103,7 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
                      Color{252, 252, 254, 255});
     DrawRectangleLinesEx(Rectangle{disc_area.x, disc_area.y, disc_area.w, disc_area.h}, 1.0f,
                          Color{222, 226, 234, 255});
-    draw_surface_disc(disc_area, snap, s,
+    draw_surface_disc(disc_area, snap, s, loading,
                       loudest_only ? DiscMode::Loudest : DiscMode::Sum);
     {
         const int size = static_cast<int>(11.0f * s);
@@ -3920,7 +4136,8 @@ enum class CurveScale {
 };
 
 void draw_bessel_plot(const UiRect &area, float scale, const core::Snapshot &snap,
-                      float dt_seconds, bool loudest_only, CurveScale curve_scale);
+                      float dt_seconds, const core::Loading &loading, bool loudest_only,
+                      CurveScale curve_scale);
 
 }
 >>
@@ -4289,7 +4506,7 @@ void MembraneRenderer::build_geometry()
 }
 
 void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
-                             const StickPlacement &stick)
+                             const StickPlacement &stick, const core::Loading &loading)
 {
     if (!positions_) return;
 
@@ -4308,12 +4525,19 @@ void MembraneRenderer::update(const core::Snapshot &snap, float dt_seconds,
 
     float peak = 0.0f;
 
+    if (!loaded_valid_ || cached_loading_.load_radius != loading.load_radius ||
+        cached_loading_.density_ratio != loading.density_ratio) {
+        loaded_valid_ = core::build_loaded_shapes(loading, core::kMaxN, core::kMaxM, loaded_);
+        cached_loading_ = loading;
+    }
+
     float radial[kMaxV + 1][core::kModeCount];
     for (int v = 0; v <= grid_v_; ++v) {
         const float rho = static_cast<float>(v) / static_cast<float>(grid_v_);
         for (int i = 0; i < core::kModeCount; ++i)
-            radial[v][i] =
-                static_cast<float>(core::radial_shape(table.modes[i].n, table.modes[i].m, rho));
+            radial[v][i] = static_cast<float>(
+                loaded_valid_ ? loaded_.at(i, rho)
+                              : core::radial_shape(table.modes[i].n, table.modes[i].m, rho));
     }
 
     for (int v = 0; v <= grid_v_; ++v) {
@@ -4645,7 +4869,8 @@ public:
     MembraneRenderer(const MembraneRenderer &) = delete;
     MembraneRenderer &operator=(const MembraneRenderer &) = delete;
 
-    void update(const core::Snapshot &snap, float dt_seconds, const StickPlacement &stick);
+    void update(const core::Snapshot &snap, float dt_seconds, const StickPlacement &stick,
+                const core::Loading &loading);
 
     unsigned int draw_to_target(int width, int height, const ViewState &view,
                                 const StickPlacement &stick, const StickPlacement &stick2);
@@ -4693,6 +4918,12 @@ private:
     bool uploaded_ = false;
 
     float last_peak_ = 0.0f;
+
+    // Loaded-shape table for the current loading, rebuilt only when the loading
+    // changes (it costs one solver pass plus the normalisation scans).
+    core::LoadedShapes loaded_;
+    core::Loading cached_loading_{};
+    bool loaded_valid_ = false;
 
     DisplayBlend blend_{};
     float strike_pulse_ = 0.0f;
@@ -6318,6 +6549,7 @@ int main()
 <<test_loading>>= file: tests/test_loading.cpp
 #include "core/bessel.hpp"
 #include "core/loading.hpp"
+#include "core/membrane.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6525,6 +6757,48 @@ int main()
                       "40 random loading points are complete and ascending (min gap %.1e)",
                       worst_gap);
         check(bad == 0, buf, worst_gap);
+    }
+
+    std::printf("loaded radial shape\n");
+    {
+        Loading none;
+        bool matches = true;
+        for (int n = 0; n <= 3 && matches; ++n) {
+            for (int m = 1; m <= 3 && matches; ++m) {
+                for (int i = 0; i <= 10; ++i) {
+                    const double rho = static_cast<double>(i) / 10.0;
+                    const double a = loaded_radial_shape(none, n, m, rho);
+                    const double b = radial_shape(n, m, rho);
+                    if (std::fabs(a - b) > 1e-6) {
+                        matches = false;
+                        break;
+                    }
+                }
+            }
+        }
+        check(matches, "unloaded loaded-shape equals the Bessel basis");
+    }
+
+    std::printf("loaded shape table\n");
+    {
+        Loading none;
+        LoadedShapes table;
+        const bool built = build_loaded_shapes(none, 6, 5, table);
+        check(built && table.count == kMaxLoadedShapes, "table builds", table.count);
+
+        bool matches = true;
+        for (int i = 0; i < table.count && matches; ++i) {
+            for (int q = 0; q <= 10; ++q) {
+                const double rho = static_cast<double>(q) / 10.0;
+                const double a = table.at(i, rho);
+                const double b = radial_shape(table.n[i], table.m[i], rho);
+                if (std::fabs(a - b) > 1e-9) {
+                    matches = false;
+                    break;
+                }
+            }
+        }
+        check(matches, "unloaded table shapes equal the Bessel basis");
     }
 
     std::printf("degenerate input\n");
@@ -6817,10 +7091,11 @@ int main()
                 if (mode_colour(n) != mode_colour(n)) same_within = false;
         check(same_within, "a family has one stable colour");
 
+        // The palette cycles after six families, so only adjacent ones must
+        // differ; there are now more angular orders than colours.
         bool distinct = true;
-        for (int a = 0; a <= bassel::core::kMaxN && distinct; ++a)
-            for (int b = a + 1; b <= bassel::core::kMaxN; ++b)
-                if (mode_colour(a) == mode_colour(b)) distinct = false;
+        for (int n = 0; n < bassel::core::kMaxN; ++n)
+            if (mode_colour(n) == mode_colour(n + 1)) distinct = false;
         check(distinct, "adjacent families are distinguishable");
 
         const unsigned int a = mode_colour(-1);
@@ -7445,18 +7720,18 @@ double rms_range(const std::vector<float> &x, std::size_t from, std::size_t to)
 
 constexpr int kBandCount = 24;
 constexpr double kFingerprint[12][kBandCount] = {
-    {-37.092, -34.238, -31.279, -27.723, -23.321, -17.195, 0.000, -18.608, -29.215, -13.027, -28.660, -16.636, -33.697, -33.195, -38.299, -32.194, -47.211, -40.514, -38.773, -41.318, -39.658, -50.994, -45.651, -35.849},
-    {-32.670, -31.573, -28.412, 0.000, -12.463, -24.588, -12.652, -14.474, -22.307, -20.573, -17.727, -26.359, -24.769, -33.813, -36.766, -38.314, -42.981, -52.148, -46.490, -48.529, -46.984, -58.447, -52.486, -43.853},
-    {-40.010, -40.237, -38.618, -32.485, -30.068, -22.035, -17.130, -30.313, 0.000, -29.785, -21.187, -32.184, -24.066, -38.860, -26.597, -30.471, -34.211, -35.630, -33.493, -36.645, -26.786, -28.893, -31.765, -63.458},
-    {-49.011, -47.132, -44.746, -41.241, -37.373, -33.740, -28.028, 0.000, -27.592, -38.510, -44.928, -29.647, -31.028, -41.300, -27.981, -40.825, -44.990, -54.865, -46.846, -49.930, -46.965, -56.141, -53.359, -41.737},
-    {-31.108, -28.168, -24.810, -20.466, -13.896, 0.000, -14.665, -22.838, -35.195, -19.417, -22.785, -23.736, -25.701, -35.129, -28.650, -26.350, -36.761, -32.787, -34.357, -38.262, -25.174, -26.067, -30.588, -38.906},
-    {-21.136, -16.520, -6.591, 0.000, -12.959, -3.580, -7.335, -18.132, -13.365, -19.671, -22.017, -22.845, -23.028, -31.109, -32.065, -27.757, -38.588, -35.605, -34.389, -38.691, -27.505, -29.338, -33.376, -33.006},
+    {-37.122, -34.257, -31.288, -27.734, -23.339, -17.207, 0.000, -18.586, -29.117, -13.017, -28.606, -16.641, -33.467, -32.843, -37.652, -31.510, -35.906, -48.413, -40.099, -42.565, -40.447, -51.336, -46.485, -36.208},
+    {-32.662, -31.566, -28.406, 0.000, -12.466, -24.603, -12.652, -14.482, -22.326, -20.587, -17.739, -27.213, -24.566, -41.222, -35.678, -37.876, -42.536, -51.447, -46.172, -48.191, -46.732, -58.121, -52.210, -43.717},
+    {-40.088, -40.277, -38.614, -32.544, -30.046, -22.053, -17.116, -30.258, 0.000, -29.672, -21.208, -32.038, -23.953, -37.272, -26.858, -30.686, -37.950, -37.045, -34.123, -35.824, -26.697, -28.502, -32.229, -48.280},
+    {-49.146, -47.284, -44.898, -41.374, -37.487, -33.841, -28.097, 0.000, -27.470, -37.912, -44.792, -28.714, -39.422, -35.417, -31.539, -41.573, -34.872, -54.368, -46.833, -50.020, -47.046, -56.073, -53.501, -41.756},
+    {-31.173, -28.220, -24.852, -20.506, -13.920, 0.000, -14.618, -22.659, -34.417, -19.056, -24.366, -19.369, -26.683, -32.072, -26.433, -27.444, -37.261, -33.193, -34.713, -37.219, -25.529, -26.171, -30.995, -39.884},
+    {-21.470, -16.815, -6.666, 0.000, -12.460, -3.997, -13.646, -14.182, -12.176, -21.894, -21.512, -21.195, -22.206, -30.595, -32.217, -27.539, -37.869, -35.904, -34.559, -39.584, -27.529, -29.196, -33.175, -33.020},
     {-29.571, -30.972, -28.563, -25.730, -21.604, -19.078, -13.603, -9.300, 0.000, -6.718, -17.451, -10.600, -8.733, -13.447, -15.790, -15.515, -20.169, -14.074, -21.010, -37.605, -8.739, -12.117, -17.498, -19.362},
-    {-39.324, -35.921, -32.005, -26.588, 0.000, -20.221, -29.812, -46.537, -27.269, -40.200, -33.072, -29.846, -36.000, -37.769, -45.427, -40.310, -47.302, -56.528, -48.679, -51.809, -48.699, -57.593, -55.123, -43.346},
-    {-16.744, -15.224, -10.247, 0.000, -17.821, -3.320, -1.835, -14.244, -14.665, -15.218, -4.599, -4.499, -18.222, -22.864, -25.716, -26.891, -30.006, -34.948, -34.451, -36.193, -36.196, -43.489, -40.793, -36.286},
-    {-16.540, 0.000, -13.013, -5.664, -12.165, -13.010, -16.771, -17.280, -26.181, -21.207, -20.235, -22.454, -24.974, -29.968, -32.371, -31.114, -36.317, -46.798, -38.657, -40.908, -38.942, -50.069, -44.799, -35.011},
-    {-38.124, -38.854, -36.380, -33.597, -29.630, -26.779, -18.273, 0.000, -21.857, -10.443, -28.003, -25.607, -21.451, -39.315, -21.048, -27.151, -25.796, -20.434, -30.371, -35.140, -16.162, -19.089, -25.702, -23.552},
-    {-38.330, -35.002, -31.202, -26.018, 0.000, -21.853, -12.561, -30.101, -25.918, -25.057, -32.543, -30.220, -39.040, -35.459, -40.246, -39.616, -45.201, -56.107, -47.497, -49.928, -47.718, -58.515, -53.727, -43.426},
+    {-39.361, -35.955, -32.033, -26.608, 0.000, -20.202, -29.738, -45.900, -27.165, -39.539, -32.561, -26.860, -34.758, -42.549, -41.912, -40.630, -47.823, -56.255, -48.953, -52.228, -48.955, -57.472, -55.448, -43.434},
+    {-16.811, -15.277, -10.293, 0.000, -17.637, -3.273, -1.880, -14.261, -14.332, -15.741, -4.542, -19.458, -20.982, -24.742, -27.306, -28.194, -31.326, -36.554, -35.739, -37.464, -37.288, -45.050, -41.911, -37.049},
+    {-16.571, 0.000, -13.406, -5.633, -12.130, -12.966, -16.666, -16.898, -25.234, -21.218, -22.041, -23.347, -25.675, -30.692, -33.065, -31.668, -36.963, -47.624, -39.195, -41.490, -39.443, -50.491, -45.333, -35.404},
+    {-37.942, -38.841, -36.390, -33.632, -29.668, -26.877, -18.211, 0.000, -21.708, -10.348, -28.025, -25.551, -21.275, -37.378, -20.291, -26.475, -25.382, -19.928, -29.647, -34.549, -15.587, -18.491, -25.127, -22.876},
+    {-38.348, -35.014, -31.209, -26.024, 0.000, -21.840, -12.568, -30.029, -25.870, -25.015, -32.464, -30.048, -36.459, -37.729, -41.219, -40.167, -45.798, -56.746, -47.935, -50.396, -48.125, -58.830, -54.152, -43.762},
 };
 
 }
@@ -7821,6 +8096,27 @@ int main()
         }
         check(same_as_one, "zero second-stick velocity is the one-stick sound");
         check(vel_changes, "second-stick velocity changes the sound");
+    }
+
+    std::printf("palm pressure\n");
+    {
+        auto render_press = [&](double pressure) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Decay, 2.0);
+            s.set_param(ParamId::Pressure, pressure);
+            s.strike(1.0);
+            return render(s, 0.6, sr);
+        };
+        const auto dry = render_press(0.0);
+        const auto pressed = render_press(1.0);
+        std::vector<float> dtail(dry.begin() + 2400, dry.begin() + 12000);
+        std::vector<float> ptail(pressed.begin() + 2400, pressed.begin() + 12000);
+        const double dcents = peak_cents_off(dtail, 55.0, sr);
+        const double pcents = peak_cents_off(ptail, 55.0, sr);
+        check(pcents < dcents - 10.0, "pressure lowers the pitch", pcents - dcents);
+        check(peak_abs(pressed) < 4.0, "pressure stays bounded", peak_abs(pressed));
     }
 
     std::printf("snapshot\n");

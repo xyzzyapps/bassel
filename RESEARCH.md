@@ -154,6 +154,27 @@ says what it does and which `math_dsp` module or paper explains it, and code
 comments move into that prose (the code keeps only what markdown cannot say,
 such as a one-line warning next to a trap).
 
+## Eccentric loading: chosen method
+
+The off-centre patch breaks separability, so the analytic radial solver cannot
+represent it. The cheapest correct route, given the existing basis, is a
+Galerkin projection:
+
+1. Basis: the 24 unloaded modes `phi_i = J_ni(j_i r) cos(n_i phi)`.
+2. Stiffness is diagonal in this basis: `K_ii = j_i^2 * N_i`, where `N_i` is the
+   unloaded norm integral.
+3. Mass matrix: `M = diag(N) + (sigma - 1) * P`, where `P_ij` integrates
+   `phi_i phi_j` over the offset patch disc (patch-local polar grid, skipping
+   points outside the head).
+4. Solve `K v = lambda M v` by Cholesky `M = L L^T`, forming
+   `A = L^-1 K L^-T`, and a cyclic Jacobi eigendecomposition (24x24).
+5. Partial ratios are `sqrt(lambda_i / lambda_0)`.
+
+Acceptance: at offset zero the Galerkin ratios must agree with the analytic
+composite solver (that is the correctness proof), and at non-zero offset the
+degenerate pairs must split. Palm pressure is already modelled as a global
+decaying pitch bend; the eccentric solve would make it local.
+
 ## Method
 
 For each source: derive or reproduce one key figure with a lab script under

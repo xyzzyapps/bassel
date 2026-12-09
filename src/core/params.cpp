@@ -50,6 +50,8 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Stick2Velocity, "stick2_velocity", "Stick 2 Vel", "%", 0.0, 1.0, 1.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::Pressure, "pressure", "Pressure", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
 };
 
 const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};

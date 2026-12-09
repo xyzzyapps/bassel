@@ -134,7 +134,12 @@ snapshot instead of reporting silence.
 
 ## 2. Acoustic fidelity
 
-### 2.1 The visualisation does not show the loaded mode shapes
+### 2.1 (fixed) The visualisation did not show the loaded mode shapes
+
+**Status. Fixed.** `loaded_radial_shape` and the `LoadedShapes` table now feed the
+3D surface and the Bessel disc; the table is rebuilt only when the loading
+changes. The mode set was also corrected to the true lowest 24, so the solver's
+identities pair with the displayed shapes.
 
 **What.** The sound uses the solver's partial ratios, but the 3D surface and the
 Bessel tab's radial panel still draw `J_n(j_nm rho)` from `mode_table()`, i.e. the
@@ -188,7 +193,14 @@ effect is subtle rather than dramatic, which is why it has not been obvious.
 **Fix.** Use `ratios_[i]` in both expressions. One-line change, but it alters every
 loaded preset's timbre, so the presets' `damping` values would need re-checking.
 
-### 2.3 Eccentric loading is not modelled, so the bayan does not "speak"
+### 2.3 (partly fixed) Eccentric loading is not modelled; palm pressure is a global bend
+
+`Pressure` now applies a decaying tension change after the strike (up to a five
+percent pitch drop, 0.4 s half-life). It is a global pitch scale, not the local
+deformation of a hand on an off-centre patch. The bayan's actual "speak" needs
+the eccentric solve described below.
+
+### 2.3 (original note) Eccentric loading is not modelled, so the bayan did not "speak"
 
 **What.** Real tabla bayan and mridangam heads have their syahi placed **off
 centre**. Players then press the heel of the hand on the bare side and slide it,
@@ -524,8 +536,8 @@ Listed so they are not mistaken for missing work:
 | 1.1 | solver ran on the audio thread, 4x overrun | **fixed** | done |
 | 1.2 | GUI reads/writes synth state unsynchronised | **fixed** | done |
 | 2.2 | damping used the unloaded ratio | **fixed** | done |
-| 2.1 | visualisation shows unloaded mode shapes | **medium** — picture contradicts sound | medium |
-| 2.3 | no eccentric loading, bayan does not speak | **medium** — missing the bayan's signature | large |
+| 2.1 | visualisation showed unloaded mode shapes | **fixed** | done |
+| 2.3 | eccentric loading missing (palm pressure added) | **medium** — missing the bayan's signature | large |
 | 2.4 | kettle air spring added, no Helmholtz resonance yet | **medium** | medium |
 | 4.4 | presets cannot be automated | **medium** | small |
 | 1.3 | snapshot reader can silently give up | **fixed** | done |

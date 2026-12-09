@@ -8,12 +8,12 @@
 namespace bassel::core {
 namespace {
 
-double integrate_to_rim(int n, double k, double from, double u0, double du0)
+double integrate_bessel(int n, double k, double from, double to, double u0, double du0)
 {
-    if (!(from < 1.0)) return u0;
+    if (!(from < to)) return u0;
 
     constexpr double kStepsPerUnit = 16.0 * 15.0;
-    const double span = 1.0 - from;
+    const double span = to - from;
     const int steps = std::max(8, static_cast<int>(span * kStepsPerUnit));
     const double h = span / static_cast<double>(steps);
 
@@ -77,7 +77,7 @@ double rim_value(int n, double k, double sigma, double b)
 
     if (b >= 1.0 - 1e-12) return u0;
 
-    return integrate_to_rim(n, k, b, u0, du0);
+    return integrate_bessel(n, k, b, 1.0, u0, du0);
 }
 
 double bisect_root(int n, double lo, double hi, double sigma, double b)
@@ -165,8 +165,116 @@ double loaded_fundamental_ratio(const Loading &loading)
     return best / reference;
 }
 
+double loaded_radial_shape(const Loading &loading, int n, int m, double rho)
+{
+    if (n < 0) n = -n;
+    if (m < 1 || m > 24) return 0.0;
+    if (rho < 0.0) rho = 0.0;
+    if (rho > 1.0) rho = 1.0;
+
+    const double sigma = loading.density_ratio > 1.0 ? loading.density_ratio : 1.0;
+    double b = loading.load_radius;
+    if (b < 0.0) b = 0.0;
+    if (b > 1.0) b = 1.0;
+    const bool unloaded = !(sigma > 1.0) || !(b > 1e-6);
+
+    // Loading only lowers a mode's k, so the unloaded zero is a safe bound.
+    const double k_max = bessel_zero(n, m) * 1.10;
+    LoadedMode found[24];
+    const int count = solve_loaded_modes(n, loading, m, k_max, found);
+    if (count < m) return 0.0;
+    const double k = found[m - 1].k;
+    const double k_in = k * std::sqrt(sigma);
+
+    const auto value = [&](double x) {
+        if (x < 0.0) x = 0.0;
+        if (unloaded || x <= b) return bessel_j(n, (unloaded ? k : k_in) * x);
+        return integrate_bessel(n, k, b, x, bessel_j(n, k_in * b),
+                                k_in * bessel_j_prime(n, k_in * b));
+    };
+
+    // Normalise to peak 1, on the same grid membrane.cpp uses, so the unloaded
+    // limit matches radial_shape exactly.
+    double peak = 0.0;
+    for (int i = 0; i <= 200; ++i) {
+        const double x = static_cast<double>(i) / 200.0;
+        peak = std::max(peak, std::fabs(value(x)));
+    }
+    if (!(peak > 0.0)) return 0.0;
+    return value(rho) / peak;
+}
+
+double LoadedShapes::at(int mode, double rho) const
+{
+    if (mode < 0 || mode >= count) return 0.0;
+    if (rho < 0.0) rho = 0.0;
+    if (rho > 1.0) rho = 1.0;
+
+    const double sigma = loading.density_ratio > 1.0 ? loading.density_ratio : 1.0;
+    double b = loading.load_radius;
+    if (b < 0.0) b = 0.0;
+    if (b > 1.0) b = 1.0;
+    const bool unloaded = !(sigma > 1.0) || !(b > 1e-6);
+
+    const int n = this->n[mode];
+    const double k = this->k[mode];
+    const double k_in = k * std::sqrt(sigma);
+
+    double v = 0.0;
+    if (unloaded || rho <= b) {
+        v = bessel_j(n, (unloaded ? k : k_in) * rho);
+    } else {
+        v = integrate_bessel(n, k, b, rho, bessel_j(n, k_in * b),
+                             k_in * bessel_j_prime(n, k_in * b));
+    }
+    return norm[mode] > 0.0 ? v / norm[mode] : 0.0;
+}
+
+bool build_loaded_shapes(const Loading &loading, int max_n, int max_m, LoadedShapes &out)
+{
+    out = LoadedShapes{};
+    out.loading = loading;
+    if (max_n < 0 || max_m < 1) return false;
+
+    constexpr int kCap = 128;
+    double ratios[kCap];
+    double ks[kCap];
+    int ids_n[kCap];
+    int ids_m[kCap];
+    int count = 0;
+    loaded_partial_ratios(loading, max_n, max_m, ratios, &count, ids_n, ids_m, ks);
+    if (count < kMaxLoadedShapes) return false;
+
+    const double sigma = loading.density_ratio > 1.0 ? loading.density_ratio : 1.0;
+    double b = loading.load_radius;
+    if (b < 0.0) b = 0.0;
+    if (b > 1.0) b = 1.0;
+    const bool unloaded = !(sigma > 1.0) || !(b > 1e-6);
+
+    for (int i = 0; i < kMaxLoadedShapes; ++i) {
+        out.n[i] = ids_n[i];
+        out.m[i] = ids_m[i];
+        out.k[i] = ks[i];
+
+        const int n = ids_n[i];
+        const double k_in = ks[i] * std::sqrt(sigma);
+        double peak = 0.0;
+        for (int q = 0; q <= 200; ++q) {
+            const double x = static_cast<double>(q) / 200.0;
+            const double v = (unloaded || x <= b)
+                                 ? bessel_j(n, (unloaded ? ks[i] : k_in) * x)
+                                 : integrate_bessel(n, ks[i], b, x, bessel_j(n, k_in * b),
+                                                    k_in * bessel_j_prime(n, k_in * b));
+            peak = std::max(peak, std::fabs(v));
+        }
+        out.norm[i] = peak;
+    }
+    out.count = kMaxLoadedShapes;
+    return true;
+}
+
 void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double *out,
-                           int *out_count)
+                           int *out_count, int *out_n, int *out_m, double *out_k)
 {
     if (out_count) *out_count = 0;
     if (!out || !out_count || max_n < 0 || max_m < 1) return;
@@ -203,7 +311,12 @@ void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double 
     const double fundamental = raw[0].k;
     const int wanted = (max_n + 1) * max_m;
     const int take = std::min(n_raw, std::min(wanted, 64));
-    for (int i = 0; i < take; ++i) out[i] = raw[i].k / fundamental;
+    for (int i = 0; i < take; ++i) {
+        out[i] = raw[i].k / fundamental;
+        if (out_n) out_n[i] = raw[i].n;
+        if (out_m) out_m[i] = raw[i].m;
+        if (out_k) out_k[i] = raw[i].k;
+    }
     *out_count = take;
 }
 

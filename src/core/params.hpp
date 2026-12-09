@@ -26,6 +26,7 @@ enum class ParamId : std::uint32_t {
     Stick2Radius,
     Stick2Azimuth,
     Stick2Velocity,
+    Pressure,      // palm pressure after the strike, a decaying tension change
     Count
 };
 

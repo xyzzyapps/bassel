@@ -196,8 +196,8 @@ After that: 2.4 (kettle resonator), then 2.5 (vessel modal body as a sibling eng
 ## Approved next batch (not started)
 
 - [ ] 4.1 Two sticks: additive strike, per-stick radius/azimuth, per-mode angular phase in the snapshot, two mallets drawn.
-- [ ] 2.3 Eccentric loading and palm pressure (2D solver).
-- [ ] 2.1 Draw the loaded mode shapes in the 3D view and the Bessel disc.
+- [ ] 2.3 Eccentric loading (2D solver) and palm pressure: pressure is done as a global decaying pitch bend. Eccentric method is specified in RESEARCH.md (Galerkin in the Bessel basis, Cholesky + Jacobi, validated at offset 0 against the analytic solver).
+- [x] 2.1 Draw the loaded mode shapes: `LoadedShapes` table, loaded evaluator, true lowest-24 mode set, identity pairing, baselines regenerated, and the Loading wired into the 3D renderer and the Bessel disc (cached per loading).
 - [ ] RESEARCH.md: study each core source and reproduce one key figure per source as a lab.
 - [ ] Reorganise math_dsp as atomic -> molecular -> cell -> tissue (see below).
 - [ ] Reorganise bassel.md in the same layers.

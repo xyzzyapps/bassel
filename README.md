@@ -176,6 +176,7 @@ silent or clipping render is obvious.
 | **Stick 2 Pos** | where the second beater lands, centre to rim |
 | **Stick 2 Angle** | angle of the second beater around the head |
 | **Stick 2 Vel** | velocity of the second beater relative to the first |
+| **Pressure** | palm pressure after the strike; a decaying downward pitch bend |
 
 `Stick Height` and `Stick Tilt` are visual only — they move the drawn mallet and
 provably do not touch the audio. `Stick Angle` moves the mallet *and* rotates

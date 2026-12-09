@@ -48,7 +48,11 @@ Synth::Synth()
     tuning_hz_ = params_[static_cast<int>(ParamId::Tune)];
 
     const ModeTable &table = mode_table();
-    for (int i = 0; i < kModeN; ++i) ratios_[i] = table.modes[i].ratio;
+    for (int i = 0; i < kModeN; ++i) {
+        ratios_[i] = table.modes[i].ratio;
+        loaded_n_[i] = table.modes[i].n;
+        loaded_m_[i] = table.modes[i].m;
+    }
 
     load_radius_.store(params_[static_cast<int>(ParamId::LoadRadius)], std::memory_order_relaxed);
     load_density_.store(params_[static_cast<int>(ParamId::LoadDensity)], std::memory_order_relaxed);
@@ -108,6 +112,8 @@ void Synth::recalc_modes()
     for (int i = 0; i < kModeN; ++i) {
         const Mode &md = table.modes[i];
         shapes_[i] = md;
+        shapes_[i].n = loaded_n_[i];
+        shapes_[i].m = loaded_m_[i];
 
         freq_[i] = tuning_hz_ * ratios_[i];
 
@@ -177,17 +183,25 @@ bool Synth::solve_loading()
     load.load_radius = radius > 0.0 ? radius : 0.0;
     load.density_ratio = density > 1.0 ? density : 1.0;
 
-    double ratios[kModeCount];
+    constexpr int kCandidates = (kMaxN + 1) * kMaxM;
+    double ratios[kCandidates];
+    int ids_n[kCandidates];
+    int ids_m[kCandidates];
     int count = 0;
-    loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count);
+    loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count, ids_n, ids_m);
     if (count < kModeN) {
         clear_request();
         return false;
     }
+    if (count > kModeN) count = kModeN; // already ascending: keep the lowest
 
     ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
-    for (int i = 0; i < kModeN; ++i) published_ratios_[i] = ratios[i];
+    for (int i = 0; i < kModeN; ++i) {
+        published_ratios_[i] = ratios[i];
+        published_n_[i] = ids_n[i];
+        published_m_[i] = ids_m[i];
+    }
     std::atomic_thread_fence(std::memory_order_release);
     ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 
@@ -204,11 +218,21 @@ void Synth::adopt_ratios()
 
     std::atomic_thread_fence(std::memory_order_acquire);
     double ratios[kModeN];
-    for (int i = 0; i < kModeN; ++i) ratios[i] = published_ratios_[i];
+    int ids_n[kModeN];
+    int ids_m[kModeN];
+    for (int i = 0; i < kModeN; ++i) {
+        ratios[i] = published_ratios_[i];
+        ids_n[i] = published_n_[i];
+        ids_m[i] = published_m_[i];
+    }
     std::atomic_thread_fence(std::memory_order_acquire);
     if (ratio_seq_.load(std::memory_order_relaxed) != s0) return;
 
-    for (int i = 0; i < kModeN; ++i) ratios_[i] = ratios[i];
+    for (int i = 0; i < kModeN; ++i) {
+        ratios_[i] = ratios[i];
+        loaded_n_[i] = ids_n[i];
+        loaded_m_[i] = ids_m[i];
+    }
     adopted_seq_ = s0;
     modes_dirty_ = true;
 }
@@ -264,7 +288,6 @@ void Synth::strike(double velocity)
         body_y2_[i] = 0.0;
     }
 
-    const ModeTable &table = mode_table();
     const double radius = params_[static_cast<int>(ParamId::StrikeRadius)];
     const double beater = params_[static_cast<int>(ParamId::Beater)];
     const double drop_st = params_[static_cast<int>(ParamId::PitchDrop)];
@@ -282,17 +305,16 @@ void Synth::strike(double velocity)
 
     double total_weight = 0.0;
     for (int i = 0; i < kModeN; ++i) {
-        const Mode &md = table.modes[i];
-        double exc = strike_excitation(md.n, md.m, radius);
-        mode_angle_[i] = md.n * strike_phi_;
+        double exc = strike_excitation(loaded_n_[i], loaded_m_[i], radius);
+        mode_angle_[i] = loaded_n_[i] * strike_phi_;
         if (stick2_level > 0.0) {
-            const double exc2 =
-                stick2_level * stick2_vel * strike_excitation(md.n, md.m, stick2_radius);
+            const double exc2 = stick2_level * stick2_vel * strike_excitation(
+                                    loaded_n_[i], loaded_m_[i], stick2_radius);
             if (exc2 > 0.0) {
-                const double a =
-                    exc * std::cos(md.n * strike_phi_) + exc2 * std::cos(md.n * stick2_phi);
-                const double b =
-                    exc * std::sin(md.n * strike_phi_) + exc2 * std::sin(md.n * stick2_phi);
+                const double a = exc * std::cos(loaded_n_[i] * strike_phi_) +
+                                 exc2 * std::cos(loaded_n_[i] * stick2_phi);
+                const double b = exc * std::sin(loaded_n_[i] * strike_phi_) +
+                                 exc2 * std::sin(loaded_n_[i] * stick2_phi);
                 exc = std::sqrt(a * a + b * b);
                 mode_angle_[i] = std::atan2(b, a);
             }
@@ -317,6 +339,7 @@ void Synth::strike(double velocity)
 
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
+    pressure_env_ = 1.0; // the hand lands with the stroke, then relaxes
     ++strike_count_;
     noise_state_ = 0x9E3779B9u ^ (strike_count_ * 2654435761u);
     active_ = true;
@@ -341,6 +364,7 @@ void Synth::reset()
     dc_y1_ = 0.0;
     kettle_p_ = 0.0;
     kettle_pv_ = 0.0;
+    pressure_env_ = 0.0;
     std::fill(std::begin(body_y1_), std::end(body_y1_), 0.0);
     std::fill(std::begin(body_y2_), std::end(body_y2_), 0.0);
     bend_ = 1.0;
@@ -366,11 +390,18 @@ void Synth::process(float *out, std::uint32_t frames)
         const double bend_smooth = 1.0 - std::pow(1.0 - bend_coeff_, static_cast<double>(chunk));
         bend_ += (1.0 - bend_) * bend_smooth;
 
+        // Palm pressure relaxes with a 0.4 s half-life and lowers the pitch by
+        // up to five percent. This is a global tension scale, not the local
+        // deformation of a real hand (LIMITATIONS.md 2.3).
+        pressure_env_ *= std::pow(0.5, static_cast<double>(chunk) / (0.4 * sample_rate_));
+        const double pitch_scale =
+            1.0 - params_[static_cast<int>(ParamId::Pressure)] * 0.05 * pressure_env_;
+
         double cosw[kModeN];
         double sinw[kModeN];
         double mag[kModeN];
         for (int i = 0; i < kModeN; ++i) {
-            const double w = kTwoPi * freq_[i] * bend_ * inv_sample_rate_;
+            const double w = kTwoPi * freq_[i] * bend_ * pitch_scale * inv_sample_rate_;
             cosw[i] = std::cos(w);
             sinw[i] = std::sin(w);
             mag[i] = decay_[i];
@@ -378,7 +409,7 @@ void Synth::process(float *out, std::uint32_t frames)
         double coswb[kModeN];
         double sinwb[kModeN];
         for (int i = 0; i < kModeN; ++i) {
-            const double wb = kTwoPi * freq_b_[i] * bend_ * inv_sample_rate_;
+            const double wb = kTwoPi * freq_b_[i] * bend_ * pitch_scale * inv_sample_rate_;
             coswb[i] = std::cos(wb);
             sinwb[i] = std::sin(wb);
         }

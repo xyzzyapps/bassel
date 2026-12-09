@@ -125,7 +125,8 @@ enum class DiscMode {
     Loudest,
 };
 
-void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, DiscMode mode)
+void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s,
+                       const core::Loading &loading, DiscMode mode)
 {
     const core::ModeTable &table = core::mode_table();
 
@@ -154,13 +155,24 @@ void draw_surface_disc(const UiRect &plot, const core::Snapshot &snap, float s, 
 
     static int band_index[kDiscResolution * kDiscResolution];
 
+    static core::LoadedShapes loaded;
+    static core::Loading cached;
+    static bool loaded_valid = false;
+    if (!loaded_valid || cached.load_radius != loading.load_radius ||
+        cached.density_ratio != loading.density_ratio) {
+        loaded_valid = core::build_loaded_shapes(loading, core::kMaxN, core::kMaxM, loaded);
+        cached = loading;
+    }
+
     constexpr int kRadialLut = 256;
     float radial_lut[core::kModeCount][kRadialLut];
     for (int k = 0; k < core::kModeCount; ++k)
-        for (int q = 0; q < kRadialLut; ++q)
-            radial_lut[k][q] = static_cast<float>(core::radial_shape(
-                table.modes[k].n, table.modes[k].m,
-                static_cast<double>(q) / static_cast<double>(kRadialLut - 1)));
+        for (int q = 0; q < kRadialLut; ++q) {
+            const double rho = static_cast<double>(q) / static_cast<double>(kRadialLut - 1);
+            radial_lut[k][q] = static_cast<float>(
+                loaded_valid ? loaded.at(k, rho)
+                             : core::radial_shape(table.modes[k].n, table.modes[k].m, rho));
+        }
 
     constexpr int kNoCell = -32768;
 
@@ -365,7 +377,7 @@ void draw_legend(const UiRect &plot, float s)
 }
 
 void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, float,
-                      bool loudest_only, CurveScale curve_scale)
+                      const core::Loading &loading, bool loudest_only, CurveScale curve_scale)
 {
     const float margin_top = 30.0f * s;
     const float axis_label_h = 20.0f * s;
@@ -444,7 +456,7 @@ void draw_bessel_plot(const UiRect &area, float s, const core::Snapshot &snap, f
                      Color{252, 252, 254, 255});
     DrawRectangleLinesEx(Rectangle{disc_area.x, disc_area.y, disc_area.w, disc_area.h}, 1.0f,
                          Color{222, 226, 234, 255});
-    draw_surface_disc(disc_area, snap, s,
+    draw_surface_disc(disc_area, snap, s, loading,
                       loudest_only ? DiscMode::Loudest : DiscMode::Sum);
     {
         const int size = static_cast<int>(11.0f * s);

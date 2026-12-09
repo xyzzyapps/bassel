@@ -37,7 +37,8 @@ public:
     MembraneRenderer(const MembraneRenderer &) = delete;
     MembraneRenderer &operator=(const MembraneRenderer &) = delete;
 
-    void update(const core::Snapshot &snap, float dt_seconds, const StickPlacement &stick);
+    void update(const core::Snapshot &snap, float dt_seconds, const StickPlacement &stick,
+                const core::Loading &loading);
 
     unsigned int draw_to_target(int width, int height, const ViewState &view,
                                 const StickPlacement &stick, const StickPlacement &stick2);
@@ -85,6 +86,12 @@ private:
     bool uploaded_ = false;
 
     float last_peak_ = 0.0f;
+
+    // Loaded-shape table for the current loading, rebuilt only when the loading
+    // changes (it costs one solver pass plus the normalisation scans).
+    core::LoadedShapes loaded_;
+    core::Loading cached_loading_{};
+    bool loaded_valid_ = false;
 
     DisplayBlend blend_{};
     float strike_pulse_ = 0.0f;

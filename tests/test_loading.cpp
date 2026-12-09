@@ -1,5 +1,6 @@
 #include "core/bessel.hpp"
 #include "core/loading.hpp"
+#include "core/membrane.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -207,6 +208,48 @@ int main()
                       "40 random loading points are complete and ascending (min gap %.1e)",
                       worst_gap);
         check(bad == 0, buf, worst_gap);
+    }
+
+    std::printf("loaded radial shape\n");
+    {
+        Loading none;
+        bool matches = true;
+        for (int n = 0; n <= 3 && matches; ++n) {
+            for (int m = 1; m <= 3 && matches; ++m) {
+                for (int i = 0; i <= 10; ++i) {
+                    const double rho = static_cast<double>(i) / 10.0;
+                    const double a = loaded_radial_shape(none, n, m, rho);
+                    const double b = radial_shape(n, m, rho);
+                    if (std::fabs(a - b) > 1e-6) {
+                        matches = false;
+                        break;
+                    }
+                }
+            }
+        }
+        check(matches, "unloaded loaded-shape equals the Bessel basis");
+    }
+
+    std::printf("loaded shape table\n");
+    {
+        Loading none;
+        LoadedShapes table;
+        const bool built = build_loaded_shapes(none, 6, 5, table);
+        check(built && table.count == kMaxLoadedShapes, "table builds", table.count);
+
+        bool matches = true;
+        for (int i = 0; i < table.count && matches; ++i) {
+            for (int q = 0; q <= 10; ++q) {
+                const double rho = static_cast<double>(q) / 10.0;
+                const double a = table.at(i, rho);
+                const double b = radial_shape(table.n[i], table.m[i], rho);
+                if (std::fabs(a - b) > 1e-9) {
+                    matches = false;
+                    break;
+                }
+            }
+        }
+        check(matches, "unloaded table shapes equal the Bessel basis");
     }
 
     std::printf("degenerate input\n");
