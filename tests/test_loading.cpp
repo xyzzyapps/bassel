@@ -252,6 +252,38 @@ int main()
         check(matches, "unloaded table shapes equal the Bessel basis");
     }
 
+    std::printf("eccentric loading\n");
+    {
+        Loading centred;
+        centred.load_radius = 0.375;
+        centred.density_ratio = 60.0;
+
+        double analytic[32];
+        int na = 0;
+        loaded_partial_ratios(centred, 6, 5, analytic, &na);
+
+        double galerkin[32];
+        const int ng = eccentric_partial_ratios(centred, galerkin, 24);
+        check(ng >= 5, "Galerkin solver returns modes", ng);
+
+        double max_err = 0.0;
+        for (int i = 0; i < std::min(na, ng) && i < 5; ++i)
+            max_err = std::max(max_err, std::fabs(analytic[i] - galerkin[i]) / analytic[i]);
+        char buf[128];
+        std::snprintf(buf, sizeof(buf),
+                      "centred Galerkin matches the analytic solver (%.2f %%)", max_err * 100.0);
+        check(max_err < 0.05, buf, max_err);
+
+        Loading offset = centred;
+        offset.load_offset = 0.25;
+        double moved[32];
+        const int nm = eccentric_partial_ratios(offset, moved, 24);
+        bool differs = false;
+        for (int i = 0; i < std::min(ng, nm); ++i)
+            if (std::fabs(moved[i] - galerkin[i]) > 1e-3) differs = true;
+        check(nm == ng && differs, "off-centre loading moves the partials");
+    }
+
     std::printf("degenerate input\n");
     {
         LoadedMode modes[4];

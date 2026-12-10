@@ -135,7 +135,7 @@ All six optional extensions were implemented and verified.
 - [x] 2D-3D interfacing, with a measured reflection coefficient — `labs/check_interface.py`
 - [x] Stiffness and frequency-dependent loss module — `course/M14-stiffness.md`
 - [x] Room-acoustics module, mesh with different boundaries — `course/M15-rooms.md`
-- [x] Modal-synoriginal comparison module — `course/M16-modal-comparison.md`
+- [x] Modal-synthesis comparison module — `course/M16-modal-comparison.md`
 
 ### What each produced
 

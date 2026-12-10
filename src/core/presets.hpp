@@ -21,6 +21,9 @@ struct Preset {
     double gain_db;
     double wires;
     double kettle;
+    // Second-head settings. Defaults keep every one-headed preset unchanged.
+    double coupling = 0.0;
+    double head2_pitch = -12.0;
 };
 
 const Preset *presets();

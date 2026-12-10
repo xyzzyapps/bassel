@@ -5,6 +5,10 @@ namespace bassel::core {
 struct Loading {
     double density_ratio = 1.0;
     double load_radius = 0.0;
+    // Distance of the patch centre from the head centre. Zero is the
+    // separable case the analytic solver handles; non-zero needs the Galerkin
+    // projection in eccentric_partial_ratios().
+    double load_offset = 0.0;
 };
 
 struct LoadedMode {
@@ -45,5 +49,12 @@ struct LoadedShapes {
 // Fills `out` with the sounding mode set for this loading. Returns false if the
 // solver could not produce a full set.
 bool build_loaded_shapes(const Loading &loading, int max_n, int max_m, LoadedShapes &out);
+
+// Solves a head whose patch may be off-centre, by Galerkin projection on the
+// 24 unloaded modes: K v = lambda M v with a diagonal K and a mass matrix from
+// the density profile. Writes `count` partial ratios (fundamental = 1) and
+// returns how many were written. At zero offset this must agree with the
+// analytic concentric solver; that agreement is the correctness proof.
+int eccentric_partial_ratios(const Loading &loading, double *out, int count);
 
 }

@@ -324,13 +324,16 @@ Twelve parameters, all automatable and modulatable.
 | 19 | `stick2_azimuth` | 0–360 deg | 45 deg | degrees |
 | 20 | `stick2_velocity` | 0–1 | 1 | percent |
 | 21 | `pressure` | 0–1 | 0 | percent |
+| 22 | `patch_offset` | 0–1 | 0 | percent |
+| 23 | `head2_load_radius` | 0–0.95 | 0 | percent |
+| 24 | `head2_load_density` | 1–60 | 1 | ratio |
 
 `load_radius` and `load_density` are the syahi. They are the parameters that
 decide *which instrument* this is; everything else shapes the stroke.
 
 ### 4.1 Presets
 
-`core/presets.cpp` holds twelve named instruments. The presets are physically
+`core/presets.cpp` holds thirteen named instruments. The presets are physically
 motivated rather than sampled, and each carries a one-line note on what its
 loading does acoustically.
 
@@ -348,6 +351,7 @@ loading does acoustically.
 | Bass Drum | Western | none | deep and damped |
 | Snare Drum | Western | none | very short, bright |
 | Frame Drum | Folk | none | loose mid-pitch skin |
+| Two-Headed Drum | Folk | none | two coupled heads a fifth apart |
 
 A preset is a pure parameter bundle, so a user who drags any slider away from its
 preset values gets a custom instrument, and the selector then highlights the

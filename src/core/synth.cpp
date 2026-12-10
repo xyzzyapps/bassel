@@ -50,12 +50,17 @@ Synth::Synth()
     const ModeTable &table = mode_table();
     for (int i = 0; i < kModeN; ++i) {
         ratios_[i] = table.modes[i].ratio;
+        ratios_b_[i] = table.modes[i].ratio;
         loaded_n_[i] = table.modes[i].n;
         loaded_m_[i] = table.modes[i].m;
     }
 
     load_radius_.store(params_[static_cast<int>(ParamId::LoadRadius)], std::memory_order_relaxed);
     load_density_.store(params_[static_cast<int>(ParamId::LoadDensity)], std::memory_order_relaxed);
+    load2_radius_.store(params_[static_cast<int>(ParamId::Head2LoadRadius)],
+                        std::memory_order_relaxed);
+    load2_density_.store(params_[static_cast<int>(ParamId::Head2LoadDensity)],
+                         std::memory_order_relaxed);
     solve_loading();
     adopt_ratios();
 
@@ -97,6 +102,15 @@ void Synth::set_param(ParamId id, double value)
     } else if (id == ParamId::LoadDensity) {
         load_density_.store(value, std::memory_order_release);
         solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::PatchOffset) {
+        load_offset_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::Head2LoadRadius) {
+        load2_radius_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::Head2LoadDensity) {
+        load2_density_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
     }
     modes_dirty_ = true;
 }
@@ -129,7 +143,7 @@ void Synth::recalc_modes()
         std::pow(2.0, params_[static_cast<int>(ParamId::Head2Pitch)] / 12.0);
     coupling_ = 0.25 * params_[static_cast<int>(ParamId::Coupling)];
     for (int i = 0; i < kModeN; ++i) {
-        freq_b_[i] = tuning_hz_ * head2_ratio * ratios_[i];
+        freq_b_[i] = tuning_hz_ * head2_ratio * ratios_b_[i];
         decay_b_[i] = decay_[i];
     }
 
@@ -149,6 +163,12 @@ void Synth::recalc_modes()
     const double w0 = kTwoPi * tuning_hz_;
     kettle_k_ = kettle * 0.2 * w0 * w0 / (vol_max * vol_max);
 
+    // The enclosed air between the heads: same volume weights, scaled by the
+    // Coupling parameter. It adds to the lumped exchange rather than replacing
+    // it, so the two mechanisms are explicit in the model.
+    shell_k_ = params_[static_cast<int>(ParamId::Coupling)] * 0.2 * w0 * w0 /
+               (vol_max * vol_max);
+
     kettle_amt_ = kettle;
     kettle_w_ = w0 * 1.5;
     kettle_gamma_ = kTwoPi * 3.0;
@@ -167,14 +187,19 @@ bool Synth::solve_loading()
 {
     const double radius = load_radius_.load(std::memory_order_acquire);
     const double density = load_density_.load(std::memory_order_acquire);
+    const double radius2 = load2_radius_.load(std::memory_order_acquire);
+    const double density2 = load2_density_.load(std::memory_order_acquire);
 
     const auto clear_request = [&] {
         if (load_radius_.load(std::memory_order_acquire) == radius &&
-            load_density_.load(std::memory_order_acquire) == density)
+            load_density_.load(std::memory_order_acquire) == density &&
+            load2_radius_.load(std::memory_order_acquire) == radius2 &&
+            load2_density_.load(std::memory_order_acquire) == density2)
             solve_needed_.store(false, std::memory_order_release);
     };
 
-    if (radius == solved_radius_ && density == solved_density_) {
+    if (radius == solved_radius_ && density == solved_density_ && radius2 == solved2_radius_ &&
+        density2 == solved2_density_) {
         clear_request();
         return false;
     }
@@ -182,23 +207,46 @@ bool Synth::solve_loading()
     Loading load;
     load.load_radius = radius > 0.0 ? radius : 0.0;
     load.density_ratio = density > 1.0 ? density : 1.0;
+    Loading load2;
+    load2.load_radius = radius2 > 0.0 ? radius2 : 0.0;
+    load2.density_ratio = density2 > 1.0 ? density2 : 1.0;
 
     constexpr int kCandidates = (kMaxN + 1) * kMaxM;
+    const auto solve_one = [&](const Loading &l, double *out_r, int *out_n, int *out_m) {
+        int n = 0;
+        if (l.load_offset > 1e-6) {
+            // Off-centre patch: the Galerkin projection. Identities come from
+            // the unloaded table by index, which is a display approximation.
+            n = eccentric_partial_ratios(l, out_r, kCandidates);
+            const ModeTable &t = mode_table();
+            for (int i = 0; i < n; ++i) {
+                out_n[i] = t.modes[i].n;
+                out_m[i] = t.modes[i].m;
+            }
+        } else {
+            loaded_partial_ratios(l, kMaxN, kMaxM, out_r, &n, out_n, out_m);
+        }
+        return n;
+    };
+
     double ratios[kCandidates];
+    double ratios_b[kCandidates];
     int ids_n[kCandidates];
     int ids_m[kCandidates];
-    int count = 0;
-    loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count, ids_n, ids_m);
-    if (count < kModeN) {
+    int ids_n_b[kCandidates];
+    int ids_m_b[kCandidates];
+    const int count = solve_one(load, ratios, ids_n, ids_m);
+    const int count_b = solve_one(load2, ratios_b, ids_n_b, ids_m_b);
+    if (count < kModeN || count_b < kModeN) {
         clear_request();
         return false;
     }
-    if (count > kModeN) count = kModeN; // already ascending: keep the lowest
 
     ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
     for (int i = 0; i < kModeN; ++i) {
         published_ratios_[i] = ratios[i];
+        published_ratios_b_[i] = ratios_b[i];
         published_n_[i] = ids_n[i];
         published_m_[i] = ids_m[i];
     }
@@ -207,6 +255,8 @@ bool Synth::solve_loading()
 
     solved_radius_ = radius;
     solved_density_ = density;
+    solved2_radius_ = radius2;
+    solved2_density_ = density2;
     clear_request();
     return true;
 }
@@ -218,10 +268,12 @@ void Synth::adopt_ratios()
 
     std::atomic_thread_fence(std::memory_order_acquire);
     double ratios[kModeN];
+    double ratios_b[kModeN];
     int ids_n[kModeN];
     int ids_m[kModeN];
     for (int i = 0; i < kModeN; ++i) {
         ratios[i] = published_ratios_[i];
+        ratios_b[i] = published_ratios_b_[i];
         ids_n[i] = published_n_[i];
         ids_m[i] = published_m_[i];
     }
@@ -230,6 +282,7 @@ void Synth::adopt_ratios()
 
     for (int i = 0; i < kModeN; ++i) {
         ratios_[i] = ratios[i];
+        ratios_b_[i] = ratios_b[i];
         loaded_n_[i] = ids_n[i];
         loaded_m_[i] = ids_m[i];
     }
@@ -242,8 +295,11 @@ Loading Synth::loading() const
     Loading l;
     l.load_radius = load_radius_.load(std::memory_order_acquire);
     l.density_ratio = load_density_.load(std::memory_order_acquire);
+    l.load_offset = load_offset_.load(std::memory_order_acquire);
     if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
     if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
+    if (!(l.load_offset > 0.0)) l.load_offset = 0.0;
+    if (l.load_offset > 1.0) l.load_offset = 1.0;
     return l;
 }
 
@@ -263,6 +319,8 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::Gain, p->gain_db);
     set_param(ParamId::Wires, p->wires);
     set_param(ParamId::Kettle, p->kettle);
+    set_param(ParamId::Coupling, p->coupling);
+    set_param(ParamId::Head2Pitch, p->head2_pitch);
 
     solve_loading();
     adopt_ratios();
@@ -336,6 +394,9 @@ void Synth::strike(double velocity)
 
     beater_env_ = beater * velocity;
     beater_lp_ = 0.0;
+    // Shorter, brighter contact near the rim and at higher velocity.
+    beater_lp_coeff_ = 0.20 + 0.30 * radius + 0.20 * velocity;
+    beater_decay_ = t60_coeff(0.030 / (0.6 + velocity), sample_rate_);
 
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
@@ -453,6 +514,24 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += y1_[i] + y1b_[i];
             }
 
+            // Enclosed air between the heads: pressure from the net volume they
+            // displace, applied back as a symplectic velocity kick.
+            if (shell_k_ > 0.0) {
+                double s1 = 0.0;
+                double s2 = 0.0;
+                for (int i = 0; i < kModeN; ++i) {
+                    s1 += kettle_vol_[i] * y1_[i];
+                    s2 += kettle_vol_[i] * y1b_[i];
+                }
+                const double p = shell_k_ * (s1 + s2);
+                for (int i = 0; i < kModeN; ++i) {
+                    const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
+                    const double kick = -kettle_vol_[i] * p / w * inv_sample_rate_;
+                    y2_[i] += kick;
+                    y2b_[i] += kick;
+                }
+            }
+
             for (int i = 0; i < kBodyN; ++i) {
                 const double re = body_y1_[i];
                 const double im = body_y2_[i];
@@ -479,7 +558,7 @@ void Synth::process(float *out, std::uint32_t frames)
             double beater = 0.0;
             if (beater_env_ > 1e-5) {
                 const double n = rng.uniform();
-                beater_lp_ += (n - beater_lp_) * 0.35;
+                beater_lp_ += (n - beater_lp_) * beater_lp_coeff_;
                 beater = (0.65 * beater_lp_ + 0.35 * (n - beater_lp_)) * beater_env_;
                 beater_env_ *= beater_decay_;
             } else {

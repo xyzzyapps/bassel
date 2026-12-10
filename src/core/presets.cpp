@@ -54,6 +54,10 @@ const Preset kPresets[] = {
     {"Frame Drum", "Folk",
      "unloaded, loose mid-pitch skin",
      98.0, 1.20, 0.66, 0.60, 2.0, 0.36, 0.0, 1.0, -4.0, 0.0, 0.0},
+
+    {"Two-Headed Drum", "Folk",
+     "two coupled heads a fifth apart, long beating decay",
+     98.0, 3.20, 0.45, 0.45, 1.5, 0.35, 0.0, 1.0, -3.0, 0.15, 0.0, 0.55, -7.0},
 };
 
 constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));

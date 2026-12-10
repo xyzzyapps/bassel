@@ -150,7 +150,7 @@ a family of virtual sources. Each gives one early reflection. Accurate for the f
 , and that
 extending the response means a lot more computation.
 
-**Modal synoriginal** . Compute the room's modes directly and drive them. Exact at
+**Modal synthesis** . Compute the room's modes directly and drive them. Exact at
 low frequencies, intractable at high, so it is the complement of the statistical methods.
 
 **The pattern across all four.** No single method covers the whole range. Meshes and modes

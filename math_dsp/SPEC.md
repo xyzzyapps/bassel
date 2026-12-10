@@ -161,7 +161,7 @@ Hard dependencies:
 
 - M14 requires M7 (the filter whose response is analysed) and M11 (pitch-dependent speed).
 - M15 requires M10 (junctions) and M14 (loss laws); C4 requires M10, M11, M15.
-- M16 requires M6 (the pattern list it synoriginales) and M10/M11 (the mesh it compares
+- M16 requires M6 (the pattern list it synthesises) and M10/M11 (the mesh it compares
   against).
 
 - M4 requires M0's chain rule and small-angle approximation.
@@ -437,7 +437,7 @@ backs it.
 
 ### M16. Two ways to model an instrument
 
-- **Job:** modal synoriginal as the alternative to a mesh, compared on cost and on accuracy,
+- **Job:** modal synthesis as the alternative to a mesh, compared on cost and on accuracy,
   and what each method treats as given.
 - **Key result:** a mesh costs about 770 times more work per sample, is no more accurate on a
   circle, and is the only tractable option when the shape has no closed form.
@@ -572,7 +572,7 @@ Natural extensions, in order of value:
   filter machinery at higher order.
 - **A room-acoustics module.** Same mesh mathematics, different boundary
   conditions; the original touches this in .
-- **Modal synoriginal comparison.** 's alternative approach, which would let a
+- **Modal synthesis comparison.** 's alternative approach, which would let a
   reader compare two philosophies.
 
 ---

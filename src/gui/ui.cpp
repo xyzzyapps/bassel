@@ -15,7 +15,11 @@ void UiLayout::compute(float width, float height)
 {
     const float margin = 10.0f;
     const float keybed_h = std::clamp(height * 0.15f, 58.0f, 96.0f);
-    const float panel_h = std::clamp(height * 0.17f, 84.0f, 120.0f);
+    // More parameters need more rows; three rows also get a taller panel so the
+    // sliders keep usable height at the minimum window size.
+    const int rows = (kSlots > 16) ? 3 : ((kSlots > 12) ? 2 : 1);
+    const float panel_h = (rows == 3) ? std::clamp(height * 0.24f, 120.0f, 170.0f)
+                                     : std::clamp(height * 0.17f, 84.0f, 120.0f);
     const float preset_h = 28.0f;
 
     keybed = UiRect{margin, height - keybed_h - margin, width - 2.0f * margin, keybed_h};
@@ -35,7 +39,6 @@ void UiLayout::compute(float width, float height)
     }
 
     const float pad = 6.0f;
-    const int rows = (kSlots > 12) ? 2 : 1;
     const int per_row = (kSlots + rows - 1) / rows;
     const float usable = panel.w - 2.0f * pad;
     const float slot_w = usable / static_cast<float>(per_row);

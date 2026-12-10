@@ -541,12 +541,16 @@ checks the resulting pitches. RESEARCH.md lists the composite-membrane sources.
 #include "core/loading.hpp"
 
 #include "core/bessel.hpp"
+#include "core/membrane.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace bassel::core {
 namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kTwoPi = 6.283185307179586476925;
 
 double integrate_bessel(int n, double k, double from, double to, double u0, double du0)
 {
@@ -674,14 +678,24 @@ int solve_loaded_modes(int n, const Loading &loading, int count, double k_max, L
     for (double k = k_prev + kStep; k <= k_max && found < count; k += kStep) {
         const double f = rim_value(n, k, sigma, b);
         if (std::isfinite(f_prev) && std::isfinite(f) && ((f_prev < 0.0) != (f < 0.0))) {
-            const double root = bisect_root(n, k_prev, k, sigma, b);
-            if (root > 1e-5 && std::isfinite(root) &&
-                (found == 0 || root - out[found - 1].k > 1e-6)) {
-                out[found].n = n;
-                out[found].m = found + 1;
-                out[found].k = root;
-                out[found].ratio = root;
-                ++found;
+            // One sign change can hide an even number of roots inside the step.
+            // Peel roots off the bracket until its ends agree in sign again.
+            double lo = k_prev;
+            double hi = k;
+            for (int guard = 0; guard < 8 && found < count; ++guard) {
+                const double root = bisect_root(n, lo, hi, sigma, b);
+                if (root > 1e-5 && std::isfinite(root) &&
+                    (found == 0 || root - out[found - 1].k > 1e-6)) {
+                    out[found].n = n;
+                    out[found].m = found + 1;
+                    out[found].k = root;
+                    out[found].ratio = root;
+                    ++found;
+                }
+                lo = root + 1e-7;
+                if (!(lo < hi)) break;
+                const double flo = rim_value(n, lo, sigma, b);
+                if ((flo < 0.0) == (f < 0.0)) break;
             }
         }
         k_prev = k;
@@ -813,6 +827,150 @@ bool build_loaded_shapes(const Loading &loading, int max_n, int max_m, LoadedSha
     return true;
 }
 
+int eccentric_partial_ratios(const Loading &loading, double *out, int count)
+{
+    if (!out || count < 1) return 0;
+
+    // Basis generated directly from Bessel zeros: a wider set than the mode
+    // table, because truncation is the accuracy limit of the projection. No
+    // normalisation is needed: generalized eigenvalues are invariant under a
+    // diagonal rescaling of the basis.
+    constexpr int kBn = 7;
+    constexpr int kBm = 5;
+    constexpr int nb = kBn * kBm;
+    int bn[nb];
+    double bj[nb];
+    for (int i = 0; i < nb; ++i) {
+        bn[i] = i / kBm;
+        bj[i] = bessel_zero(bn[i], i % kBm + 1);
+    }
+
+    const double sigma = loading.density_ratio > 1.0 ? loading.density_ratio : 1.0;
+    double b = loading.load_radius;
+    if (b < 0.0) b = 0.0;
+    if (b > 1.0) b = 1.0;
+    double d = loading.load_offset;
+    if (d < 0.0) d = 0.0;
+    if (d > 1.0) d = 1.0;
+
+    double N[nb];
+    double K[nb];
+    for (int i = 0; i < nb; ++i) {
+        const int n = bn[i];
+        const double j = bj[i];
+        constexpr int kRadialSteps = 400;
+        double r2 = 0.0;
+        for (int q = 0; q <= kRadialSteps; ++q) {
+            const double rho = static_cast<double>(q) / kRadialSteps;
+            const double f = bessel_j(n, j * rho);
+            r2 += f * f * rho;
+        }
+        r2 /= kRadialSteps;
+        const double ang = (n == 0) ? kTwoPi : kPi;
+        N[i] = ang * r2;
+        K[i] = j * j * N[i];
+    }
+
+    double P[nb][nb] = {};
+    constexpr int kGrid = 48;
+    for (int a = 0; a < kGrid; ++a) {
+        const double rp = b * (static_cast<double>(a) + 0.5) / kGrid;
+        const double area = rp * (b / kGrid) * (kTwoPi / kGrid);
+        for (int t = 0; t < kGrid; ++t) {
+            const double th = kTwoPi * (static_cast<double>(t) + 0.5) / kGrid;
+            const double px = d + rp * std::cos(th);
+            const double py = rp * std::sin(th);
+            const double rr = std::sqrt(px * px + py * py);
+            if (rr > 1.0) continue;
+            const double phi = std::atan2(py, px);
+            double v[nb];
+            for (int i = 0; i < nb; ++i)
+                v[i] = bessel_j(bn[i], bj[i] * rr) * std::cos(bn[i] * phi);
+            for (int i = 0; i < nb; ++i)
+                for (int j = 0; j <= i; ++j) P[i][j] += v[i] * v[j] * area;
+        }
+    }
+    for (int i = 0; i < nb; ++i)
+        for (int j = 0; j < i; ++j) P[j][i] = P[i][j];
+
+    double M[nb][nb];
+    for (int i = 0; i < nb; ++i)
+        for (int j = 0; j < nb; ++j)
+            M[i][j] = (i == j ? N[i] : 0.0) + (sigma - 1.0) * P[i][j];
+
+    double L[nb][nb] = {};
+    bool ok = true;
+    for (int i = 0; i < nb && ok; ++i) {
+        for (int j = 0; j <= i; ++j) {
+            double sum = M[i][j];
+            for (int p = 0; p < j; ++p) sum -= L[i][p] * L[j][p];
+            if (i == j) {
+                if (!(sum > 0.0)) {
+                    ok = false;
+                    break;
+                }
+                L[i][i] = std::sqrt(sum);
+            } else {
+                L[i][j] = sum / L[j][j];
+            }
+        }
+    }
+    if (!ok) return 0;
+
+    double Linv[nb][nb] = {};
+    for (int col = 0; col < nb; ++col)
+        for (int i = 0; i < nb; ++i) {
+            double sum = (i == col) ? 1.0 : 0.0;
+            for (int j = 0; j < i; ++j) sum -= L[i][j] * Linv[j][col];
+            Linv[i][col] = sum / L[i][i];
+        }
+
+    double A[nb][nb];
+    for (int i = 0; i < nb; ++i)
+        for (int j = 0; j < nb; ++j) {
+            double sum = 0.0;
+            for (int p = 0; p < nb; ++p) sum += Linv[i][p] * K[p] * Linv[j][p];
+            A[i][j] = sum;
+        }
+
+    for (int sweep = 0; sweep < 40; ++sweep) {
+        double off = 0.0;
+        for (int i = 0; i < nb; ++i)
+            for (int j = i + 1; j < nb; ++j) off += A[i][j] * A[i][j];
+        if (off < 1e-26) break;
+        for (int p = 0; p < nb; ++p)
+            for (int q = p + 1; q < nb; ++q) {
+                if (std::fabs(A[p][q]) < 1e-18) continue;
+                const double theta = (A[q][q] - A[p][p]) / (2.0 * A[p][q]);
+                const double t = (theta >= 0.0 ? 1.0 : -1.0) /
+                                 (std::fabs(theta) + std::sqrt(theta * theta + 1.0));
+                const double c = 1.0 / std::sqrt(t * t + 1.0);
+                const double s = t * c;
+                for (int r = 0; r < nb; ++r) {
+                    const double arp = A[r][p];
+                    const double arq = A[r][q];
+                    A[r][p] = c * arp - s * arq;
+                    A[r][q] = s * arp + c * arq;
+                }
+                for (int r = 0; r < nb; ++r) {
+                    const double apr = A[p][r];
+                    const double aqr = A[q][r];
+                    A[p][r] = c * apr - s * aqr;
+                    A[q][r] = s * apr + c * aqr;
+                }
+            }
+    }
+
+    double lam[nb];
+    for (int i = 0; i < nb; ++i) lam[i] = A[i][i];
+    std::sort(lam, lam + nb);
+    if (!(lam[0] > 0.0)) return 0;
+
+    const int written = std::min(count, nb);
+    for (int i = 0; i < written; ++i) out[i] = std::sqrt(lam[i] / lam[0]);
+    return written;
+}
+
 void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double *out,
                            int *out_count, int *out_n, int *out_m, double *out_k)
 {
@@ -871,6 +1029,10 @@ namespace bassel::core {
 struct Loading {
     double density_ratio = 1.0;
     double load_radius = 0.0;
+    // Distance of the patch centre from the head centre. Zero is the
+    // separable case the analytic solver handles; non-zero needs the Galerkin
+    // projection in eccentric_partial_ratios().
+    double load_offset = 0.0;
 };
 
 struct LoadedMode {
@@ -911,6 +1073,13 @@ struct LoadedShapes {
 // Fills `out` with the sounding mode set for this loading. Returns false if the
 // solver could not produce a full set.
 bool build_loaded_shapes(const Loading &loading, int max_n, int max_m, LoadedShapes &out);
+
+// Solves a head whose patch may be off-centre, by Galerkin projection on the
+// 24 unloaded modes: K v = lambda M v with a diagonal K and a mass matrix from
+// the density profile. Writes `count` partial ratios (fundamental = 1) and
+// returns how many were written. At zero offset this must agree with the
+// analytic concentric solver; that agreement is the correctness proof.
+int eccentric_partial_ratios(const Loading &loading, double *out, int count);
 
 }
 >>
@@ -1325,6 +1494,12 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Pressure, "pressure", "Pressure", "%", 0.0, 1.0, 0.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::PatchOffset, "patch_offset", "Patch Offset", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Head2LoadRadius, "head2_load_radius", "H2 Syahi", "%", 0.0, 0.95, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Head2LoadDensity, "head2_load_density", "H2 Mass", "x", 1.0, 60.0, 1.0, false,
+     ParamInfo::Curve::Linear},
 };
 
 const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
@@ -1478,7 +1653,10 @@ enum class ParamId : std::uint32_t {
     Stick2Radius,
     Stick2Azimuth,
     Stick2Velocity,
-    Pressure,      // palm pressure after the strike, a decaying tension change
+    Pressure,
+    PatchOffset,
+    Head2LoadRadius,
+    Head2LoadDensity,
     Count
 };
 
@@ -1589,6 +1767,10 @@ const Preset kPresets[] = {
     {"Frame Drum", "Folk",
      "unloaded, loose mid-pitch skin",
      98.0, 1.20, 0.66, 0.60, 2.0, 0.36, 0.0, 1.0, -4.0, 0.0, 0.0},
+
+    {"Two-Headed Drum", "Folk",
+     "two coupled heads a fifth apart, long beating decay",
+     98.0, 3.20, 0.45, 0.45, 1.5, 0.35, 0.0, 1.0, -3.0, 0.15, 0.0, 0.55, -7.0},
 };
 
 constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
@@ -1668,6 +1850,9 @@ struct Preset {
     double gain_db;
     double wires;
     double kettle;
+    // Second-head settings. Defaults keep every one-headed preset unchanged.
+    double coupling = 0.0;
+    double head2_pitch = -12.0;
 };
 
 const Preset *presets();
@@ -1769,12 +1954,17 @@ Synth::Synth()
     const ModeTable &table = mode_table();
     for (int i = 0; i < kModeN; ++i) {
         ratios_[i] = table.modes[i].ratio;
+        ratios_b_[i] = table.modes[i].ratio;
         loaded_n_[i] = table.modes[i].n;
         loaded_m_[i] = table.modes[i].m;
     }
 
     load_radius_.store(params_[static_cast<int>(ParamId::LoadRadius)], std::memory_order_relaxed);
     load_density_.store(params_[static_cast<int>(ParamId::LoadDensity)], std::memory_order_relaxed);
+    load2_radius_.store(params_[static_cast<int>(ParamId::Head2LoadRadius)],
+                        std::memory_order_relaxed);
+    load2_density_.store(params_[static_cast<int>(ParamId::Head2LoadDensity)],
+                         std::memory_order_relaxed);
     solve_loading();
     adopt_ratios();
 
@@ -1816,6 +2006,15 @@ void Synth::set_param(ParamId id, double value)
     } else if (id == ParamId::LoadDensity) {
         load_density_.store(value, std::memory_order_release);
         solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::PatchOffset) {
+        load_offset_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::Head2LoadRadius) {
+        load2_radius_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::Head2LoadDensity) {
+        load2_density_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
     }
     modes_dirty_ = true;
 }
@@ -1848,7 +2047,7 @@ void Synth::recalc_modes()
         std::pow(2.0, params_[static_cast<int>(ParamId::Head2Pitch)] / 12.0);
     coupling_ = 0.25 * params_[static_cast<int>(ParamId::Coupling)];
     for (int i = 0; i < kModeN; ++i) {
-        freq_b_[i] = tuning_hz_ * head2_ratio * ratios_[i];
+        freq_b_[i] = tuning_hz_ * head2_ratio * ratios_b_[i];
         decay_b_[i] = decay_[i];
     }
 
@@ -1868,6 +2067,12 @@ void Synth::recalc_modes()
     const double w0 = kTwoPi * tuning_hz_;
     kettle_k_ = kettle * 0.2 * w0 * w0 / (vol_max * vol_max);
 
+    // The enclosed air between the heads: same volume weights, scaled by the
+    // Coupling parameter. It adds to the lumped exchange rather than replacing
+    // it, so the two mechanisms are explicit in the model.
+    shell_k_ = params_[static_cast<int>(ParamId::Coupling)] * 0.2 * w0 * w0 /
+               (vol_max * vol_max);
+
     kettle_amt_ = kettle;
     kettle_w_ = w0 * 1.5;
     kettle_gamma_ = kTwoPi * 3.0;
@@ -1886,14 +2091,19 @@ bool Synth::solve_loading()
 {
     const double radius = load_radius_.load(std::memory_order_acquire);
     const double density = load_density_.load(std::memory_order_acquire);
+    const double radius2 = load2_radius_.load(std::memory_order_acquire);
+    const double density2 = load2_density_.load(std::memory_order_acquire);
 
     const auto clear_request = [&] {
         if (load_radius_.load(std::memory_order_acquire) == radius &&
-            load_density_.load(std::memory_order_acquire) == density)
+            load_density_.load(std::memory_order_acquire) == density &&
+            load2_radius_.load(std::memory_order_acquire) == radius2 &&
+            load2_density_.load(std::memory_order_acquire) == density2)
             solve_needed_.store(false, std::memory_order_release);
     };
 
-    if (radius == solved_radius_ && density == solved_density_) {
+    if (radius == solved_radius_ && density == solved_density_ && radius2 == solved2_radius_ &&
+        density2 == solved2_density_) {
         clear_request();
         return false;
     }
@@ -1901,23 +2111,46 @@ bool Synth::solve_loading()
     Loading load;
     load.load_radius = radius > 0.0 ? radius : 0.0;
     load.density_ratio = density > 1.0 ? density : 1.0;
+    Loading load2;
+    load2.load_radius = radius2 > 0.0 ? radius2 : 0.0;
+    load2.density_ratio = density2 > 1.0 ? density2 : 1.0;
 
     constexpr int kCandidates = (kMaxN + 1) * kMaxM;
+    const auto solve_one = [&](const Loading &l, double *out_r, int *out_n, int *out_m) {
+        int n = 0;
+        if (l.load_offset > 1e-6) {
+            // Off-centre patch: the Galerkin projection. Identities come from
+            // the unloaded table by index, which is a display approximation.
+            n = eccentric_partial_ratios(l, out_r, kCandidates);
+            const ModeTable &t = mode_table();
+            for (int i = 0; i < n; ++i) {
+                out_n[i] = t.modes[i].n;
+                out_m[i] = t.modes[i].m;
+            }
+        } else {
+            loaded_partial_ratios(l, kMaxN, kMaxM, out_r, &n, out_n, out_m);
+        }
+        return n;
+    };
+
     double ratios[kCandidates];
+    double ratios_b[kCandidates];
     int ids_n[kCandidates];
     int ids_m[kCandidates];
-    int count = 0;
-    loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &count, ids_n, ids_m);
-    if (count < kModeN) {
+    int ids_n_b[kCandidates];
+    int ids_m_b[kCandidates];
+    const int count = solve_one(load, ratios, ids_n, ids_m);
+    const int count_b = solve_one(load2, ratios_b, ids_n_b, ids_m_b);
+    if (count < kModeN || count_b < kModeN) {
         clear_request();
         return false;
     }
-    if (count > kModeN) count = kModeN; // already ascending: keep the lowest
 
     ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
     for (int i = 0; i < kModeN; ++i) {
         published_ratios_[i] = ratios[i];
+        published_ratios_b_[i] = ratios_b[i];
         published_n_[i] = ids_n[i];
         published_m_[i] = ids_m[i];
     }
@@ -1926,6 +2159,8 @@ bool Synth::solve_loading()
 
     solved_radius_ = radius;
     solved_density_ = density;
+    solved2_radius_ = radius2;
+    solved2_density_ = density2;
     clear_request();
     return true;
 }
@@ -1937,10 +2172,12 @@ void Synth::adopt_ratios()
 
     std::atomic_thread_fence(std::memory_order_acquire);
     double ratios[kModeN];
+    double ratios_b[kModeN];
     int ids_n[kModeN];
     int ids_m[kModeN];
     for (int i = 0; i < kModeN; ++i) {
         ratios[i] = published_ratios_[i];
+        ratios_b[i] = published_ratios_b_[i];
         ids_n[i] = published_n_[i];
         ids_m[i] = published_m_[i];
     }
@@ -1949,6 +2186,7 @@ void Synth::adopt_ratios()
 
     for (int i = 0; i < kModeN; ++i) {
         ratios_[i] = ratios[i];
+        ratios_b_[i] = ratios_b[i];
         loaded_n_[i] = ids_n[i];
         loaded_m_[i] = ids_m[i];
     }
@@ -1961,8 +2199,11 @@ Loading Synth::loading() const
     Loading l;
     l.load_radius = load_radius_.load(std::memory_order_acquire);
     l.density_ratio = load_density_.load(std::memory_order_acquire);
+    l.load_offset = load_offset_.load(std::memory_order_acquire);
     if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
     if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
+    if (!(l.load_offset > 0.0)) l.load_offset = 0.0;
+    if (l.load_offset > 1.0) l.load_offset = 1.0;
     return l;
 }
 
@@ -1982,6 +2223,8 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::Gain, p->gain_db);
     set_param(ParamId::Wires, p->wires);
     set_param(ParamId::Kettle, p->kettle);
+    set_param(ParamId::Coupling, p->coupling);
+    set_param(ParamId::Head2Pitch, p->head2_pitch);
 
     solve_loading();
     adopt_ratios();
@@ -2055,6 +2298,9 @@ void Synth::strike(double velocity)
 
     beater_env_ = beater * velocity;
     beater_lp_ = 0.0;
+    // Shorter, brighter contact near the rim and at higher velocity.
+    beater_lp_coeff_ = 0.20 + 0.30 * radius + 0.20 * velocity;
+    beater_decay_ = t60_coeff(0.030 / (0.6 + velocity), sample_rate_);
 
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
@@ -2172,6 +2418,24 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += y1_[i] + y1b_[i];
             }
 
+            // Enclosed air between the heads: pressure from the net volume they
+            // displace, applied back as a symplectic velocity kick.
+            if (shell_k_ > 0.0) {
+                double s1 = 0.0;
+                double s2 = 0.0;
+                for (int i = 0; i < kModeN; ++i) {
+                    s1 += kettle_vol_[i] * y1_[i];
+                    s2 += kettle_vol_[i] * y1b_[i];
+                }
+                const double p = shell_k_ * (s1 + s2);
+                for (int i = 0; i < kModeN; ++i) {
+                    const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
+                    const double kick = -kettle_vol_[i] * p / w * inv_sample_rate_;
+                    y2_[i] += kick;
+                    y2b_[i] += kick;
+                }
+            }
+
             for (int i = 0; i < kBodyN; ++i) {
                 const double re = body_y1_[i];
                 const double im = body_y2_[i];
@@ -2198,7 +2462,7 @@ void Synth::process(float *out, std::uint32_t frames)
             double beater = 0.0;
             if (beater_env_ > 1e-5) {
                 const double n = rng.uniform();
-                beater_lp_ += (n - beater_lp_) * 0.35;
+                beater_lp_ += (n - beater_lp_) * beater_lp_coeff_;
                 beater = (0.65 * beater_lp_ + 0.35 * (n - beater_lp_)) * beater_env_;
                 beater_env_ *= beater_decay_;
             } else {
@@ -2364,6 +2628,7 @@ private:
     double decay_b_[kModeN] = {};
 
     double ratios_[kModeN] = {};
+    double ratios_b_[kModeN] = {};
     Mode shapes_[kModeN] = {};
     // Identity of each sounding partial, from the solver. The loaded order can
     // differ from the unloaded one, so excitation and display follow these.
@@ -2372,15 +2637,21 @@ private:
 
     std::atomic<double> load_radius_{0.0};
     std::atomic<double> load_density_{1.0};
+    std::atomic<double> load_offset_{0.0};
+    std::atomic<double> load2_radius_{0.0};
+    std::atomic<double> load2_density_{1.0};
     std::atomic<bool> solve_needed_{false};
 
     std::atomic<std::uint32_t> ratio_seq_{0};
     double published_ratios_[kModeN] = {};
+    double published_ratios_b_[kModeN] = {};
     int published_n_[kModeN] = {};
     int published_m_[kModeN] = {};
     std::uint32_t adopted_seq_ = 0;
     double solved_radius_ = -1.0;
     double solved_density_ = -1.0;
+    double solved2_radius_ = -1.0;
+    double solved2_density_ = -1.0;
 
     double params_[kParamCount] = {};
 
@@ -2393,6 +2664,9 @@ private:
 
     double kettle_k_ = 0.0;
     double kettle_vol_[kModeN] = {};
+    // Enclosed-air stiffness between the two heads: both push on one shared
+    // cavity pressure, which pushes both back.
+    double shell_k_ = 0.0;
     double kettle_amt_ = 0.0;
     double kettle_w_ = 0.0;
     double kettle_gamma_ = 0.0;
@@ -2412,6 +2686,9 @@ private:
     double beater_env_ = 0.0;
     double beater_decay_ = 0.0;
     double beater_lp_ = 0.0;
+    // One-pole coefficient of the beater noise: brighter for a rim strike and a
+    // harder stroke, because the contact is shorter and sharper.
+    double beater_lp_coeff_ = 0.35;
     std::uint32_t noise_state_ = 0x9E3779B9u;
 
     std::uint32_t wire_state_ = 0x2545F491u;
@@ -3635,7 +3912,7 @@ int sample_mode_ghost(int n, int m, int count, float *out);
 inline double plot_normalise_y(double y) { return (y - kPlotYMin) / (kPlotYMax - kPlotYMin); }
 inline double plot_normalise_x(double x) { return (x - kPlotXMin) / (kPlotXMax - kPlotXMin); }
 
-inline constexpr float kDisplayReference = 0.45f;
+inline constexpr float kDisplayReference = 0.39f;
 
 float display_gain(float amplitude, float envelope);
 
@@ -4965,7 +5242,11 @@ void UiLayout::compute(float width, float height)
 {
     const float margin = 10.0f;
     const float keybed_h = std::clamp(height * 0.15f, 58.0f, 96.0f);
-    const float panel_h = std::clamp(height * 0.17f, 84.0f, 120.0f);
+    // More parameters need more rows; three rows also get a taller panel so the
+    // sliders keep usable height at the minimum window size.
+    const int rows = (kSlots > 16) ? 3 : ((kSlots > 12) ? 2 : 1);
+    const float panel_h = (rows == 3) ? std::clamp(height * 0.24f, 120.0f, 170.0f)
+                                     : std::clamp(height * 0.17f, 84.0f, 120.0f);
     const float preset_h = 28.0f;
 
     keybed = UiRect{margin, height - keybed_h - margin, width - 2.0f * margin, keybed_h};
@@ -4985,7 +5266,6 @@ void UiLayout::compute(float width, float height)
     }
 
     const float pad = 6.0f;
-    const int rows = (kSlots > 12) ? 2 : 1;
     const int per_row = (kSlots + rows - 1) / rows;
     const float usable = panel.w - 2.0f * pad;
     const float slot_w = usable / static_cast<float>(per_row);
@@ -5747,7 +6027,8 @@ const clap_plugin_params_t kParams = {params_count,         params_get_info,
                                       params_text_to_value, params_flush};
 
 
-constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '3'};
+constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '4'};
+constexpr char kStateMagicV3[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '3'};
 constexpr char kStateMagicV2[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '2'};
 constexpr char kStateMagicV1[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '1'};
 
@@ -5780,15 +6061,14 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
         return false;
     const bool v1 = std::memcmp(header, kStateMagicV1, 8) == 0;
     const bool v2 = std::memcmp(header, kStateMagicV2, 8) == 0;
-    if (!v1 && !v2 && std::memcmp(header, kStateMagic, 8) != 0) return false;
+    const bool v3 = std::memcmp(header, kStateMagicV3, 8) == 0;
+    if (!v1 && !v2 && !v3 && std::memcmp(header, kStateMagic, 8) != 0) return false;
 
     std::uint32_t count = 0;
     std::memcpy(&count, header + 8, 4);
-    const std::uint32_t expected =
-        v1 ? static_cast<std::uint32_t>(kParamCount - 3)
-           : (v2 ? static_cast<std::uint32_t>(kParamCount - 2)
-                 : static_cast<std::uint32_t>(kParamCount));
-    if (count != expected) return false;
+    // Parameters were only ever appended, so an older blob is a prefix of the
+    // current value list; the count says how many values follow.
+    if (count == 0 || count > static_cast<std::uint32_t>(kParamCount)) return false;
 
     double values[kParamCount];
     for (int i = 0; i < kParamCount; ++i) {
@@ -5917,11 +6197,13 @@ void gui_apply_preset(void *user, int index)
     const ParamId ids[] = {ParamId::Tune,       ParamId::Decay,        ParamId::Damping,
                            ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
                            ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
-                           ParamId::Wires,      ParamId::Kettle};
+                           ParamId::Wires,      ParamId::Kettle,       ParamId::Coupling,
+                           ParamId::Head2Pitch};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
-                             p.gain_db,       p.wires,         p.kettle};
-    for (int i = 0; i < 11; ++i) queue_param(pl, ids[i], values[i]);
+                             p.gain_db,       p.wires,         p.kettle,       p.coupling,
+                             p.head2_pitch};
+    for (int i = 0; i < 13; ++i) queue_param(pl, ids[i], values[i]);
     bassel::core::log::info("preset: %s", p.name);
 }
 
@@ -6799,6 +7081,38 @@ int main()
             }
         }
         check(matches, "unloaded table shapes equal the Bessel basis");
+    }
+
+    std::printf("eccentric loading\n");
+    {
+        Loading centred;
+        centred.load_radius = 0.375;
+        centred.density_ratio = 60.0;
+
+        double analytic[32];
+        int na = 0;
+        loaded_partial_ratios(centred, 6, 5, analytic, &na);
+
+        double galerkin[32];
+        const int ng = eccentric_partial_ratios(centred, galerkin, 24);
+        check(ng >= 5, "Galerkin solver returns modes", ng);
+
+        double max_err = 0.0;
+        for (int i = 0; i < std::min(na, ng) && i < 5; ++i)
+            max_err = std::max(max_err, std::fabs(analytic[i] - galerkin[i]) / analytic[i]);
+        char buf[128];
+        std::snprintf(buf, sizeof(buf),
+                      "centred Galerkin matches the analytic solver (%.2f %%)", max_err * 100.0);
+        check(max_err < 0.05, buf, max_err);
+
+        Loading offset = centred;
+        offset.load_offset = 0.25;
+        double moved[32];
+        const int nm = eccentric_partial_ratios(offset, moved, 24);
+        bool differs = false;
+        for (int i = 0; i < std::min(ng, nm); ++i)
+            if (std::fabs(moved[i] - galerkin[i]) > 1e-3) differs = true;
+        check(nm == ng && differs, "off-centre loading moves the partials");
     }
 
     std::printf("degenerate input\n");
@@ -7719,19 +8033,20 @@ double rms_range(const std::vector<float> &x, std::size_t from, std::size_t to)
 }
 
 constexpr int kBandCount = 24;
-constexpr double kFingerprint[12][kBandCount] = {
-    {-37.122, -34.257, -31.288, -27.734, -23.339, -17.207, 0.000, -18.586, -29.117, -13.017, -28.606, -16.641, -33.467, -32.843, -37.652, -31.510, -35.906, -48.413, -40.099, -42.565, -40.447, -51.336, -46.485, -36.208},
-    {-32.662, -31.566, -28.406, 0.000, -12.466, -24.603, -12.652, -14.482, -22.326, -20.587, -17.739, -27.213, -24.566, -41.222, -35.678, -37.876, -42.536, -51.447, -46.172, -48.191, -46.732, -58.121, -52.210, -43.717},
-    {-40.088, -40.277, -38.614, -32.544, -30.046, -22.053, -17.116, -30.258, 0.000, -29.672, -21.208, -32.038, -23.953, -37.272, -26.858, -30.686, -37.950, -37.045, -34.123, -35.824, -26.697, -28.502, -32.229, -48.280},
-    {-49.146, -47.284, -44.898, -41.374, -37.487, -33.841, -28.097, 0.000, -27.470, -37.912, -44.792, -28.714, -39.422, -35.417, -31.539, -41.573, -34.872, -54.368, -46.833, -50.020, -47.046, -56.073, -53.501, -41.756},
-    {-31.173, -28.220, -24.852, -20.506, -13.920, 0.000, -14.618, -22.659, -34.417, -19.056, -24.366, -19.369, -26.683, -32.072, -26.433, -27.444, -37.261, -33.193, -34.713, -37.219, -25.529, -26.171, -30.995, -39.884},
-    {-21.470, -16.815, -6.666, 0.000, -12.460, -3.997, -13.646, -14.182, -12.176, -21.894, -21.512, -21.195, -22.206, -30.595, -32.217, -27.539, -37.869, -35.904, -34.559, -39.584, -27.529, -29.196, -33.175, -33.020},
-    {-29.571, -30.972, -28.563, -25.730, -21.604, -19.078, -13.603, -9.300, 0.000, -6.718, -17.451, -10.600, -8.733, -13.447, -15.790, -15.515, -20.169, -14.074, -21.010, -37.605, -8.739, -12.117, -17.498, -19.362},
-    {-39.361, -35.955, -32.033, -26.608, 0.000, -20.202, -29.738, -45.900, -27.165, -39.539, -32.561, -26.860, -34.758, -42.549, -41.912, -40.630, -47.823, -56.255, -48.953, -52.228, -48.955, -57.472, -55.448, -43.434},
-    {-16.811, -15.277, -10.293, 0.000, -17.637, -3.273, -1.880, -14.261, -14.332, -15.741, -4.542, -19.458, -20.982, -24.742, -27.306, -28.194, -31.326, -36.554, -35.739, -37.464, -37.288, -45.050, -41.911, -37.049},
-    {-16.571, 0.000, -13.406, -5.633, -12.130, -12.966, -16.666, -16.898, -25.234, -21.218, -22.041, -23.347, -25.675, -30.692, -33.065, -31.668, -36.963, -47.624, -39.195, -41.490, -39.443, -50.491, -45.333, -35.404},
-    {-37.942, -38.841, -36.390, -33.632, -29.668, -26.877, -18.211, 0.000, -21.708, -10.348, -28.025, -25.551, -21.275, -37.378, -20.291, -26.475, -25.382, -19.928, -29.647, -34.549, -15.587, -18.491, -25.127, -22.876},
-    {-38.348, -35.014, -31.209, -26.024, 0.000, -21.840, -12.568, -30.029, -25.870, -25.015, -32.464, -30.048, -36.459, -37.729, -41.219, -40.167, -45.798, -56.746, -47.935, -50.396, -48.125, -58.830, -54.152, -43.762},
+constexpr double kFingerprint[13][kBandCount] = {
+    {-37.171, -34.144, -31.035, -27.525, -23.382, -17.197, 0.000, -18.522, -28.996, -13.004, -28.774, -16.731, -32.939, -32.194, -37.764, -31.459, -35.787, -47.792, -40.152, -43.119, -41.771, -52.974, -47.337, -37.040},
+    {-32.680, -31.548, -28.339, 0.000, -12.459, -24.621, -12.638, -14.466, -22.334, -20.592, -17.793, -27.216, -24.538, -42.012, -35.460, -37.893, -42.382, -50.141, -46.051, -48.663, -47.747, -61.164, -52.822, -44.286},
+    {-40.108, -40.248, -38.354, -32.376, -30.079, -22.039, -17.114, -30.129, 0.000, -29.485, -21.162, -32.257, -23.930, -36.813, -26.946, -30.552, -37.559, -37.424, -34.076, -36.040, -26.807, -28.570, -32.295, -49.021},
+    {-49.134, -46.924, -44.208, -40.897, -37.638, -33.785, -28.087, 0.000, -27.416, -37.310, -46.632, -28.900, -39.958, -34.974, -31.888, -41.573, -35.041, -56.286, -46.889, -50.427, -48.501, -55.537, -54.504, -42.335},
+    {-31.211, -28.148, -24.675, -20.364, -13.934, 0.000, -14.623, -22.503, -33.981, -18.928, -24.676, -19.552, -26.419, -31.458, -27.085, -27.388, -36.188, -34.898, -34.374, -38.785, -25.838, -26.386, -31.183, -40.844},
+    {-21.484, -16.780, -6.669, 0.000, -12.430, -3.984, -13.652, -14.084, -12.127, -21.745, -21.742, -21.500, -22.241, -29.836, -32.890, -27.572, -36.497, -39.474, -34.437, -42.337, -28.037, -29.493, -33.500, -33.818},
+    {-29.395, -30.115, -27.001, -24.691, -21.946, -18.898, -13.523, -9.470, 0.000, -6.481, -18.195, -10.950, -8.526, -12.978, -16.960, -14.983, -20.434, -15.059, -20.518, -36.534, -8.920, -12.356, -17.680, -19.198},
+    {-39.398, -35.902, -31.910, -26.522, 0.000, -20.214, -29.768, -45.321, -27.134, -38.965, -32.699, -27.000, -34.499, -41.595, -41.673, -40.758, -47.452, -66.050, -49.139, -52.611, -50.496, -57.010, -56.510, -44.111},
+    {-16.811, -15.270, -10.275, 0.000, -17.633, -3.271, -1.872, -14.244, -14.314, -15.803, -4.559, -19.540, -20.980, -24.564, -27.096, -28.184, -31.251, -35.866, -35.620, -37.801, -37.918, -46.400, -42.244, -37.649},
+    {-16.554, 0.000, -13.438, -5.634, -12.090, -12.967, -16.722, -16.830, -25.132, -21.088, -22.087, -23.532, -25.736, -30.243, -32.625, -31.766, -36.719, -46.946, -39.194, -41.993, -40.679, -52.312, -46.111, -36.124},
+    {-38.016, -38.694, -35.590, -32.867, -29.726, -26.804, -18.180, 0.000, -21.608, -10.415, -28.845, -26.004, -21.043, -40.318, -20.789, -26.111, -25.070, -20.369, -29.240, -34.244, -15.717, -18.648, -25.263, -22.791},
+    {-38.379, -34.970, -31.105, -25.949, 0.000, -21.852, -12.577, -29.918, -25.857, -24.961, -32.525, -30.233, -36.167, -37.312, -40.804, -40.276, -45.543, -56.959, -47.968, -50.901, -49.429, -60.004, -54.993, -44.482},
+    {-38.805, -36.889, -33.160, -25.286, 0.000, -25.724, -8.360, -35.198, -28.006, -30.612, -22.757, -21.730, -27.004, -37.866, -42.546, -37.519, -44.598, -40.812, -40.702, -50.256, -33.300, -36.912, -38.675, -56.738},
 };
 
 }
@@ -8119,6 +8434,32 @@ int main()
         check(peak_abs(pressed) < 4.0, "pressure stays bounded", peak_abs(pressed));
     }
 
+    std::printf("second-head loading\n");
+    {
+        auto render_h2 = [&](double radius, double density) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Coupling, 0.6);
+            s.set_param(ParamId::Head2LoadRadius, radius);
+            s.set_param(ParamId::Head2LoadDensity, density);
+            s.solve_loading();
+            s.strike(1.0);
+            return render(s, 0.5, sr);
+        };
+        const auto plain = render_h2(0.0, 1.0);
+        const auto loaded = render_h2(0.5, 40.0);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i < loaded.size(); ++i) {
+            if (plain[i] != loaded[i]) different = true;
+            if (!std::isfinite(loaded[i])) finite = false;
+        }
+        check(different, "second-head loading changes the sound");
+        check(finite, "second-head loading stays finite");
+        check(peak_abs(loaded) < 4.0, "second-head loading stays bounded", peak_abs(loaded));
+    }
+
     std::printf("snapshot\n");
     {
         Synth s;
@@ -8153,7 +8494,7 @@ int main()
                                ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
                                ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
                                ParamId::Wires,      ParamId::Kettle};
-        const int n_presets = std::min(preset_count(), 12);
+        const int n_presets = std::min(preset_count(), 13);
         for (int p = 0; p < n_presets; ++p) {
             const Preset &pr = presets()[p];
             const double values[] = {pr.tune_hz,       pr.decay_s,       pr.damping,
@@ -8690,6 +9031,7 @@ Write-Host "wrote $OutFile ($($syms.Count) GLFW IAT slots)"
 
 <<host>>= file: tools/host.cpp
 #include "core/log.hpp"
+#include "core/params.hpp"
 
 #include <clap/clap.h>
 
@@ -9015,6 +9357,34 @@ int main(int argc, char **argv)
         if (rejected) {
             std::printf("state validation FAILED\n");
             return 1;
+        }
+
+        // Older state blobs are prefixes of the current value list. The header
+        // layout is unchanged: 8 magic bytes, a count, a latency word, values.
+        std::printf("state migration\n");
+        {
+            struct OldVersion {
+                const char *magic;
+                std::uint32_t count;
+            };
+            const OldVersion old[] = {{"BASSEL01", 12}, {"BASSEL02", 13}, {"BASSEL03", 22}};
+            bool all_ok = true;
+            for (const OldVersion &v : old) {
+                std::vector<char> blob(16 + sizeof(double) * v.count, 0);
+                std::memcpy(blob.data(), v.magic, 8);
+                std::memcpy(blob.data() + 8, &v.count, 4);
+                for (std::uint32_t i = 0; i < v.count; ++i) {
+                    const auto *info =
+                        bassel::core::param_info(static_cast<bassel::core::ParamId>(i));
+                    const double d = info ? info->def : 0.0;
+                    std::memcpy(blob.data() + 16 + i * sizeof(double), &d, sizeof(double));
+                }
+                mem.data = blob;
+                mem.pos = 0;
+                if (!state->load(plugin, &mem.in)) all_ok = false;
+            }
+            std::printf("older state versions accepted: %s\n", all_ok ? "yes" : "NO (bug)");
+            if (!all_ok) return 1;
         }
     }
 
@@ -9350,11 +9720,13 @@ void apply_preset(void *user, int index)
         core::ParamId::Tune,       core::ParamId::Decay,        core::ParamId::Damping,
         core::ParamId::Beater,     core::ParamId::PitchDrop,    core::ParamId::StrikeRadius,
         core::ParamId::LoadRadius, core::ParamId::LoadDensity,  core::ParamId::Gain,
-        core::ParamId::Wires,      core::ParamId::Kettle};
+        core::ParamId::Wires,      core::ParamId::Kettle,       core::ParamId::Coupling,
+        core::ParamId::Head2Pitch};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
-                             p.gain_db,       p.wires,         p.kettle};
-    for (int i = 0; i < 11; ++i)
+                             p.gain_db,       p.wires,         p.kettle,       p.coupling,
+                             p.head2_pitch};
+    for (int i = 0; i < 13; ++i)
         app->source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
 }
 

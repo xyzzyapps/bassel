@@ -1,4 +1,5 @@
 #include "core/log.hpp"
+#include "core/params.hpp"
 
 #include <clap/clap.h>
 
@@ -324,6 +325,34 @@ int main(int argc, char **argv)
         if (rejected) {
             std::printf("state validation FAILED\n");
             return 1;
+        }
+
+        // Older state blobs are prefixes of the current value list. The header
+        // layout is unchanged: 8 magic bytes, a count, a latency word, values.
+        std::printf("state migration\n");
+        {
+            struct OldVersion {
+                const char *magic;
+                std::uint32_t count;
+            };
+            const OldVersion old[] = {{"BASSEL01", 12}, {"BASSEL02", 13}, {"BASSEL03", 22}};
+            bool all_ok = true;
+            for (const OldVersion &v : old) {
+                std::vector<char> blob(16 + sizeof(double) * v.count, 0);
+                std::memcpy(blob.data(), v.magic, 8);
+                std::memcpy(blob.data() + 8, &v.count, 4);
+                for (std::uint32_t i = 0; i < v.count; ++i) {
+                    const auto *info =
+                        bassel::core::param_info(static_cast<bassel::core::ParamId>(i));
+                    const double d = info ? info->def : 0.0;
+                    std::memcpy(blob.data() + 16 + i * sizeof(double), &d, sizeof(double));
+                }
+                mem.data = blob;
+                mem.pos = 0;
+                if (!state->load(plugin, &mem.in)) all_ok = false;
+            }
+            std::printf("older state versions accepted: %s\n", all_ok ? "yes" : "NO (bug)");
+            if (!all_ok) return 1;
         }
     }
 

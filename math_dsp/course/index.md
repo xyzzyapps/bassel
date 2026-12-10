@@ -1,10 +1,27 @@
 # The course
 
-Thirteen modules and three capstones, in order. Read them sequentially; Part III
+Seventeen modules and four capstones, in order. Read them sequentially; Part III
 assumes Parts I and II, and each capstone assumes everything before it.
 
 Start with the [glossary](00-glossary.md) if you want to know why the course uses
 plain words, then the [checkpoint](M00-prerequisites.md).
+
+## The nine levels
+
+The course is built in layers, each made only of the one before. The names are
+borrowed from biology to keep the direction clear.
+
+| level | what it means here | in this course |
+|---|---|---|
+| **atom** | one idea, nothing assumed | glossary, M0, M1, M2, M3 - a sample, an arrow, a series term |
+| **molecule** | atoms combined into a first mechanism | M4, M5, M7, M9 - slots, the wave equation, one filter, one delay |
+| **cell** | mechanisms that do a job | M6, M8, M10, M11, M12, M13 - patterns, spectra, junctions, grids, matrices, impacts |
+| **tissue** | cells cooperating in a material | M14, M15, M16 - loss, rooms, comparing methods |
+| **organ** | one complete result | C1, C2, C3, C4 |
+| **organ system** | results working together | the course as a whole, and the reading paths below |
+| **organism** | the finished book | `math_dsp_course.pdf` |
+| **population** | the family it belongs to | the models the course can describe: membrane, mesh, modal, room |
+| **ecosystem** | where it lives | this repository: labs, figures, audio, and the instrument code in `bassel/` |
 
 ---
 
@@ -50,7 +67,7 @@ steps per second, and what goes wrong when you do.
 | **M13** | [Impacts](M13-impacts.md) | the felt force law, why loud is bright, and the honest limitations |
 | **M14** | [Stiffness, and how a real material loses energy](M14-stiffness.md) | why stiff materials sharpen high notes, why real objects lose brightness first, and how one filter gets the right shape free |
 | **M15** | [Rooms as meshes, and where the technique stops](M15-rooms.md) | one junction rule as drum and as room, and why a small mesh is not a room |
-| **M16** | [Two ways to model an instrument](M16-modal-comparison.md) | modal synoriginal against a mesh, measured on cost and on accuracy |
+| **M16** | [Two ways to model an instrument](M16-modal-comparison.md) | modal synthesis against a mesh, measured on cost and on accuracy |
 
 Then: [**C2. Hitting a decay target**](capstones/C2-decay.md) — design a damping
 rate, then discover and fix the trap.

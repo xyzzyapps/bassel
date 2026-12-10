@@ -52,6 +52,12 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Pressure, "pressure", "Pressure", "%", 0.0, 1.0, 0.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::PatchOffset, "patch_offset", "Patch Offset", "%", 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Head2LoadRadius, "head2_load_radius", "H2 Syahi", "%", 0.0, 0.95, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Head2LoadDensity, "head2_load_density", "H2 Mass", "x", 1.0, 60.0, 1.0, false,
+     ParamInfo::Curve::Linear},
 };
 
 const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};

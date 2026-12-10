@@ -193,14 +193,17 @@ effect is subtle rather than dramatic, which is why it has not been obvious.
 **Fix.** Use `ratios_[i]` in both expressions. One-line change, but it alters every
 loaded preset's timbre, so the presets' `damping` values would need re-checking.
 
-### 2.3 (partly fixed) Eccentric loading is not modelled; palm pressure is a global bend
+### 2.3 (partly fixed) Eccentric loading is solved approximately; palm pressure is a global bend
 
-`Pressure` now applies a decaying tension change after the strike (up to a five
-percent pitch drop, 0.4 s half-life). It is a global pitch scale, not the local
-deformation of a hand on an off-centre patch. The bayan's actual "speak" needs
-the eccentric solve described below.
+`Patch Offset` now drives a 35-mode Galerkin projection of the off-centre head,
+validated against the analytic solver to 0.76% at zero offset. `Pressure` adds a
+decaying tension change after the strike (up to a five percent pitch drop, 0.4 s
+half-life), but it is a global pitch scale, not the local deformation of a hand.
+Caveats: the projection is truncated to 35 modes, the eccentric mode identities
+used for display are approximated by index, and the shape table assumes a
+concentric patch.
 
-### 2.3 (original note) Eccentric loading is not modelled, so the bayan did not "speak"
+### 2.3 (original note) Eccentric loading was not modelled, so the bayan did not "speak"
 
 **What.** Real tabla bayan and mridangam heads have their syahi placed **off
 centre**. Players then press the heel of the hand on the bare side and slide it,
@@ -294,7 +297,9 @@ not a specific instrument. There is no claim of sample accuracy anywhere.
 the result as a preset table. That requires recordings and is a research task, not
 a coding task.
 
-### 2.8 Beater noise, not beater physics
+### 2.8 (partly fixed) Beater noise, not beater physics
+
+**Update.** The noise is now shaped by the stroke: its low-pass coefficient rises with strike radius and velocity, and its decay shortens with velocity, so rim strikes and hard strokes are brighter. It is still gated noise, not a contact model.
 
 **What.** The attack transient is lowpassed white noise with a fixed decay, scaled
 by `Beater`. It is not a model of a stick hitting a skin.
@@ -310,10 +315,13 @@ than only adding noise.
 ### 2.9 (partly fixed) Two coupled heads and snare wires; no shell
 
 **What.** Mridangam, dholak and dhol are two-headed instruments with a shell
-between the heads. bassel now runs a second modal head (`H2 Pitch`, `Coupling`)
-and snare wires (band-passed noise gated by the first head's envelope, `Wires`),
-but there is no shell or air coupling between the heads, and the wires are
-driven by the first head only.
+between the heads. bassel now runs a second modal head (`H2 Pitch`, `Coupling`),
+snare wires (band-passed noise gated by the summed envelope of both heads,
+`Wires`), and ships a `Two-Headed Drum` preset. Each head now has its own loading (`H2 Syahi`, `H2 Mass`) and is solved
+separately. The heads also share an enclosed-air stiffness: both displace one
+cavity pressure, which pushes both back. What is still missing is a resonant
+cavity with a volume parameter (the air is quasi-static), a modelled shell, and
+shared losses: each head keeps its own decay.
 
 **User experience.** The Mridangam preset has a longer decay but no buzz and no
 two-head coupling. The Dholak preset cannot produce the characteristic slide
@@ -323,11 +331,13 @@ between its two heads.
 cover most of it. This is where the two-stick work and this work meet: a two-headed
 drum is a different feature from two sticks on one head.
 
-### 2.10 Ghost curves and the membrane colour scale are heuristics
+### 2.10 (partly fixed) Ghost curves and the membrane colour scale are heuristics
 
-**What.** The Bessel tab normalises against a hard-coded `kDisplayReference`
-(0.45) rather than anything calibrated. The membrane colour scale normalises per
-frame by the peak height.
+**Update.** `kDisplayReference` is now calibrated (0.39) from a full-velocity Tabla Dayan strike, measured one block after the hit. The membrane colour scale still normalises per frame by the peak height, so loudness is not shown absolutely.
+
+**What.** The Bessel tab normalised against a hard-coded reference rather than
+anything calibrated. The membrane colour scale normalises per frame by the peak
+height.
 
 **User experience.** Loudness changes are not displayed absolutely; a quiet stroke
 after a loud one appears at similar height. Tuning the reference changes how the

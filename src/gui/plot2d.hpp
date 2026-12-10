@@ -21,7 +21,7 @@ int sample_mode_ghost(int n, int m, int count, float *out);
 inline double plot_normalise_y(double y) { return (y - kPlotYMin) / (kPlotYMax - kPlotYMin); }
 inline double plot_normalise_x(double x) { return (x - kPlotXMin) / (kPlotXMax - kPlotXMin); }
 
-inline constexpr float kDisplayReference = 0.45f;
+inline constexpr float kDisplayReference = 0.39f;
 
 float display_gain(float amplitude, float envelope);
 

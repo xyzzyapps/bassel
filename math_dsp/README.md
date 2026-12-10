@@ -2,7 +2,7 @@
 
 A self-study mathematics course on the mathematics of physical modelling.
 
-It starts from a vibrating string, ends with a synoriginaled kettledrum, and along
+It starts from a vibrating string, ends with a synthesised kettledrum, and along
 the way touches every idea a working audio programmer needs: sampling, complex
 numbers, the wave equation, filters, spectra, networks, and numerical methods.
 Every claim is derived from first principles and checked by a runnable script.
@@ -160,7 +160,7 @@ state.
 | `check_interface.py` | the junction rule reproduces the two-media reflection formula exactly | M10 |
 | `check_loss_laws.py` | a one-knob treble drain is the square law at low frequency | M14 |
 | `check_room.py` | one junction rule as drumskin and as room; the modal limit | M15 |
-| `check_modal.py` | modal synoriginal against a mesh, on cost and on accuracy | M16 |
+| `check_modal.py` | modal synthesis against a mesh, on cost and on accuracy | M16 |
 | `render_audio.py` | three audible drums, and the filter-delay shift made audible | audio |
 | `make_figures.py` | every figure in the course | all |
 

@@ -79,6 +79,7 @@ private:
     double decay_b_[kModeN] = {};
 
     double ratios_[kModeN] = {};
+    double ratios_b_[kModeN] = {};
     Mode shapes_[kModeN] = {};
     // Identity of each sounding partial, from the solver. The loaded order can
     // differ from the unloaded one, so excitation and display follow these.
@@ -87,15 +88,21 @@ private:
 
     std::atomic<double> load_radius_{0.0};
     std::atomic<double> load_density_{1.0};
+    std::atomic<double> load_offset_{0.0};
+    std::atomic<double> load2_radius_{0.0};
+    std::atomic<double> load2_density_{1.0};
     std::atomic<bool> solve_needed_{false};
 
     std::atomic<std::uint32_t> ratio_seq_{0};
     double published_ratios_[kModeN] = {};
+    double published_ratios_b_[kModeN] = {};
     int published_n_[kModeN] = {};
     int published_m_[kModeN] = {};
     std::uint32_t adopted_seq_ = 0;
     double solved_radius_ = -1.0;
     double solved_density_ = -1.0;
+    double solved2_radius_ = -1.0;
+    double solved2_density_ = -1.0;
 
     double params_[kParamCount] = {};
 
@@ -108,6 +115,9 @@ private:
 
     double kettle_k_ = 0.0;
     double kettle_vol_[kModeN] = {};
+    // Enclosed-air stiffness between the two heads: both push on one shared
+    // cavity pressure, which pushes both back.
+    double shell_k_ = 0.0;
     double kettle_amt_ = 0.0;
     double kettle_w_ = 0.0;
     double kettle_gamma_ = 0.0;
@@ -127,6 +137,9 @@ private:
     double beater_env_ = 0.0;
     double beater_decay_ = 0.0;
     double beater_lp_ = 0.0;
+    // One-pole coefficient of the beater noise: brighter for a rim strike and a
+    // harder stroke, because the contact is shorter and sharper.
+    double beater_lp_coeff_ = 0.35;
     std::uint32_t noise_state_ = 0x9E3779B9u;
 
     std::uint32_t wire_state_ = 0x2545F491u;

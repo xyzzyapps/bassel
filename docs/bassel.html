@@ -754,12 +754,16 @@ checks the resulting pitches. RESEARCH.md lists the composite-membrane sources.<
 <pre><code>#include &quot;core/loading.hpp&quot;
 
 #include &quot;core/bessel.hpp&quot;
+#include &quot;core/membrane.hpp&quot;
 
 #include &lt;algorithm&gt;
 #include &lt;cmath&gt;
 
 namespace bassel::core {
 namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kTwoPi = 6.283185307179586476925;
 
 double integrate_bessel(int n, double k, double from, double to, double u0, double du0)
 {
@@ -887,14 +891,24 @@ int solve_loaded_modes(int n, const Loading &amp;loading, int count, double k_ma
     for (double k = k_prev + kStep; k &lt;= k_max &amp;&amp; found &lt; count; k += kStep) {
         const double f = rim_value(n, k, sigma, b);
         if (std::isfinite(f_prev) &amp;&amp; std::isfinite(f) &amp;&amp; ((f_prev &lt; 0.0) != (f &lt; 0.0))) {
-            const double root = bisect_root(n, k_prev, k, sigma, b);
-            if (root &gt; 1e-5 &amp;&amp; std::isfinite(root) &amp;&amp;
-                (found == 0 || root - out[found - 1].k &gt; 1e-6)) {
-                out[found].n = n;
-                out[found].m = found + 1;
-                out[found].k = root;
-                out[found].ratio = root;
-                ++found;
+            // One sign change can hide an even number of roots inside the step.
+            // Peel roots off the bracket until its ends agree in sign again.
+            double lo = k_prev;
+            double hi = k;
+            for (int guard = 0; guard &lt; 8 &amp;&amp; found &lt; count; ++guard) {
+                const double root = bisect_root(n, lo, hi, sigma, b);
+                if (root &gt; 1e-5 &amp;&amp; std::isfinite(root) &amp;&amp;
+                    (found == 0 || root - out[found - 1].k &gt; 1e-6)) {
+                    out[found].n = n;
+                    out[found].m = found + 1;
+                    out[found].k = root;
+                    out[found].ratio = root;
+                    ++found;
+                }
+                lo = root + 1e-7;
+                if (!(lo &lt; hi)) break;
+                const double flo = rim_value(n, lo, sigma, b);
+                if ((flo &lt; 0.0) == (f &lt; 0.0)) break;
             }
         }
         k_prev = k;
@@ -1026,6 +1040,150 @@ bool build_loaded_shapes(const Loading &amp;loading, int max_n, int max_m, Loade
     return true;
 }
 
+int eccentric_partial_ratios(const Loading &amp;loading, double *out, int count)
+{
+    if (!out || count &lt; 1) return 0;
+
+    // Basis generated directly from Bessel zeros: a wider set than the mode
+    // table, because truncation is the accuracy limit of the projection. No
+    // normalisation is needed: generalized eigenvalues are invariant under a
+    // diagonal rescaling of the basis.
+    constexpr int kBn = 7;
+    constexpr int kBm = 5;
+    constexpr int nb = kBn * kBm;
+    int bn[nb];
+    double bj[nb];
+    for (int i = 0; i &lt; nb; ++i) {
+        bn[i] = i / kBm;
+        bj[i] = bessel_zero(bn[i], i % kBm + 1);
+    }
+
+    const double sigma = loading.density_ratio &gt; 1.0 ? loading.density_ratio : 1.0;
+    double b = loading.load_radius;
+    if (b &lt; 0.0) b = 0.0;
+    if (b &gt; 1.0) b = 1.0;
+    double d = loading.load_offset;
+    if (d &lt; 0.0) d = 0.0;
+    if (d &gt; 1.0) d = 1.0;
+
+    double N[nb];
+    double K[nb];
+    for (int i = 0; i &lt; nb; ++i) {
+        const int n = bn[i];
+        const double j = bj[i];
+        constexpr int kRadialSteps = 400;
+        double r2 = 0.0;
+        for (int q = 0; q &lt;= kRadialSteps; ++q) {
+            const double rho = static_cast&lt;double&gt;(q) / kRadialSteps;
+            const double f = bessel_j(n, j * rho);
+            r2 += f * f * rho;
+        }
+        r2 /= kRadialSteps;
+        const double ang = (n == 0) ? kTwoPi : kPi;
+        N[i] = ang * r2;
+        K[i] = j * j * N[i];
+    }
+
+    double P[nb][nb] = {};
+    constexpr int kGrid = 48;
+    for (int a = 0; a &lt; kGrid; ++a) {
+        const double rp = b * (static_cast&lt;double&gt;(a) + 0.5) / kGrid;
+        const double area = rp * (b / kGrid) * (kTwoPi / kGrid);
+        for (int t = 0; t &lt; kGrid; ++t) {
+            const double th = kTwoPi * (static_cast&lt;double&gt;(t) + 0.5) / kGrid;
+            const double px = d + rp * std::cos(th);
+            const double py = rp * std::sin(th);
+            const double rr = std::sqrt(px * px + py * py);
+            if (rr &gt; 1.0) continue;
+            const double phi = std::atan2(py, px);
+            double v[nb];
+            for (int i = 0; i &lt; nb; ++i)
+                v[i] = bessel_j(bn[i], bj[i] * rr) * std::cos(bn[i] * phi);
+            for (int i = 0; i &lt; nb; ++i)
+                for (int j = 0; j &lt;= i; ++j) P[i][j] += v[i] * v[j] * area;
+        }
+    }
+    for (int i = 0; i &lt; nb; ++i)
+        for (int j = 0; j &lt; i; ++j) P[j][i] = P[i][j];
+
+    double M[nb][nb];
+    for (int i = 0; i &lt; nb; ++i)
+        for (int j = 0; j &lt; nb; ++j)
+            M[i][j] = (i == j ? N[i] : 0.0) + (sigma - 1.0) * P[i][j];
+
+    double L[nb][nb] = {};
+    bool ok = true;
+    for (int i = 0; i &lt; nb &amp;&amp; ok; ++i) {
+        for (int j = 0; j &lt;= i; ++j) {
+            double sum = M[i][j];
+            for (int p = 0; p &lt; j; ++p) sum -= L[i][p] * L[j][p];
+            if (i == j) {
+                if (!(sum &gt; 0.0)) {
+                    ok = false;
+                    break;
+                }
+                L[i][i] = std::sqrt(sum);
+            } else {
+                L[i][j] = sum / L[j][j];
+            }
+        }
+    }
+    if (!ok) return 0;
+
+    double Linv[nb][nb] = {};
+    for (int col = 0; col &lt; nb; ++col)
+        for (int i = 0; i &lt; nb; ++i) {
+            double sum = (i == col) ? 1.0 : 0.0;
+            for (int j = 0; j &lt; i; ++j) sum -= L[i][j] * Linv[j][col];
+            Linv[i][col] = sum / L[i][i];
+        }
+
+    double A[nb][nb];
+    for (int i = 0; i &lt; nb; ++i)
+        for (int j = 0; j &lt; nb; ++j) {
+            double sum = 0.0;
+            for (int p = 0; p &lt; nb; ++p) sum += Linv[i][p] * K[p] * Linv[j][p];
+            A[i][j] = sum;
+        }
+
+    for (int sweep = 0; sweep &lt; 40; ++sweep) {
+        double off = 0.0;
+        for (int i = 0; i &lt; nb; ++i)
+            for (int j = i + 1; j &lt; nb; ++j) off += A[i][j] * A[i][j];
+        if (off &lt; 1e-26) break;
+        for (int p = 0; p &lt; nb; ++p)
+            for (int q = p + 1; q &lt; nb; ++q) {
+                if (std::fabs(A[p][q]) &lt; 1e-18) continue;
+                const double theta = (A[q][q] - A[p][p]) / (2.0 * A[p][q]);
+                const double t = (theta &gt;= 0.0 ? 1.0 : -1.0) /
+                                 (std::fabs(theta) + std::sqrt(theta * theta + 1.0));
+                const double c = 1.0 / std::sqrt(t * t + 1.0);
+                const double s = t * c;
+                for (int r = 0; r &lt; nb; ++r) {
+                    const double arp = A[r][p];
+                    const double arq = A[r][q];
+                    A[r][p] = c * arp - s * arq;
+                    A[r][q] = s * arp + c * arq;
+                }
+                for (int r = 0; r &lt; nb; ++r) {
+                    const double apr = A[p][r];
+                    const double aqr = A[q][r];
+                    A[p][r] = c * apr - s * aqr;
+                    A[q][r] = s * apr + c * aqr;
+                }
+            }
+    }
+
+    double lam[nb];
+    for (int i = 0; i &lt; nb; ++i) lam[i] = A[i][i];
+    std::sort(lam, lam + nb);
+    if (!(lam[0] &gt; 0.0)) return 0;
+
+    const int written = std::min(count, nb);
+    for (int i = 0; i &lt; written; ++i) out[i] = std::sqrt(lam[i] / lam[0]);
+    return written;
+}
+
 void loaded_partial_ratios(const Loading &amp;loading, int max_n, int max_m, double *out,
                            int *out_count, int *out_n, int *out_m, double *out_k)
 {
@@ -1084,6 +1242,10 @@ namespace bassel::core {
 struct Loading {
     double density_ratio = 1.0;
     double load_radius = 0.0;
+    // Distance of the patch centre from the head centre. Zero is the
+    // separable case the analytic solver handles; non-zero needs the Galerkin
+    // projection in eccentric_partial_ratios().
+    double load_offset = 0.0;
 };
 
 struct LoadedMode {
@@ -1124,6 +1286,13 @@ struct LoadedShapes {
 // Fills `out` with the sounding mode set for this loading. Returns false if the
 // solver could not produce a full set.
 bool build_loaded_shapes(const Loading &amp;loading, int max_n, int max_m, LoadedShapes &amp;out);
+
+// Solves a head whose patch may be off-centre, by Galerkin projection on the
+// 24 unloaded modes: K v = lambda M v with a diagonal K and a mass matrix from
+// the density profile. Writes `count` partial ratios (fundamental = 1) and
+// returns how many were written. At zero offset this must agree with the
+// analytic concentric solver; that agreement is the correctness proof.
+int eccentric_partial_ratios(const Loading &amp;loading, double *out, int count);
 
 }
 </code></pre>
@@ -1534,6 +1703,12 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Pressure, &quot;pressure&quot;, &quot;Pressure&quot;, &quot;%&quot;, 0.0, 1.0, 0.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::PatchOffset, &quot;patch_offset&quot;, &quot;Patch Offset&quot;, &quot;%&quot;, 0.0, 1.0, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Head2LoadRadius, &quot;head2_load_radius&quot;, &quot;H2 Syahi&quot;, &quot;%&quot;, 0.0, 0.95, 0.0, false,
+     ParamInfo::Curve::Linear},
+    {ParamId::Head2LoadDensity, &quot;head2_load_density&quot;, &quot;H2 Mass&quot;, &quot;x&quot;, 1.0, 60.0, 1.0, false,
+     ParamInfo::Curve::Linear},
 };
 
 const char *kNoteNames[12] = {&quot;C&quot;, &quot;C#&quot;, &quot;D&quot;, &quot;D#&quot;, &quot;E&quot;, &quot;F&quot;, &quot;F#&quot;, &quot;G&quot;, &quot;G#&quot;, &quot;A&quot;, &quot;A#&quot;, &quot;B&quot;};
@@ -1687,7 +1862,10 @@ enum class ParamId : std::uint32_t {
     Stick2Radius,
     Stick2Azimuth,
     Stick2Velocity,
-    Pressure,      // palm pressure after the strike, a decaying tension change
+    Pressure,
+    PatchOffset,
+    Head2LoadRadius,
+    Head2LoadDensity,
     Count
 };
 
@@ -1794,6 +1972,10 @@ const Preset kPresets[] = {
     {&quot;Frame Drum&quot;, &quot;Folk&quot;,
      &quot;unloaded, loose mid-pitch skin&quot;,
      98.0, 1.20, 0.66, 0.60, 2.0, 0.36, 0.0, 1.0, -4.0, 0.0, 0.0},
+
+    {&quot;Two-Headed Drum&quot;, &quot;Folk&quot;,
+     &quot;two coupled heads a fifth apart, long beating decay&quot;,
+     98.0, 3.20, 0.45, 0.45, 1.5, 0.35, 0.0, 1.0, -3.0, 0.15, 0.0, 0.55, -7.0},
 };
 
 constexpr int kPresetCount = static_cast&lt;int&gt;(sizeof(kPresets) / sizeof(kPresets[0]));
@@ -1873,6 +2055,9 @@ struct Preset {
     double gain_db;
     double wires;
     double kettle;
+    // Second-head settings. Defaults keep every one-headed preset unchanged.
+    double coupling = 0.0;
+    double head2_pitch = -12.0;
 };
 
 const Preset *presets();
@@ -1968,12 +2153,17 @@ Synth::Synth()
     const ModeTable &amp;table = mode_table();
     for (int i = 0; i &lt; kModeN; ++i) {
         ratios_[i] = table.modes[i].ratio;
+        ratios_b_[i] = table.modes[i].ratio;
         loaded_n_[i] = table.modes[i].n;
         loaded_m_[i] = table.modes[i].m;
     }
 
     load_radius_.store(params_[static_cast&lt;int&gt;(ParamId::LoadRadius)], std::memory_order_relaxed);
     load_density_.store(params_[static_cast&lt;int&gt;(ParamId::LoadDensity)], std::memory_order_relaxed);
+    load2_radius_.store(params_[static_cast&lt;int&gt;(ParamId::Head2LoadRadius)],
+                        std::memory_order_relaxed);
+    load2_density_.store(params_[static_cast&lt;int&gt;(ParamId::Head2LoadDensity)],
+                         std::memory_order_relaxed);
     solve_loading();
     adopt_ratios();
 
@@ -2015,6 +2205,15 @@ void Synth::set_param(ParamId id, double value)
     } else if (id == ParamId::LoadDensity) {
         load_density_.store(value, std::memory_order_release);
         solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::PatchOffset) {
+        load_offset_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::Head2LoadRadius) {
+        load2_radius_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
+    } else if (id == ParamId::Head2LoadDensity) {
+        load2_density_.store(value, std::memory_order_release);
+        solve_needed_.store(true, std::memory_order_release);
     }
     modes_dirty_ = true;
 }
@@ -2047,7 +2246,7 @@ void Synth::recalc_modes()
         std::pow(2.0, params_[static_cast&lt;int&gt;(ParamId::Head2Pitch)] / 12.0);
     coupling_ = 0.25 * params_[static_cast&lt;int&gt;(ParamId::Coupling)];
     for (int i = 0; i &lt; kModeN; ++i) {
-        freq_b_[i] = tuning_hz_ * head2_ratio * ratios_[i];
+        freq_b_[i] = tuning_hz_ * head2_ratio * ratios_b_[i];
         decay_b_[i] = decay_[i];
     }
 
@@ -2067,6 +2266,12 @@ void Synth::recalc_modes()
     const double w0 = kTwoPi * tuning_hz_;
     kettle_k_ = kettle * 0.2 * w0 * w0 / (vol_max * vol_max);
 
+    // The enclosed air between the heads: same volume weights, scaled by the
+    // Coupling parameter. It adds to the lumped exchange rather than replacing
+    // it, so the two mechanisms are explicit in the model.
+    shell_k_ = params_[static_cast&lt;int&gt;(ParamId::Coupling)] * 0.2 * w0 * w0 /
+               (vol_max * vol_max);
+
     kettle_amt_ = kettle;
     kettle_w_ = w0 * 1.5;
     kettle_gamma_ = kTwoPi * 3.0;
@@ -2085,14 +2290,19 @@ bool Synth::solve_loading()
 {
     const double radius = load_radius_.load(std::memory_order_acquire);
     const double density = load_density_.load(std::memory_order_acquire);
+    const double radius2 = load2_radius_.load(std::memory_order_acquire);
+    const double density2 = load2_density_.load(std::memory_order_acquire);
 
     const auto clear_request = [&amp;] {
         if (load_radius_.load(std::memory_order_acquire) == radius &amp;&amp;
-            load_density_.load(std::memory_order_acquire) == density)
+            load_density_.load(std::memory_order_acquire) == density &amp;&amp;
+            load2_radius_.load(std::memory_order_acquire) == radius2 &amp;&amp;
+            load2_density_.load(std::memory_order_acquire) == density2)
             solve_needed_.store(false, std::memory_order_release);
     };
 
-    if (radius == solved_radius_ &amp;&amp; density == solved_density_) {
+    if (radius == solved_radius_ &amp;&amp; density == solved_density_ &amp;&amp; radius2 == solved2_radius_ &amp;&amp;
+        density2 == solved2_density_) {
         clear_request();
         return false;
     }
@@ -2100,23 +2310,46 @@ bool Synth::solve_loading()
     Loading load;
     load.load_radius = radius &gt; 0.0 ? radius : 0.0;
     load.density_ratio = density &gt; 1.0 ? density : 1.0;
+    Loading load2;
+    load2.load_radius = radius2 &gt; 0.0 ? radius2 : 0.0;
+    load2.density_ratio = density2 &gt; 1.0 ? density2 : 1.0;
 
     constexpr int kCandidates = (kMaxN + 1) * kMaxM;
+    const auto solve_one = [&amp;](const Loading &amp;l, double *out_r, int *out_n, int *out_m) {
+        int n = 0;
+        if (l.load_offset &gt; 1e-6) {
+            // Off-centre patch: the Galerkin projection. Identities come from
+            // the unloaded table by index, which is a display approximation.
+            n = eccentric_partial_ratios(l, out_r, kCandidates);
+            const ModeTable &amp;t = mode_table();
+            for (int i = 0; i &lt; n; ++i) {
+                out_n[i] = t.modes[i].n;
+                out_m[i] = t.modes[i].m;
+            }
+        } else {
+            loaded_partial_ratios(l, kMaxN, kMaxM, out_r, &amp;n, out_n, out_m);
+        }
+        return n;
+    };
+
     double ratios[kCandidates];
+    double ratios_b[kCandidates];
     int ids_n[kCandidates];
     int ids_m[kCandidates];
-    int count = 0;
-    loaded_partial_ratios(load, kMaxN, kMaxM, ratios, &amp;count, ids_n, ids_m);
-    if (count &lt; kModeN) {
+    int ids_n_b[kCandidates];
+    int ids_m_b[kCandidates];
+    const int count = solve_one(load, ratios, ids_n, ids_m);
+    const int count_b = solve_one(load2, ratios_b, ids_n_b, ids_m_b);
+    if (count &lt; kModeN || count_b &lt; kModeN) {
         clear_request();
         return false;
     }
-    if (count &gt; kModeN) count = kModeN; // already ascending: keep the lowest
 
     ratio_seq_.store(ratio_seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
     for (int i = 0; i &lt; kModeN; ++i) {
         published_ratios_[i] = ratios[i];
+        published_ratios_b_[i] = ratios_b[i];
         published_n_[i] = ids_n[i];
         published_m_[i] = ids_m[i];
     }
@@ -2125,6 +2358,8 @@ bool Synth::solve_loading()
 
     solved_radius_ = radius;
     solved_density_ = density;
+    solved2_radius_ = radius2;
+    solved2_density_ = density2;
     clear_request();
     return true;
 }
@@ -2136,10 +2371,12 @@ void Synth::adopt_ratios()
 
     std::atomic_thread_fence(std::memory_order_acquire);
     double ratios[kModeN];
+    double ratios_b[kModeN];
     int ids_n[kModeN];
     int ids_m[kModeN];
     for (int i = 0; i &lt; kModeN; ++i) {
         ratios[i] = published_ratios_[i];
+        ratios_b[i] = published_ratios_b_[i];
         ids_n[i] = published_n_[i];
         ids_m[i] = published_m_[i];
     }
@@ -2148,6 +2385,7 @@ void Synth::adopt_ratios()
 
     for (int i = 0; i &lt; kModeN; ++i) {
         ratios_[i] = ratios[i];
+        ratios_b_[i] = ratios_b[i];
         loaded_n_[i] = ids_n[i];
         loaded_m_[i] = ids_m[i];
     }
@@ -2160,8 +2398,11 @@ Loading Synth::loading() const
     Loading l;
     l.load_radius = load_radius_.load(std::memory_order_acquire);
     l.density_ratio = load_density_.load(std::memory_order_acquire);
+    l.load_offset = load_offset_.load(std::memory_order_acquire);
     if (!(l.load_radius &gt; 0.0)) l.load_radius = 0.0;
     if (!(l.density_ratio &gt; 1.0)) l.density_ratio = 1.0;
+    if (!(l.load_offset &gt; 0.0)) l.load_offset = 0.0;
+    if (l.load_offset &gt; 1.0) l.load_offset = 1.0;
     return l;
 }
 
@@ -2181,6 +2422,8 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::Gain, p-&gt;gain_db);
     set_param(ParamId::Wires, p-&gt;wires);
     set_param(ParamId::Kettle, p-&gt;kettle);
+    set_param(ParamId::Coupling, p-&gt;coupling);
+    set_param(ParamId::Head2Pitch, p-&gt;head2_pitch);
 
     solve_loading();
     adopt_ratios();
@@ -2254,6 +2497,9 @@ void Synth::strike(double velocity)
 
     beater_env_ = beater * velocity;
     beater_lp_ = 0.0;
+    // Shorter, brighter contact near the rim and at higher velocity.
+    beater_lp_coeff_ = 0.20 + 0.30 * radius + 0.20 * velocity;
+    beater_decay_ = t60_coeff(0.030 / (0.6 + velocity), sample_rate_);
 
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
@@ -2371,6 +2617,24 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += y1_[i] + y1b_[i];
             }
 
+            // Enclosed air between the heads: pressure from the net volume they
+            // displace, applied back as a symplectic velocity kick.
+            if (shell_k_ &gt; 0.0) {
+                double s1 = 0.0;
+                double s2 = 0.0;
+                for (int i = 0; i &lt; kModeN; ++i) {
+                    s1 += kettle_vol_[i] * y1_[i];
+                    s2 += kettle_vol_[i] * y1b_[i];
+                }
+                const double p = shell_k_ * (s1 + s2);
+                for (int i = 0; i &lt; kModeN; ++i) {
+                    const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
+                    const double kick = -kettle_vol_[i] * p / w * inv_sample_rate_;
+                    y2_[i] += kick;
+                    y2b_[i] += kick;
+                }
+            }
+
             for (int i = 0; i &lt; kBodyN; ++i) {
                 const double re = body_y1_[i];
                 const double im = body_y2_[i];
@@ -2397,7 +2661,7 @@ void Synth::process(float *out, std::uint32_t frames)
             double beater = 0.0;
             if (beater_env_ &gt; 1e-5) {
                 const double n = rng.uniform();
-                beater_lp_ += (n - beater_lp_) * 0.35;
+                beater_lp_ += (n - beater_lp_) * beater_lp_coeff_;
                 beater = (0.65 * beater_lp_ + 0.35 * (n - beater_lp_)) * beater_env_;
                 beater_env_ *= beater_decay_;
             } else {
@@ -2563,6 +2827,7 @@ private:
     double decay_b_[kModeN] = {};
 
     double ratios_[kModeN] = {};
+    double ratios_b_[kModeN] = {};
     Mode shapes_[kModeN] = {};
     // Identity of each sounding partial, from the solver. The loaded order can
     // differ from the unloaded one, so excitation and display follow these.
@@ -2571,15 +2836,21 @@ private:
 
     std::atomic&lt;double&gt; load_radius_{0.0};
     std::atomic&lt;double&gt; load_density_{1.0};
+    std::atomic&lt;double&gt; load_offset_{0.0};
+    std::atomic&lt;double&gt; load2_radius_{0.0};
+    std::atomic&lt;double&gt; load2_density_{1.0};
     std::atomic&lt;bool&gt; solve_needed_{false};
 
     std::atomic&lt;std::uint32_t&gt; ratio_seq_{0};
     double published_ratios_[kModeN] = {};
+    double published_ratios_b_[kModeN] = {};
     int published_n_[kModeN] = {};
     int published_m_[kModeN] = {};
     std::uint32_t adopted_seq_ = 0;
     double solved_radius_ = -1.0;
     double solved_density_ = -1.0;
+    double solved2_radius_ = -1.0;
+    double solved2_density_ = -1.0;
 
     double params_[kParamCount] = {};
 
@@ -2592,6 +2863,9 @@ private:
 
     double kettle_k_ = 0.0;
     double kettle_vol_[kModeN] = {};
+    // Enclosed-air stiffness between the two heads: both push on one shared
+    // cavity pressure, which pushes both back.
+    double shell_k_ = 0.0;
     double kettle_amt_ = 0.0;
     double kettle_w_ = 0.0;
     double kettle_gamma_ = 0.0;
@@ -2611,6 +2885,9 @@ private:
     double beater_env_ = 0.0;
     double beater_decay_ = 0.0;
     double beater_lp_ = 0.0;
+    // One-pole coefficient of the beater noise: brighter for a rim strike and a
+    // harder stroke, because the contact is shorter and sharper.
+    double beater_lp_coeff_ = 0.35;
     std::uint32_t noise_state_ = 0x9E3779B9u;
 
     std::uint32_t wire_state_ = 0x2545F491u;
@@ -3826,7 +4103,7 @@ int sample_mode_ghost(int n, int m, int count, float *out);
 inline double plot_normalise_y(double y) { return (y - kPlotYMin) / (kPlotYMax - kPlotYMin); }
 inline double plot_normalise_x(double x) { return (x - kPlotXMin) / (kPlotXMax - kPlotXMin); }
 
-inline constexpr float kDisplayReference = 0.45f;
+inline constexpr float kDisplayReference = 0.39f;
 
 float display_gain(float amplitude, float envelope);
 
@@ -5152,7 +5429,11 @@ void UiLayout::compute(float width, float height)
 {
     const float margin = 10.0f;
     const float keybed_h = std::clamp(height * 0.15f, 58.0f, 96.0f);
-    const float panel_h = std::clamp(height * 0.17f, 84.0f, 120.0f);
+    // More parameters need more rows; three rows also get a taller panel so the
+    // sliders keep usable height at the minimum window size.
+    const int rows = (kSlots &gt; 16) ? 3 : ((kSlots &gt; 12) ? 2 : 1);
+    const float panel_h = (rows == 3) ? std::clamp(height * 0.24f, 120.0f, 170.0f)
+                                     : std::clamp(height * 0.17f, 84.0f, 120.0f);
     const float preset_h = 28.0f;
 
     keybed = UiRect{margin, height - keybed_h - margin, width - 2.0f * margin, keybed_h};
@@ -5172,7 +5453,6 @@ void UiLayout::compute(float width, float height)
     }
 
     const float pad = 6.0f;
-    const int rows = (kSlots &gt; 12) ? 2 : 1;
     const int per_row = (kSlots + rows - 1) / rows;
     const float usable = panel.w - 2.0f * pad;
     const float slot_w = usable / static_cast&lt;float&gt;(per_row);
@@ -5928,7 +6208,8 @@ const clap_plugin_params_t kParams = {params_count,         params_get_info,
                                       params_text_to_value, params_flush};
 
 
-constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '3'};
+constexpr char kStateMagic[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '4'};
+constexpr char kStateMagicV3[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '3'};
 constexpr char kStateMagicV2[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '2'};
 constexpr char kStateMagicV1[8] = {'B', 'A', 'S', 'S', 'E', 'L', '0', '1'};
 
@@ -5961,15 +6242,14 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
         return false;
     const bool v1 = std::memcmp(header, kStateMagicV1, 8) == 0;
     const bool v2 = std::memcmp(header, kStateMagicV2, 8) == 0;
-    if (!v1 &amp;&amp; !v2 &amp;&amp; std::memcmp(header, kStateMagic, 8) != 0) return false;
+    const bool v3 = std::memcmp(header, kStateMagicV3, 8) == 0;
+    if (!v1 &amp;&amp; !v2 &amp;&amp; !v3 &amp;&amp; std::memcmp(header, kStateMagic, 8) != 0) return false;
 
     std::uint32_t count = 0;
     std::memcpy(&amp;count, header + 8, 4);
-    const std::uint32_t expected =
-        v1 ? static_cast&lt;std::uint32_t&gt;(kParamCount - 3)
-           : (v2 ? static_cast&lt;std::uint32_t&gt;(kParamCount - 2)
-                 : static_cast&lt;std::uint32_t&gt;(kParamCount));
-    if (count != expected) return false;
+    // Parameters were only ever appended, so an older blob is a prefix of the
+    // current value list; the count says how many values follow.
+    if (count == 0 || count &gt; static_cast&lt;std::uint32_t&gt;(kParamCount)) return false;
 
     double values[kParamCount];
     for (int i = 0; i &lt; kParamCount; ++i) {
@@ -6098,11 +6378,13 @@ void gui_apply_preset(void *user, int index)
     const ParamId ids[] = {ParamId::Tune,       ParamId::Decay,        ParamId::Damping,
                            ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
                            ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
-                           ParamId::Wires,      ParamId::Kettle};
+                           ParamId::Wires,      ParamId::Kettle,       ParamId::Coupling,
+                           ParamId::Head2Pitch};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
-                             p.gain_db,       p.wires,         p.kettle};
-    for (int i = 0; i &lt; 11; ++i) queue_param(pl, ids[i], values[i]);
+                             p.gain_db,       p.wires,         p.kettle,       p.coupling,
+                             p.head2_pitch};
+    for (int i = 0; i &lt; 13; ++i) queue_param(pl, ids[i], values[i]);
     bassel::core::log::info(&quot;preset: %s&quot;, p.name);
 }
 
@@ -6979,6 +7261,38 @@ int main()
             }
         }
         check(matches, &quot;unloaded table shapes equal the Bessel basis&quot;);
+    }
+
+    std::printf(&quot;eccentric loading\n&quot;);
+    {
+        Loading centred;
+        centred.load_radius = 0.375;
+        centred.density_ratio = 60.0;
+
+        double analytic[32];
+        int na = 0;
+        loaded_partial_ratios(centred, 6, 5, analytic, &amp;na);
+
+        double galerkin[32];
+        const int ng = eccentric_partial_ratios(centred, galerkin, 24);
+        check(ng &gt;= 5, &quot;Galerkin solver returns modes&quot;, ng);
+
+        double max_err = 0.0;
+        for (int i = 0; i &lt; std::min(na, ng) &amp;&amp; i &lt; 5; ++i)
+            max_err = std::max(max_err, std::fabs(analytic[i] - galerkin[i]) / analytic[i]);
+        char buf[128];
+        std::snprintf(buf, sizeof(buf),
+                      &quot;centred Galerkin matches the analytic solver (%.2f %%)&quot;, max_err * 100.0);
+        check(max_err &lt; 0.05, buf, max_err);
+
+        Loading offset = centred;
+        offset.load_offset = 0.25;
+        double moved[32];
+        const int nm = eccentric_partial_ratios(offset, moved, 24);
+        bool differs = false;
+        for (int i = 0; i &lt; std::min(ng, nm); ++i)
+            if (std::fabs(moved[i] - galerkin[i]) &gt; 1e-3) differs = true;
+        check(nm == ng &amp;&amp; differs, &quot;off-centre loading moves the partials&quot;);
     }
 
     std::printf(&quot;degenerate input\n&quot;);
@@ -7899,19 +8213,20 @@ double rms_range(const std::vector&lt;float&gt; &amp;x, std::size_t from, std::s
 }
 
 constexpr int kBandCount = 24;
-constexpr double kFingerprint[12][kBandCount] = {
-    {-37.122, -34.257, -31.288, -27.734, -23.339, -17.207, 0.000, -18.586, -29.117, -13.017, -28.606, -16.641, -33.467, -32.843, -37.652, -31.510, -35.906, -48.413, -40.099, -42.565, -40.447, -51.336, -46.485, -36.208},
-    {-32.662, -31.566, -28.406, 0.000, -12.466, -24.603, -12.652, -14.482, -22.326, -20.587, -17.739, -27.213, -24.566, -41.222, -35.678, -37.876, -42.536, -51.447, -46.172, -48.191, -46.732, -58.121, -52.210, -43.717},
-    {-40.088, -40.277, -38.614, -32.544, -30.046, -22.053, -17.116, -30.258, 0.000, -29.672, -21.208, -32.038, -23.953, -37.272, -26.858, -30.686, -37.950, -37.045, -34.123, -35.824, -26.697, -28.502, -32.229, -48.280},
-    {-49.146, -47.284, -44.898, -41.374, -37.487, -33.841, -28.097, 0.000, -27.470, -37.912, -44.792, -28.714, -39.422, -35.417, -31.539, -41.573, -34.872, -54.368, -46.833, -50.020, -47.046, -56.073, -53.501, -41.756},
-    {-31.173, -28.220, -24.852, -20.506, -13.920, 0.000, -14.618, -22.659, -34.417, -19.056, -24.366, -19.369, -26.683, -32.072, -26.433, -27.444, -37.261, -33.193, -34.713, -37.219, -25.529, -26.171, -30.995, -39.884},
-    {-21.470, -16.815, -6.666, 0.000, -12.460, -3.997, -13.646, -14.182, -12.176, -21.894, -21.512, -21.195, -22.206, -30.595, -32.217, -27.539, -37.869, -35.904, -34.559, -39.584, -27.529, -29.196, -33.175, -33.020},
-    {-29.571, -30.972, -28.563, -25.730, -21.604, -19.078, -13.603, -9.300, 0.000, -6.718, -17.451, -10.600, -8.733, -13.447, -15.790, -15.515, -20.169, -14.074, -21.010, -37.605, -8.739, -12.117, -17.498, -19.362},
-    {-39.361, -35.955, -32.033, -26.608, 0.000, -20.202, -29.738, -45.900, -27.165, -39.539, -32.561, -26.860, -34.758, -42.549, -41.912, -40.630, -47.823, -56.255, -48.953, -52.228, -48.955, -57.472, -55.448, -43.434},
-    {-16.811, -15.277, -10.293, 0.000, -17.637, -3.273, -1.880, -14.261, -14.332, -15.741, -4.542, -19.458, -20.982, -24.742, -27.306, -28.194, -31.326, -36.554, -35.739, -37.464, -37.288, -45.050, -41.911, -37.049},
-    {-16.571, 0.000, -13.406, -5.633, -12.130, -12.966, -16.666, -16.898, -25.234, -21.218, -22.041, -23.347, -25.675, -30.692, -33.065, -31.668, -36.963, -47.624, -39.195, -41.490, -39.443, -50.491, -45.333, -35.404},
-    {-37.942, -38.841, -36.390, -33.632, -29.668, -26.877, -18.211, 0.000, -21.708, -10.348, -28.025, -25.551, -21.275, -37.378, -20.291, -26.475, -25.382, -19.928, -29.647, -34.549, -15.587, -18.491, -25.127, -22.876},
-    {-38.348, -35.014, -31.209, -26.024, 0.000, -21.840, -12.568, -30.029, -25.870, -25.015, -32.464, -30.048, -36.459, -37.729, -41.219, -40.167, -45.798, -56.746, -47.935, -50.396, -48.125, -58.830, -54.152, -43.762},
+constexpr double kFingerprint[13][kBandCount] = {
+    {-37.171, -34.144, -31.035, -27.525, -23.382, -17.197, 0.000, -18.522, -28.996, -13.004, -28.774, -16.731, -32.939, -32.194, -37.764, -31.459, -35.787, -47.792, -40.152, -43.119, -41.771, -52.974, -47.337, -37.040},
+    {-32.680, -31.548, -28.339, 0.000, -12.459, -24.621, -12.638, -14.466, -22.334, -20.592, -17.793, -27.216, -24.538, -42.012, -35.460, -37.893, -42.382, -50.141, -46.051, -48.663, -47.747, -61.164, -52.822, -44.286},
+    {-40.108, -40.248, -38.354, -32.376, -30.079, -22.039, -17.114, -30.129, 0.000, -29.485, -21.162, -32.257, -23.930, -36.813, -26.946, -30.552, -37.559, -37.424, -34.076, -36.040, -26.807, -28.570, -32.295, -49.021},
+    {-49.134, -46.924, -44.208, -40.897, -37.638, -33.785, -28.087, 0.000, -27.416, -37.310, -46.632, -28.900, -39.958, -34.974, -31.888, -41.573, -35.041, -56.286, -46.889, -50.427, -48.501, -55.537, -54.504, -42.335},
+    {-31.211, -28.148, -24.675, -20.364, -13.934, 0.000, -14.623, -22.503, -33.981, -18.928, -24.676, -19.552, -26.419, -31.458, -27.085, -27.388, -36.188, -34.898, -34.374, -38.785, -25.838, -26.386, -31.183, -40.844},
+    {-21.484, -16.780, -6.669, 0.000, -12.430, -3.984, -13.652, -14.084, -12.127, -21.745, -21.742, -21.500, -22.241, -29.836, -32.890, -27.572, -36.497, -39.474, -34.437, -42.337, -28.037, -29.493, -33.500, -33.818},
+    {-29.395, -30.115, -27.001, -24.691, -21.946, -18.898, -13.523, -9.470, 0.000, -6.481, -18.195, -10.950, -8.526, -12.978, -16.960, -14.983, -20.434, -15.059, -20.518, -36.534, -8.920, -12.356, -17.680, -19.198},
+    {-39.398, -35.902, -31.910, -26.522, 0.000, -20.214, -29.768, -45.321, -27.134, -38.965, -32.699, -27.000, -34.499, -41.595, -41.673, -40.758, -47.452, -66.050, -49.139, -52.611, -50.496, -57.010, -56.510, -44.111},
+    {-16.811, -15.270, -10.275, 0.000, -17.633, -3.271, -1.872, -14.244, -14.314, -15.803, -4.559, -19.540, -20.980, -24.564, -27.096, -28.184, -31.251, -35.866, -35.620, -37.801, -37.918, -46.400, -42.244, -37.649},
+    {-16.554, 0.000, -13.438, -5.634, -12.090, -12.967, -16.722, -16.830, -25.132, -21.088, -22.087, -23.532, -25.736, -30.243, -32.625, -31.766, -36.719, -46.946, -39.194, -41.993, -40.679, -52.312, -46.111, -36.124},
+    {-38.016, -38.694, -35.590, -32.867, -29.726, -26.804, -18.180, 0.000, -21.608, -10.415, -28.845, -26.004, -21.043, -40.318, -20.789, -26.111, -25.070, -20.369, -29.240, -34.244, -15.717, -18.648, -25.263, -22.791},
+    {-38.379, -34.970, -31.105, -25.949, 0.000, -21.852, -12.577, -29.918, -25.857, -24.961, -32.525, -30.233, -36.167, -37.312, -40.804, -40.276, -45.543, -56.959, -47.968, -50.901, -49.429, -60.004, -54.993, -44.482},
+    {-38.805, -36.889, -33.160, -25.286, 0.000, -25.724, -8.360, -35.198, -28.006, -30.612, -22.757, -21.730, -27.004, -37.866, -42.546, -37.519, -44.598, -40.812, -40.702, -50.256, -33.300, -36.912, -38.675, -56.738},
 };
 
 }
@@ -8299,6 +8614,32 @@ int main()
         check(peak_abs(pressed) &lt; 4.0, &quot;pressure stays bounded&quot;, peak_abs(pressed));
     }
 
+    std::printf(&quot;second-head loading\n&quot;);
+    {
+        auto render_h2 = [&amp;](double radius, double density) {
+            Synth s;
+            s.set_sample_rate(sr);
+            s.set_param(ParamId::PitchDrop, 0.0);
+            s.set_param(ParamId::Coupling, 0.6);
+            s.set_param(ParamId::Head2LoadRadius, radius);
+            s.set_param(ParamId::Head2LoadDensity, density);
+            s.solve_loading();
+            s.strike(1.0);
+            return render(s, 0.5, sr);
+        };
+        const auto plain = render_h2(0.0, 1.0);
+        const auto loaded = render_h2(0.5, 40.0);
+        bool different = false;
+        bool finite = true;
+        for (std::size_t i = 0; i &lt; loaded.size(); ++i) {
+            if (plain[i] != loaded[i]) different = true;
+            if (!std::isfinite(loaded[i])) finite = false;
+        }
+        check(different, &quot;second-head loading changes the sound&quot;);
+        check(finite, &quot;second-head loading stays finite&quot;);
+        check(peak_abs(loaded) &lt; 4.0, &quot;second-head loading stays bounded&quot;, peak_abs(loaded));
+    }
+
     std::printf(&quot;snapshot\n&quot;);
     {
         Synth s;
@@ -8333,7 +8674,7 @@ int main()
                                ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
                                ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
                                ParamId::Wires,      ParamId::Kettle};
-        const int n_presets = std::min(preset_count(), 12);
+        const int n_presets = std::min(preset_count(), 13);
         for (int p = 0; p &lt; n_presets; ++p) {
             const Preset &amp;pr = presets()[p];
             const double values[] = {pr.tune_hz,       pr.decay_s,       pr.damping,
@@ -8869,6 +9210,7 @@ Write-Host &quot;wrote $OutFile ($($syms.Count) GLFW IAT slots)&quot;
 <p><a id="chunk-host"></a>
 <strong><a href="#chunk-host"><code>&lt;&lt;host&gt;&gt;</code></a></strong> · <code>tools/host.cpp</code></p>
 <pre><code>#include &quot;core/log.hpp&quot;
+#include &quot;core/params.hpp&quot;
 
 #include &lt;clap/clap.h&gt;
 
@@ -9194,6 +9536,34 @@ int main(int argc, char **argv)
         if (rejected) {
             std::printf(&quot;state validation FAILED\n&quot;);
             return 1;
+        }
+
+        // Older state blobs are prefixes of the current value list. The header
+        // layout is unchanged: 8 magic bytes, a count, a latency word, values.
+        std::printf(&quot;state migration\n&quot;);
+        {
+            struct OldVersion {
+                const char *magic;
+                std::uint32_t count;
+            };
+            const OldVersion old[] = {{&quot;BASSEL01&quot;, 12}, {&quot;BASSEL02&quot;, 13}, {&quot;BASSEL03&quot;, 22}};
+            bool all_ok = true;
+            for (const OldVersion &amp;v : old) {
+                std::vector&lt;char&gt; blob(16 + sizeof(double) * v.count, 0);
+                std::memcpy(blob.data(), v.magic, 8);
+                std::memcpy(blob.data() + 8, &amp;v.count, 4);
+                for (std::uint32_t i = 0; i &lt; v.count; ++i) {
+                    const auto *info =
+                        bassel::core::param_info(static_cast&lt;bassel::core::ParamId&gt;(i));
+                    const double d = info ? info-&gt;def : 0.0;
+                    std::memcpy(blob.data() + 16 + i * sizeof(double), &amp;d, sizeof(double));
+                }
+                mem.data = blob;
+                mem.pos = 0;
+                if (!state-&gt;load(plugin, &amp;mem.in)) all_ok = false;
+            }
+            std::printf(&quot;older state versions accepted: %s\n&quot;, all_ok ? &quot;yes&quot; : &quot;NO (bug)&quot;);
+            if (!all_ok) return 1;
         }
     }
 
@@ -9529,11 +9899,13 @@ void apply_preset(void *user, int index)
         core::ParamId::Tune,       core::ParamId::Decay,        core::ParamId::Damping,
         core::ParamId::Beater,     core::ParamId::PitchDrop,    core::ParamId::StrikeRadius,
         core::ParamId::LoadRadius, core::ParamId::LoadDensity,  core::ParamId::Gain,
-        core::ParamId::Wires,      core::ParamId::Kettle};
+        core::ParamId::Wires,      core::ParamId::Kettle,       core::ParamId::Coupling,
+        core::ParamId::Head2Pitch};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
-                             p.gain_db,       p.wires,         p.kettle};
-    for (int i = 0; i &lt; 11; ++i)
+                             p.gain_db,       p.wires,         p.kettle,       p.coupling,
+                             p.head2_pitch};
+    for (int i = 0; i &lt; 13; ++i)
         app-&gt;source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
 }
 
@@ -9857,101 +10229,101 @@ bool window_should_close();
       
       <tr><td><a href="#chunk-loading"><code>&lt;&lt;loading&gt;&gt;</code></a></td><td>src/core/loading.cpp</td><td></td><td>540</td></tr>
       
-      <tr><td><a href="#chunk-loading-2"><code>&lt;&lt;loading-2&gt;&gt;</code></a></td><td>src/core/loading.hpp</td><td></td><td>866</td></tr>
+      <tr><td><a href="#chunk-loading-2"><code>&lt;&lt;loading-2&gt;&gt;</code></a></td><td>src/core/loading.hpp</td><td></td><td>1024</td></tr>
       
-      <tr><td><a href="#chunk-log"><code>&lt;&lt;log&gt;&gt;</code></a></td><td>src/core/log.cpp</td><td></td><td>918</td></tr>
+      <tr><td><a href="#chunk-log"><code>&lt;&lt;log&gt;&gt;</code></a></td><td>src/core/log.cpp</td><td></td><td>1087</td></tr>
       
-      <tr><td><a href="#chunk-log-2"><code>&lt;&lt;log-2&gt;&gt;</code></a></td><td>src/core/log.hpp</td><td></td><td>1067</td></tr>
+      <tr><td><a href="#chunk-log-2"><code>&lt;&lt;log-2&gt;&gt;</code></a></td><td>src/core/log.hpp</td><td></td><td>1236</td></tr>
       
-      <tr><td><a href="#chunk-membrane"><code>&lt;&lt;membrane&gt;&gt;</code></a></td><td>src/core/membrane.cpp</td><td></td><td>1125</td></tr>
+      <tr><td><a href="#chunk-membrane"><code>&lt;&lt;membrane&gt;&gt;</code></a></td><td>src/core/membrane.cpp</td><td></td><td>1294</td></tr>
       
-      <tr><td><a href="#chunk-membrane-2"><code>&lt;&lt;membrane-2&gt;&gt;</code></a></td><td>src/core/membrane.hpp</td><td></td><td>1233</td></tr>
+      <tr><td><a href="#chunk-membrane-2"><code>&lt;&lt;membrane-2&gt;&gt;</code></a></td><td>src/core/membrane.hpp</td><td></td><td>1402</td></tr>
       
-      <tr><td><a href="#chunk-params"><code>&lt;&lt;params&gt;&gt;</code></a></td><td>src/core/params.cpp</td><td></td><td>1273</td></tr>
+      <tr><td><a href="#chunk-params"><code>&lt;&lt;params&gt;&gt;</code></a></td><td>src/core/params.cpp</td><td></td><td>1442</td></tr>
       
-      <tr><td><a href="#chunk-params-2"><code>&lt;&lt;params-2&gt;&gt;</code></a></td><td>src/core/params.hpp</td><td></td><td>1452</td></tr>
+      <tr><td><a href="#chunk-params-2"><code>&lt;&lt;params-2&gt;&gt;</code></a></td><td>src/core/params.hpp</td><td></td><td>1627</td></tr>
       
-      <tr><td><a href="#chunk-presets"><code>&lt;&lt;presets&gt;&gt;</code></a></td><td>src/core/presets.cpp</td><td></td><td>1535</td></tr>
+      <tr><td><a href="#chunk-presets"><code>&lt;&lt;presets&gt;&gt;</code></a></td><td>src/core/presets.cpp</td><td></td><td>1713</td></tr>
       
-      <tr><td><a href="#chunk-presets-2"><code>&lt;&lt;presets-2&gt;&gt;</code></a></td><td>src/core/presets.hpp</td><td></td><td>1647</td></tr>
+      <tr><td><a href="#chunk-presets-2"><code>&lt;&lt;presets-2&gt;&gt;</code></a></td><td>src/core/presets.hpp</td><td></td><td>1829</td></tr>
       
-      <tr><td><a href="#chunk-synth"><code>&lt;&lt;synth&gt;&gt;</code></a></td><td>src/core/synth.cpp</td><td></td><td>1719</td></tr>
+      <tr><td><a href="#chunk-synth"><code>&lt;&lt;synth&gt;&gt;</code></a></td><td>src/core/synth.cpp</td><td></td><td>1904</td></tr>
       
-      <tr><td><a href="#chunk-synth-2"><code>&lt;&lt;synth-2&gt;&gt;</code></a></td><td>src/core/synth.hpp</td><td></td><td>2285</td></tr>
+      <tr><td><a href="#chunk-synth-2"><code>&lt;&lt;synth-2&gt;&gt;</code></a></td><td>src/core/synth.hpp</td><td></td><td>2549</td></tr>
       
-      <tr><td><a href="#chunk-capture"><code>&lt;&lt;capture&gt;&gt;</code></a></td><td>src/gui/capture.cpp</td><td></td><td>2443</td></tr>
+      <tr><td><a href="#chunk-capture"><code>&lt;&lt;capture&gt;&gt;</code></a></td><td>src/gui/capture.cpp</td><td></td><td>2720</td></tr>
       
-      <tr><td><a href="#chunk-display"><code>&lt;&lt;display&gt;&gt;</code></a></td><td>src/gui/display.cpp</td><td></td><td>2469</td></tr>
+      <tr><td><a href="#chunk-display"><code>&lt;&lt;display&gt;&gt;</code></a></td><td>src/gui/display.cpp</td><td></td><td>2746</td></tr>
       
-      <tr><td><a href="#chunk-display-2"><code>&lt;&lt;display-2&gt;&gt;</code></a></td><td>src/gui/display.hpp</td><td></td><td>2494</td></tr>
+      <tr><td><a href="#chunk-display-2"><code>&lt;&lt;display-2&gt;&gt;</code></a></td><td>src/gui/display.hpp</td><td></td><td>2771</td></tr>
       
-      <tr><td><a href="#chunk-font"><code>&lt;&lt;font&gt;&gt;</code></a></td><td>src/gui/font.cpp</td><td></td><td>2511</td></tr>
+      <tr><td><a href="#chunk-font"><code>&lt;&lt;font&gt;&gt;</code></a></td><td>src/gui/font.cpp</td><td></td><td>2788</td></tr>
       
-      <tr><td><a href="#chunk-font-2"><code>&lt;&lt;font-2&gt;&gt;</code></a></td><td>src/gui/font.hpp</td><td></td><td>2607</td></tr>
+      <tr><td><a href="#chunk-font-2"><code>&lt;&lt;font-2&gt;&gt;</code></a></td><td>src/gui/font.hpp</td><td></td><td>2884</td></tr>
       
-      <tr><td><a href="#chunk-gui"><code>&lt;&lt;gui&gt;&gt;</code></a></td><td>src/gui/gui.cpp</td><td></td><td>2644</td></tr>
+      <tr><td><a href="#chunk-gui"><code>&lt;&lt;gui&gt;&gt;</code></a></td><td>src/gui/gui.cpp</td><td></td><td>2921</td></tr>
       
-      <tr><td><a href="#chunk-gui-2"><code>&lt;&lt;gui-2&gt;&gt;</code></a></td><td>src/gui/gui.hpp</td><td></td><td>3389</td></tr>
+      <tr><td><a href="#chunk-gui-2"><code>&lt;&lt;gui-2&gt;&gt;</code></a></td><td>src/gui/gui.hpp</td><td></td><td>3666</td></tr>
       
-      <tr><td><a href="#chunk-platform"><code>&lt;&lt;platform&gt;&gt;</code></a></td><td>src/gui/platform.hpp</td><td></td><td>3509</td></tr>
+      <tr><td><a href="#chunk-platform"><code>&lt;&lt;platform&gt;&gt;</code></a></td><td>src/gui/platform.hpp</td><td></td><td>3786</td></tr>
       
-      <tr><td><a href="#chunk-plot2d"><code>&lt;&lt;plot2d&gt;&gt;</code></a></td><td>src/gui/plot2d.cpp</td><td></td><td>3550</td></tr>
+      <tr><td><a href="#chunk-plot2d"><code>&lt;&lt;plot2d&gt;&gt;</code></a></td><td>src/gui/plot2d.cpp</td><td></td><td>3827</td></tr>
       
-      <tr><td><a href="#chunk-plot2d-2"><code>&lt;&lt;plot2d-2&gt;&gt;</code></a></td><td>src/gui/plot2d.hpp</td><td></td><td>3614</td></tr>
+      <tr><td><a href="#chunk-plot2d-2"><code>&lt;&lt;plot2d-2&gt;&gt;</code></a></td><td>src/gui/plot2d.hpp</td><td></td><td>3891</td></tr>
       
-      <tr><td><a href="#chunk-plot2d_draw"><code>&lt;&lt;plot2d_draw&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.cpp</td><td></td><td>3647</td></tr>
+      <tr><td><a href="#chunk-plot2d_draw"><code>&lt;&lt;plot2d_draw&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.cpp</td><td></td><td>3924</td></tr>
       
-      <tr><td><a href="#chunk-plot2d_draw-2"><code>&lt;&lt;plot2d_draw-2&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.hpp</td><td></td><td>4125</td></tr>
+      <tr><td><a href="#chunk-plot2d_draw-2"><code>&lt;&lt;plot2d_draw-2&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.hpp</td><td></td><td>4402</td></tr>
       
-      <tr><td><a href="#chunk-prop_shader"><code>&lt;&lt;prop_shader&gt;&gt;</code></a></td><td>src/gui/prop_shader.cpp</td><td></td><td>4145</td></tr>
+      <tr><td><a href="#chunk-prop_shader"><code>&lt;&lt;prop_shader&gt;&gt;</code></a></td><td>src/gui/prop_shader.cpp</td><td></td><td>4422</td></tr>
       
-      <tr><td><a href="#chunk-prop_shader-2"><code>&lt;&lt;prop_shader-2&gt;&gt;</code></a></td><td>src/gui/prop_shader.hpp</td><td></td><td>4293</td></tr>
+      <tr><td><a href="#chunk-prop_shader-2"><code>&lt;&lt;prop_shader-2&gt;&gt;</code></a></td><td>src/gui/prop_shader.hpp</td><td></td><td>4570</td></tr>
       
-      <tr><td><a href="#chunk-render"><code>&lt;&lt;render&gt;&gt;</code></a></td><td>src/gui/render.cpp</td><td></td><td>4347</td></tr>
+      <tr><td><a href="#chunk-render"><code>&lt;&lt;render&gt;&gt;</code></a></td><td>src/gui/render.cpp</td><td></td><td>4624</td></tr>
       
-      <tr><td><a href="#chunk-render-2"><code>&lt;&lt;render-2&gt;&gt;</code></a></td><td>src/gui/render.hpp</td><td></td><td>4832</td></tr>
+      <tr><td><a href="#chunk-render-2"><code>&lt;&lt;render-2&gt;&gt;</code></a></td><td>src/gui/render.hpp</td><td></td><td>5109</td></tr>
       
-      <tr><td><a href="#chunk-ui"><code>&lt;&lt;ui&gt;&gt;</code></a></td><td>src/gui/ui.cpp</td><td></td><td>4950</td></tr>
+      <tr><td><a href="#chunk-ui"><code>&lt;&lt;ui&gt;&gt;</code></a></td><td>src/gui/ui.cpp</td><td></td><td>5227</td></tr>
       
-      <tr><td><a href="#chunk-ui-2"><code>&lt;&lt;ui-2&gt;&gt;</code></a></td><td>src/gui/ui.hpp</td><td></td><td>5149</td></tr>
+      <tr><td><a href="#chunk-ui-2"><code>&lt;&lt;ui-2&gt;&gt;</code></a></td><td>src/gui/ui.hpp</td><td></td><td>5429</td></tr>
       
-      <tr><td><a href="#chunk-w32_host"><code>&lt;&lt;w32_host&gt;&gt;</code></a></td><td>src/gui/w32_host.cpp</td><td></td><td>5237</td></tr>
+      <tr><td><a href="#chunk-w32_host"><code>&lt;&lt;w32_host&gt;&gt;</code></a></td><td>src/gui/w32_host.cpp</td><td></td><td>5517</td></tr>
       
-      <tr><td><a href="#chunk-glfw_iat_shim"><code>&lt;&lt;glfw_iat_shim&gt;&gt;</code></a></td><td>src/platform/glfw_iat_shim.cpp</td><td></td><td>5401</td></tr>
+      <tr><td><a href="#chunk-glfw_iat_shim"><code>&lt;&lt;glfw_iat_shim&gt;&gt;</code></a></td><td>src/platform/glfw_iat_shim.cpp</td><td></td><td>5681</td></tr>
       
-      <tr><td><a href="#chunk-plugin"><code>&lt;&lt;plugin&gt;&gt;</code></a></td><td>src/plugin/plugin.cpp</td><td></td><td>5507</td></tr>
+      <tr><td><a href="#chunk-plugin"><code>&lt;&lt;plugin&gt;&gt;</code></a></td><td>src/plugin/plugin.cpp</td><td></td><td>5787</td></tr>
       
-      <tr><td><a href="#chunk-test_bessel"><code>&lt;&lt;test_bessel&gt;&gt;</code></a></td><td>tests/test_bessel.cpp</td><td></td><td>6399</td></tr>
+      <tr><td><a href="#chunk-test_bessel"><code>&lt;&lt;test_bessel&gt;&gt;</code></a></td><td>tests/test_bessel.cpp</td><td></td><td>6681</td></tr>
       
-      <tr><td><a href="#chunk-test_display"><code>&lt;&lt;test_display&gt;&gt;</code></a></td><td>tests/test_display.cpp</td><td></td><td>6476</td></tr>
+      <tr><td><a href="#chunk-test_display"><code>&lt;&lt;test_display&gt;&gt;</code></a></td><td>tests/test_display.cpp</td><td></td><td>6758</td></tr>
       
-      <tr><td><a href="#chunk-test_loading"><code>&lt;&lt;test_loading&gt;&gt;</code></a></td><td>tests/test_loading.cpp</td><td></td><td>6549</td></tr>
+      <tr><td><a href="#chunk-test_loading"><code>&lt;&lt;test_loading&gt;&gt;</code></a></td><td>tests/test_loading.cpp</td><td></td><td>6831</td></tr>
       
-      <tr><td><a href="#chunk-test_membrane"><code>&lt;&lt;test_membrane&gt;&gt;</code></a></td><td>tests/test_membrane.cpp</td><td></td><td>6839</td></tr>
+      <tr><td><a href="#chunk-test_membrane"><code>&lt;&lt;test_membrane&gt;&gt;</code></a></td><td>tests/test_membrane.cpp</td><td></td><td>7153</td></tr>
       
-      <tr><td><a href="#chunk-test_params"><code>&lt;&lt;test_params&gt;&gt;</code></a></td><td>tests/test_params.cpp</td><td></td><td>6953</td></tr>
+      <tr><td><a href="#chunk-test_params"><code>&lt;&lt;test_params&gt;&gt;</code></a></td><td>tests/test_params.cpp</td><td></td><td>7267</td></tr>
       
-      <tr><td><a href="#chunk-test_plot2d"><code>&lt;&lt;test_plot2d&gt;&gt;</code></a></td><td>tests/test_plot2d.cpp</td><td></td><td>7060</td></tr>
+      <tr><td><a href="#chunk-test_plot2d"><code>&lt;&lt;test_plot2d&gt;&gt;</code></a></td><td>tests/test_plot2d.cpp</td><td></td><td>7374</td></tr>
       
-      <tr><td><a href="#chunk-test_presets"><code>&lt;&lt;test_presets&gt;&gt;</code></a></td><td>tests/test_presets.cpp</td><td></td><td>7243</td></tr>
+      <tr><td><a href="#chunk-test_presets"><code>&lt;&lt;test_presets&gt;&gt;</code></a></td><td>tests/test_presets.cpp</td><td></td><td>7557</td></tr>
       
-      <tr><td><a href="#chunk-test_synth"><code>&lt;&lt;test_synth&gt;&gt;</code></a></td><td>tests/test_synth.cpp</td><td></td><td>7635</td></tr>
+      <tr><td><a href="#chunk-test_synth"><code>&lt;&lt;test_synth&gt;&gt;</code></a></td><td>tests/test_synth.cpp</td><td></td><td>7949</td></tr>
       
-      <tr><td><a href="#chunk-test_ui"><code>&lt;&lt;test_ui&gt;&gt;</code></a></td><td>tests/test_ui.cpp</td><td></td><td>8253</td></tr>
+      <tr><td><a href="#chunk-test_ui"><code>&lt;&lt;test_ui&gt;&gt;</code></a></td><td>tests/test_ui.cpp</td><td></td><td>8594</td></tr>
       
-      <tr><td><a href="#chunk-embed_font"><code>&lt;&lt;embed_font&gt;&gt;</code></a></td><td>tools/embed_font.cmake</td><td></td><td>8558</td></tr>
+      <tr><td><a href="#chunk-embed_font"><code>&lt;&lt;embed_font&gt;&gt;</code></a></td><td>tools/embed_font.cmake</td><td></td><td>8899</td></tr>
       
-      <tr><td><a href="#chunk-gen_glfw_shim"><code>&lt;&lt;gen_glfw_shim&gt;&gt;</code></a></td><td>tools/gen_glfw_shim.ps1</td><td></td><td>8627</td></tr>
+      <tr><td><a href="#chunk-gen_glfw_shim"><code>&lt;&lt;gen_glfw_shim&gt;&gt;</code></a></td><td>tools/gen_glfw_shim.ps1</td><td></td><td>8968</td></tr>
       
-      <tr><td><a href="#chunk-host"><code>&lt;&lt;host&gt;&gt;</code></a></td><td>tools/host.cpp</td><td></td><td>8691</td></tr>
+      <tr><td><a href="#chunk-host"><code>&lt;&lt;host&gt;&gt;</code></a></td><td>tools/host.cpp</td><td></td><td>9032</td></tr>
       
-      <tr><td><a href="#chunk-render_wav"><code>&lt;&lt;render_wav&gt;&gt;</code></a></td><td>tools/render_wav.cpp</td><td></td><td>9039</td></tr>
+      <tr><td><a href="#chunk-render_wav"><code>&lt;&lt;render_wav&gt;&gt;</code></a></td><td>tools/render_wav.cpp</td><td></td><td>9409</td></tr>
       
-      <tr><td><a href="#chunk-standalone"><code>&lt;&lt;standalone&gt;&gt;</code></a></td><td>tools/standalone.cpp</td><td></td><td>9175</td></tr>
+      <tr><td><a href="#chunk-standalone"><code>&lt;&lt;standalone&gt;&gt;</code></a></td><td>tools/standalone.cpp</td><td></td><td>9545</td></tr>
       
-      <tr><td><a href="#chunk-standalone_audio"><code>&lt;&lt;standalone_audio&gt;&gt;</code></a></td><td>tools/standalone_audio.cpp</td><td></td><td>9539</td></tr>
+      <tr><td><a href="#chunk-standalone_audio"><code>&lt;&lt;standalone_audio&gt;&gt;</code></a></td><td>tools/standalone_audio.cpp</td><td></td><td>9911</td></tr>
       
-      <tr><td><a href="#chunk-standalone_audio-2"><code>&lt;&lt;standalone_audio-2&gt;&gt;</code></a></td><td>tools/standalone_audio.hpp</td><td></td><td>9633</td></tr>
+      <tr><td><a href="#chunk-standalone_audio-2"><code>&lt;&lt;standalone_audio-2&gt;&gt;</code></a></td><td>tools/standalone_audio.hpp</td><td></td><td>10005</td></tr>
       
     </table>
   </details>

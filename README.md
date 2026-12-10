@@ -12,7 +12,7 @@ choose.
 A circular membrane covers a surprising range of percussion once it is allowed to
 be **loaded** with a heavier patch. That one property separates an unpitched drum
 from a pitched one, and it is why tabla, mridangam, dholak, timpani and a plain
-bass drum can all be the same synth. Twelve instruments ship as presets; they are
+bass drum can all be the same synth. Thirteen instruments ship as presets; they are
 parameter bundles derived from the physics, not samples.
 
 ![bassel editor](docs/tab_membrane.png)
@@ -177,6 +177,9 @@ silent or clipping render is obvious.
 | **Stick 2 Angle** | angle of the second beater around the head |
 | **Stick 2 Vel** | velocity of the second beater relative to the first |
 | **Pressure** | palm pressure after the strike; a decaying downward pitch bend |
+| **Patch Offset** | moves the syahi off centre; the bayan's asymmetric modes |
+| **H2 Syahi** | loading radius of the second head |
+| **H2 Mass** | loading density of the second head |
 
 `Stick Height` and `Stick Tilt` are visual only — they move the drawn mallet and
 provably do not touch the audio. `Stick Angle` moves the mallet *and* rotates
@@ -200,6 +203,7 @@ boundary-value problem, and the partials follow.
 | Ghatam | 12x, small bright patch, clay-pot ring |
 | Dholak / Dhol / Thavil | lighter patches, more skin slap than pitch |
 | Kanjira / Timpani / Bass Drum / Snare / Frame Drum | no patch, inharmonic |
+| Two-Headed Drum | no patch; two coupled heads tuned a fifth apart |
 
 Each preset carries a note on its acoustics. Pick one and drag the size or mass to
 interpolate between instruments — the physics stays valid in between, it doesn't

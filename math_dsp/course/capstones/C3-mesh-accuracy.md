@@ -296,7 +296,7 @@ canonical references it builds on:
 - **Julius O. Smith III**, *Physical Audio Signal Processing* and *Mathematics of
   the DFT* (free at ccrma.stanford.edu). Smith invented the digital waveguide;
   PASP is the definitive treatment and covers everything here in more depth.
-- **Stefan Bilbao**, *Numerical Sound Synoriginal* (free PDF). Rigorous on finite
+- **Stefan Bilbao**, *Numerical Sound synthesis* (free PDF). Rigorous on finite
   differences, stability, and dispersion. If M11 left you wanting the full
   analysis, this is where to go.
 - **Neville Fletcher and Thomas Rossing**, *The Physics of Musical Instruments*.

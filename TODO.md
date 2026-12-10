@@ -169,11 +169,13 @@ Approved decisions:
 
 ## Next up - 2.9 remaining (approved, design only)
 
-- [ ] Shell/air coupling between the heads (a shared compliance instead of the direct exchange).
+- [x] Shell/air coupling between the heads: a shared quasi-static cavity pressure (rank-2 air stiffness) added to the lumped exchange.
+- [ ] Remaining: resonant cavity with a volume parameter, modelled shell, shared losses.
 - [ ] Second head excites the wires too, not only the first.
-- [ ] Per-head loading and a two-headed preset that sets coupling.
+- [x] Two-headed preset (`Two-Headed Drum`, coupling 0.55, second head a fifth below).
+- [x] Per-head loading: `H2 Syahi`/`H2 Mass` (ids 23-24), a second solved ratio table published through the same seqlock, and a test that it changes the sound with coupling on.
 - [x] Two-row parameter panel when there are more than 12 slots; slider margins now derive from the label/value text height. Verified at 560 px with a screenshot (`--size` flag added to the standalone): labels no longer collide.
-- [ ] Migration test for `BASSEL01`/`BASSEL02` state blobs (implemented, not exercised).
+- [x] Migration test for `BASSEL01`/`BASSEL02`/`BASSEL03` state blobs: `bassel_host` builds each old header plus default values and asserts `state->load` accepts them.
 
 After that: 2.4 (kettle resonator), then 2.5 (vessel modal body as a sibling engine).
 
@@ -196,7 +198,7 @@ After that: 2.4 (kettle resonator), then 2.5 (vessel modal body as a sibling eng
 ## Approved next batch (not started)
 
 - [ ] 4.1 Two sticks: additive strike, per-stick radius/azimuth, per-mode angular phase in the snapshot, two mallets drawn.
-- [ ] 2.3 Eccentric loading (2D solver) and palm pressure: pressure is done as a global decaying pitch bend. Eccentric method is specified in RESEARCH.md (Galerkin in the Bessel basis, Cholesky + Jacobi, validated at offset 0 against the analytic solver).
+- [x] 2.3 Eccentric loading and palm pressure: `eccentric_partial_ratios` (35-mode Galerkin, 0.76% against the analytic solver at zero offset), `Patch Offset` parameter wired into `solve_loading`, `Pressure` global bend, state format v4 with prefix-compatible loading. Remaining caveats: eccentric display shapes are approximate.
 - [x] 2.1 Draw the loaded mode shapes: `LoadedShapes` table, loaded evaluator, true lowest-24 mode set, identity pairing, baselines regenerated, and the Loading wired into the 3D renderer and the Bessel disc (cached per loading).
 - [ ] RESEARCH.md: study each core source and reproduce one key figure per source as a lab.
 - [ ] Reorganise math_dsp as atomic -> molecular -> cell -> tissue (see below).
@@ -265,6 +267,23 @@ mathematics, and comments live in the prose, not the code.
 - [x] 20.5 Second mallet drawn from the second stick's radius/azimuth.
 - [x] 20.6 Per-mode angular phase in the snapshot, used by the 3D view and the Bessel disc.
 - [x] 20.7 Per-stick velocity (`Stick 2 Vel`); zero velocity is bit-identical to one stick.
+
+## Phase 21 - small leftovers (done)
+
+- [x] 21.1 Root scan now peels multiple roots out of one sign-change bracket (2.11 residual mitigated; the step is still fixed).
+- [x] 21.2 Confirmed the snare wires are already driven by both heads: the drive is the summed displacement of both banks, so no code change was needed.
+- [x] 21.3 Three-row parameter panel verified at 560 px.
+
+## Phase 22 - 2.8 beater shaping (done)
+
+- [x] 22.1 Beater noise low-pass follows strike radius and velocity; burst decay shortens with velocity.
+- [x] 22.2 All 12 preset baselines regenerated from the test output.
+- [ ] 22.3 Remaining: a real contact-force model rather than gated noise.
+
+## Phase 23 - 2.10 display calibration (done)
+
+- [x] 23.1 Measured the loudest envelope of a full-velocity Tabla Dayan strike (0.390) and set `kDisplayReference` to it.
+- [ ] 23.2 Remaining: absolute colour-scale units for the membrane.
 
 ## Future work (documented, not started)
 - Two sticks on one membrane at different points.
