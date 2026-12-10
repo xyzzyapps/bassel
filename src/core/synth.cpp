@@ -15,7 +15,11 @@ constexpr double kTwoPi = 6.283185307179586476925;
 constexpr double kLn1000 = 6.9077552789821370521;
 constexpr int kSubBlock = 32;
 
-constexpr double kBodyRatio[kBodyN] = {1.37, 2.09, 2.74, 3.51};
+// Inextensional ring modes of a thin cylindrical shell (Rayleigh):
+// f_m proportional to m(m^2-1)/sqrt(m^2+1), for m = 2..7, scaled to sit just
+// above the head's fundamental. These are the pot's own partials, not a
+// membrane's.
+constexpr double kBodyRatio[kBodyN] = {1.34, 3.79, 7.28, 11.77, 17.26, 23.76};
 
 struct Rng {
     std::uint32_t s = 0x9E3779B9u;
@@ -170,8 +174,12 @@ void Synth::recalc_modes()
                (vol_max * vol_max);
 
     kettle_amt_ = kettle;
-    kettle_w_ = w0 * 1.5;
+    // Bowl size sets the Helmholtz frequency: a larger cavity is lower.
+    kettle_w_ = w0 * 1.5 * params_[static_cast<int>(ParamId::Bowl)];
     kettle_gamma_ = kTwoPi * 3.0;
+    // Chosen so the low-frequency limit of the resonator equals the air spring
+    // strength kettle_k_.
+    kettle_K_ = kettle_k_ * kettle_w_ * kettle_w_;
 
     for (int i = 0; i < kBodyN; ++i) {
         const double w = kTwoPi * tuning_hz_ * kBodyRatio[i] * inv_sample_rate_;
@@ -321,6 +329,7 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::Kettle, p->kettle);
     set_param(ParamId::Coupling, p->coupling);
     set_param(ParamId::Head2Pitch, p->head2_pitch);
+    set_param(ParamId::Body, p->body);
 
     solve_loading();
     adopt_ratios();
@@ -400,7 +409,7 @@ void Synth::strike(double velocity)
 
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
-    pressure_env_ = 1.0; // the hand lands with the stroke, then relaxes
+    pressure_env_ = 1.0;
     ++strike_count_;
     noise_state_ = 0x9E3779B9u ^ (strike_count_ * 2654435761u);
     active_ = true;
@@ -475,19 +484,8 @@ void Synth::process(float *out, std::uint32_t frames)
             sinwb[i] = std::sin(wb);
         }
 
-        double kettle_kick[kModeN];
-        for (int i = 0; i < kModeN; ++i) {
-            const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
-            kettle_kick[i] = kettle_k_ * kettle_vol_[i] / w * inv_sample_rate_;
-        }
-
         for (std::uint32_t s = 0; s < chunk; ++s) {
             double mix = 0.0;
-
-            double volume = 0.0;
-            if (kettle_k_ > 0.0)
-                for (int i = 0; i < kModeN; ++i)
-                    volume += kettle_vol_[i] * (y1_[i] + y1b_[i]);
 
             for (int i = 0; i < kModeN; ++i) {
                 const double re = y1_[i];
@@ -510,7 +508,6 @@ void Synth::process(float *out, std::uint32_t frames)
                     y2_[i] -= coupling_ * d2;
                     y2b_[i] += coupling_ * d2;
                 }
-                if (kettle_k_ > 0.0) y2_[i] -= kettle_kick[i] * volume;
                 mix += y1_[i] + y1b_[i];
             }
 
@@ -540,16 +537,26 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += body_y1_[i] * 0.5;
             }
 
+            // Kettle Helmholtz resonator, two-way: the cavity pressure is
+            // driven by the volume the head displaces and pushes back on the
+            // same modes, so it can pull their partials. At low frequency this
+            // reduces to the air spring of strength kettle_k_.
             double kettle_out = 0.0;
             if (kettle_amt_ > 0.0) {
-                double volume_dot = 0.0;
+                double volume = 0.0;
                 for (int i = 0; i < kModeN; ++i)
-                    volume_dot += kettle_vol_[i] * freq_[i] * y2_[i];
+                    volume += kettle_vol_[i] * (y1_[i] + y1b_[i]);
+
                 kettle_pv_ += (-kettle_w_ * kettle_w_ * kettle_p_ -
-                               kettle_gamma_ * kettle_pv_ + volume_dot * 500.0) *
+                               kettle_gamma_ * kettle_pv_ + kettle_K_ * volume) *
                               inv_sample_rate_;
                 kettle_p_ += kettle_pv_ * inv_sample_rate_;
-                kettle_out = kettle_p_ * kettle_amt_;
+
+                for (int i = 0; i < kModeN; ++i) {
+                    const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
+                    y2_[i] -= kettle_vol_[i] * kettle_p_ / w * inv_sample_rate_ * 0.1;
+                }
+                kettle_out = kettle_p_ / (kettle_w_ * kettle_w_) * kettle_amt_ * 0.2;
             }
 
             if (choke_gain_ != choke_target_)

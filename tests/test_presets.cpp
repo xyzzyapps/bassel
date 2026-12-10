@@ -83,6 +83,7 @@ int main()
             if (!within(ParamId::Gain, p.gain_db)) in_range = false;
             if (!within(ParamId::Wires, p.wires)) in_range = false;
             if (!within(ParamId::Kettle, p.kettle)) in_range = false;
+            if (!within(ParamId::Body, p.body)) in_range = false;
         }
         check(in_range, "every preset value is inside its parameter range");
 

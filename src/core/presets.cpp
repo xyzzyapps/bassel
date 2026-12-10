@@ -21,7 +21,7 @@ const Preset kPresets[] = {
 
     {"Ghatam", "Indian",
      "clay pot, bright and ringing, short pitched body",
-     196.0, 1.60, 0.55, 0.66, 1.0, 0.45, 0.22, 12.0, -6.0, 0.0, 0.0},
+     196.0, 1.60, 0.55, 0.66, 1.0, 0.45, 0.22, 12.0, -6.0, 0.0, 0.0, 0.0, -12.0, 0.7},
 
     {"Dholak", "Indian",
      "loose slappy skin, little loading, mid pitch",

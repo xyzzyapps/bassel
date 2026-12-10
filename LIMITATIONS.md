@@ -9,189 +9,12 @@ fidelity, then scope.
 
 Last audited: 2026-12, after the Phase 13 fixes.
 
-**Fixed since the previous audit:** the two mode-ordering bugs in §2.11, the
-link-line duplication that made the standalone fail to link, the preset button
-row replaced by a dropdown, the dropdown's z-order (it was painted before the
-panel, which covered 10 of its 12 rows), the Bessel tab's missing angular
-dimension, the disc rendered as an unreadable gradient, the radial curves scaled
-so that 18 of 24 lay flat on the axis, and the disc strobing because it derived
-polarity from the rotating displacement.
-
-**Fixed in the Phase 13 audit pass:** §1.2 (the GUI no longer reads or writes the
-`Synth`; every main-thread action is queued), §1.3 (the reader keeps its last
-coherent frame), and the logging and Bessel-cache locking on the audio path.
-
-**Fixed in the solver pass:** §1.1. The loaded-membrane solve now runs on a
-non-audio thread (`Synth::solve_loading()`, called from the host main thread or
-the standalone UI loop) and publishes its table through a seqlock;
-`process()` only copies the table (measured 0.006 ms against the 2.67 ms
-128-frame budget, with the solve itself at 39 ms off-thread).
-
-**Fixed in the stabilisation pass:** §2.2 (decay and radiated weight use the
-sounding ratio), §5.1 (per-preset spectral baseline in `test_synth`). §2.11's
-ordering guarantee is now also swept across 40 random loading points in
-`test_loading`. §5.2 now asserts the real budget for both the steady and the
-loading-change block, with the solve timed off-thread. Everything else below
-still stands.
-
 The strobing fix went deeper than the display: the synth had been discarding the
 sign of the strike excitation with `fabs()`, so every mode started in phase. That
 was a physics error, not only a rendering one, and it is recorded because it
 survived several rounds of review.
 
 ---
-
-## 1. Real-time safety
-
-### 1.1 (fixed) A loading change could overrun the audio deadline by 4x
-
-**Status. Fixed in the solver pass.** The solve is off the audio thread: the
-plugin runs it from the host main thread (`timer_callback` /
-`on_main_thread`, requested with `host->request_callback`) and the standalone
-from its UI loop. The audio thread adopts the published ratio table under a
-seqlock. The Phase 13 pass had already removed the log write and the Bessel
-cache mutex from this path.
-
-**What it was.** `Synth::process()` called `recalc_modes()`, which could run the
-loaded-membrane solver: unbounded work and an expensive root search inside the
-callback.
-
-**Measured.** Changing `load_density` and then calling `process(512)`:
-
-```
-one process() call containing a loading change: 10.11 ms
-budget for 512 frames at 48 kHz           = 10.67 ms
-budget for 128 frames at 48 kHz           =  2.67 ms
-```
-
-At a 128-frame buffer this is a 3.8x overrun, and the work grows with `k_max`.
-Every host that uses small buffers will drop out when a preset is clicked or the
-Syahi sliders are dragged.
-
-**Also.** `Synth::strike()` calls `recalc_modes()`. `strike()` runs on the audio
-thread, so a note triggered immediately after a loading change pays the same cost.
-
-**Why it is like this.** The solver was added after the `process()` structure
-existed, and `modes_dirty_` already meant "recompute cheaply in `process()`" —
-which was true when recalculating modes only meant some `pow()` calls. It stopped
-being true when loading was introduced.
-
-**Fix.** Resolve the solver off the audio thread and publish the resulting ratio
-table through the same lock-free mechanism the GUI already uses. Concretely: keep
-a `pending_ratios[]` + atomic generation counter written by the main thread, and
-have `process()` pick up a completed table by swapping a pointer (double buffer).
-`process()` must never call the solver. Until then, **drag the Syahi sliders with
-a large buffer, or expect dropouts.**
-
-### 1.2 (fixed) The GUI read `Synth` state from the main thread while audio may run
-
-**Status. Fixed in Phase 13.** All main-thread actions (parameter edits, notes,
-presets, gestures, choke) now go through one SPSC event ring, and the GUI reads
-only the atomic parameter mirror and the snapshot. The description below is kept
-as the record of the failure mode.
-
-**What.** These plugin callbacks run on the main thread and read the synth's
-parameter array directly, with no synchronisation:
-
-| call site | reads |
-|---|---|
-| `gui_preset_index` | `synth.loading()` |
-| `gui_instrument_name` | `synth.loading()` |
-| `gui_apply_preset` | `synth.apply_preset()`, then `synth.param(i)` for every parameter |
-
-`apply_preset()` also *writes* the parameter array and runs the solver, from the
-main thread, concurrently with `process()` reading the same array.
-
-**User experience.** In the worst case a preset click can produce a torn read of a
-`double` parameter, or a mode table that is half updated while `process()` is
-iterating it. In practice it usually works because the write is fast and the
-values are small, which is exactly what makes it dangerous: it will fail rarely
-and unpredictably.
-
-**Fix.** Route every preset read and write through the existing pending queue
-(`pending` in `plugin.cpp`), and keep a GUI-side copy of the loading parameters so
-the selector can highlight without touching the synth. `apply_preset` should
-enqueue, not apply.
-
-### 1.3 (fixed) The seqlock writer is correct but the reader can give up silently
-
-**Status. Fixed in Phase 13.** After the retry budget the reader now returns its
-last coherent frame instead of a zeroed snapshot, so the display no longer
-blanks for a frame.
-
-**What.** `read_snapshot()` retries 128 times and then returns a zeroed snapshot.
-If that happens during a loud note, the GUI shows a flat head and empty Bessel
-curves for one frame.
-
-**Measured.** Not observed in practice; the retry budget is far larger than the
-write takes. It is listed because the failure mode is silent, not because it is
-likely.
-
-**Fix.** Publish a generation counter and let the reader reuse its previous
-snapshot instead of reporting silence.
-
----
-
-## 2. Acoustic fidelity
-
-### 2.1 (fixed) The visualisation did not show the loaded mode shapes
-
-**Status. Fixed.** `loaded_radial_shape` and the `LoadedShapes` table now feed the
-3D surface and the Bessel disc; the table is rebuilt only when the loading
-changes. The mode set was also corrected to the true lowest 24, so the solver's
-identities pair with the displayed shapes.
-
-**What.** The sound uses the solver's partial ratios, but the 3D surface and the
-Bessel tab's radial panel still draw `J_n(j_nm rho)` from `mode_table()`, i.e. the
-**unloaded** Bessel basis, with only the frequencies changed.
-
-**Confirmed.** `render.cpp:216` and `plot2d_draw.cpp` both call
-`core::radial_shape` / `core::mode_table()`, which know nothing about `ratio_[i]`
-or the patch.
-
-**User experience.** Switch to Tabla Dayan and the picture is still the plain
-Bessel surface. The syahi disc is drawn correctly and the pitch is right, but the
-mode *shapes* shown are the unloaded ones. For a concentric patch the real modes
-are `J_n(k_in rho)` inside the patch and `A J_n(k rho) + B Y_n(k rho)` outside, so
-the curves should visibly kink at the patch edge and should not be normalised the
-same way.
-
-**Note.** The top-down disc added to the Bessel tab inherits this: it plots the
-correct amplitudes but the unloaded shapes. This is now the most visible instance
-of the problem, because the disc is presented as "the shape that is actually
-sounding".
-
-**Fix.** Extend `solve_loaded_modes` to return the inner and outer amplitudes as
-well as `k`, then add a `loaded_radial_shape(loading, n, m, rho)` that evaluates
-the pieced-together function. The renderer, the radial panel and the disc would
-then match the sound. This is a contained change but touches the solver's API and
-three drawing paths.
-
-### 2.2 (fixed) Damping was applied using the unloaded ratio, not the sounding one
-
-**Status. Fixed in the stabilisation pass.** `recalc_modes()` now uses
-`ratios_[i]` (the sounding ratio) for both the T60 tilt and the radiated weight.
-The preset spectral baseline was regenerated afterwards, so the change in timbre
-is recorded rather than accidental.
-
-**What.** In `recalc_modes()`:
-
-```cpp
-freq_[i] = tuning_hz_ * ratios_[i];            // loaded ratio: correct
-const double t60 = decay * std::pow(md.ratio, -exponent);   // md.ratio: WRONG
-weight_[i] = std::pow(md.ratio, -(0.35 + 0.9 * damping));   // md.ratio: WRONG
-```
-
-`md.ratio` is the plain Bessel ratio; it should be `ratios_[i]`, the ratio the
-mode is actually sounding at.
-
-**User experience.** On loaded instruments the spectral tilt of the decay and the
-radiated weight are both wrong. A tabla preset decays as if its partials were at
-the unloaded positions, so the high partials are damped by the wrong factor. The
-effect is subtle rather than dramatic, which is why it has not been obvious.
-
-**Fix.** Use `ratios_[i]` in both expressions. One-line change, but it alters every
-loaded preset's timbre, so the presets' `damping` values would need re-checking.
 
 ### 2.3 (partly fixed) Eccentric loading is solved approximately; palm pressure is a global bend
 
@@ -203,32 +26,6 @@ Caveats: the projection is truncated to 35 modes, the eccentric mode identities
 used for display are approximated by index, and the shape table assumes a
 concentric patch.
 
-### 2.3 (original note) Eccentric loading was not modelled, so the bayan did not "speak"
-
-**What.** Real tabla bayan and mridangam heads have their syahi placed **off
-centre**. Players then press the heel of the hand on the bare side and slide it,
-gliding the pitch. That is the defining sound of the instrument (the `ghe` bol).
-bassel only solves the **concentric** problem.
-
-**Confirmed.** `Loading` has only `density_ratio` and `load_radius`; there is no
-offset term, and the characteristic equation is derived in polar coordinates about
-the centre.
-
-**User experience.** The "Tabla Bayan" preset is a larger concentric patch plus a
-fixed `Pitch Drop`. It is deep and it bends downward, but it cannot glide *up*,
-cannot be modulated after the strike, and lacks the asymmetric timbre that makes
-the bayan sound like speech.
-
-**Fix.** Two separate pieces of work:
-1. **Eccentric loading.** The boundary condition is asymmetric, so the angular
-   part is no longer a clean `cos(n phi)`. A practical route is a Galerkin or
-   finite-difference discretisation of the full 2D problem on the head, cached per
-   loading, which also removes the need for the analytic radial solver.
-2. **Palm pressure.** A real-time modulation of the effective tension in the
-   unloaded region, driven by a parameter or mod source. The synth has no
-   mechanism for time-varying mode frequencies beyond the current global
-   `bend_`, which is a fixed attack curve.
-
 ### 2.4 (partly fixed) Timpani has an air-spring kettle, not a Helmholtz resonator
 
 **What.** A real timpani gets its near-harmonic partials from coupling the
@@ -237,9 +34,11 @@ that coupling (`Kettle`): cavity pressure proportional to the net volume the
 axially symmetric modes displace, pushing back as a spring, plus a damped
 Helmholtz air resonance driven by the head's volume velocity and radiated on top.
 The Timpani preset sets it to 0.55 and Bass Drum to 0.20. The air resonance is
-one-way: it colours the boom but does not pull the head's partials, and there is
-no bowl-volume parameter, so the near-harmonic ladder of a real timpani is still
-missing.
+two-way: the cavity pressure pushes back on the head modes as well as radiating.
+`Bowl` now scales the resonance frequency, and a stability sweep checks the
+coupled heads and kettle across tunings up to 400 Hz. The feedback is still
+attenuated empirically rather than from a derived bound, and the near-harmonic
+ladder of a real timpani is only approximated.
 
 **User experience.** The "Timpani" preset sounds like a large soft drum with a
 long decay, not like a timpani. It is the weakest preset by a clear margin.
@@ -250,24 +49,11 @@ well-understood model (Rossing) and does not need the 2D solver.
 
 ### 2.5 (partly fixed) Ghatam and other vessel drums are approximated as membranes
 
-**Update.** A four-resonator vessel body bank now runs alongside the membrane
-(`Body` parameter), giving inharmonic pot partials with short decays. It is still
-a bank fixed relative to the fundamental, not a modal model of the actual shell,
-and the Ghatam preset does not set it yet.
-
-### 2.5 (original note) Ghatam and other vessel drums are approximated as membranes
-
-**What.** A ghatam is a clay pot; its resonances are those of a thick shell with a
-neck, not a stretched membrane. The same applies to some folk drums and to the
-`Idakka` and `Hudka` mentioned in the research.
-
-**User experience.** The Ghatam preset captures a bright ringing character but not
-the actual inharmonic clang of a pot. It will not fool anyone who knows the
-instrument.
-
-**Fix.** Out of scope for a membrane model. A separate modal body model (a bank of
-fixed resonators excited by the strike) would be the correct approach, and would be
-a sibling of `Synth`, not a variant of it.
+**Update.** A six-mode vessel body bank now runs alongside the membrane (`Body`
+parameter), using the inextensional ring-mode ratios of a thin cylindrical shell
+(Rayleigh: `m(m^2-1)/sqrt(m^2+1)`) rather than invented constants. It is still
+scaled relative to the head's fundamental rather than derived from a specific
+shell's geometry and material. The Ghatam preset now sets it (0.7).
 
 ### 2.6 The stepped-density model is an idealisation
 
@@ -402,7 +188,7 @@ vendored `libraylib.a`. If raylib is upgraded, the shim must be regenerated or t
 link fails — and it fails with only `ld returned 5 exit status`, because the UCRT
 `collect2` crashes while formatting the diagnostic.
 
-**Mitigation.** Documented in `docs/probes.md` and `SPEC.md`. The failure is silent,
+**Mitigation.** Documented in `docs/probes.md` and `bassel.md`. The failure is silent,
 so this is a genuine trap for anyone upgrading raylib.
 
 ### 3.3a That same silent link failure also hides ordinary mistakes
@@ -434,16 +220,6 @@ into your CLAP folder". Nothing is signed, so some hosts will warn.
 
 ## 4. Interaction gaps
 
-### 4.1 (fixed) Two sticks on one membrane
-
-The synth now accepts a second beater (`Stick 2`, `Stick 2 Pos`, `Stick 2 Angle`)
-and combines the two excitations as a vector per mode, so both strike points
-contribute energy to the shared membrane. At level zero the one-stick path is
-bit-identical to before, both mallets are drawn, the snapshot carries a per-mode
-angular phase used by the 3D view and the Bessel disc, and `Stick 2 Vel` sets the
-second stick's velocity independently (zero velocity is bit-identical to one
-stick).
-
 ### 4.2 Computer keyboard velocity is fixed
 
 Every computer-keyboard note is struck at velocity 1.0. There is no velocity
@@ -464,49 +240,11 @@ beyond the parameter values it happened to set.
 or keep it GUI-only and document that automation should target the loading
 parameters directly.
 
-### 4.5 No visual feedback for the loaded mode shapes
+### 4.6 (fixed) The Bessel tab's y axis had no units
 
-Covered in 2.1, but from the user's side: there is nothing on screen that shows a
-mode kinking at the patch edge, because the renderer cannot draw one.
-
-### 4.6 The Bessel tab's y axis has no units
-
-It shows a normalised "mode shape" between -1 and 1. Real displacement is in some
-arbitrary unit, and the reference is a magic constant (`kDisplayReference`, 0.45).
-
-In the default "full shape" mode the y axis is a pure shape, so the lack of units
-is honest. In "real level" mode the heights are proportional to the module
-envelopes, which are themselves unnormalised phasor magnitudes, so the axis has no
-physical meaning there either.
-
----
-
-## 5. Testing gaps
-
-### 5.1 (fixed) No audio regression baseline
-
-**Status. Fixed in the stabilisation pass.** `test_synth` renders all twelve
-presets and compares a 24-band spectral fingerprint against a stored table, with
-a tolerance coarse enough to survive honest retuning. A deliberate timbre change
-must regenerate the table; the test prints the new rows.
-
-The tests assert *properties* (finite, bounded, harmonic, monotone) rather than
-comparing against stored renders. A change that alters the timbre of every preset
-in a musically bad way would still pass all nine suites.
-
-**Fix.** Store a reference render per preset and assert spectral distance against
-it, with a tolerance wide enough to survive intentional retuning.
-
-### 5.2 (fixed) The real-time violation in 1.1 had no automated guard
-
-**Status. Fixed.** `test_synth` times a steady 128-frame block and a loading-change block against the real 2.67 ms budget, and times the off-thread solve separately. It fails if either audio-path measurement exceeds the budget.
-
-There was no test that ran `process()` under a deadline; the 10.11 ms figure was
-measured by hand. A test that renders with a fake 2.67 ms budget and fails on
-overrun would have caught it when the solver was added.
-
-**Fix.** Add a timing assertion to `test_synth`, measured with a monotonic clock on
-a large number of blocks so it is stable.
+**Status. Fixed.** The axis is labelled `a.u.` (arbitrary units), which is the
+honest description of both a peak-normalised shape and a level relative to the
+display reference.
 
 ### 5.3 The GUI is not tested beyond geometry
 
@@ -543,14 +281,9 @@ Listed so they are not mistaken for missing work:
 
 | # | limitation | severity | effort to fix |
 |---|---|---|---|
-| 1.1 | solver ran on the audio thread, 4x overrun | **fixed** | done |
-| 1.2 | GUI reads/writes synth state unsynchronised | **fixed** | done |
-| 2.2 | damping used the unloaded ratio | **fixed** | done |
-| 2.1 | visualisation showed unloaded mode shapes | **fixed** | done |
 | 2.3 | eccentric loading missing (palm pressure added) | **medium** — missing the bayan's signature | large |
 | 2.4 | kettle air spring added, no Helmholtz resonance yet | **medium** | medium |
 | 4.4 | presets cannot be automated | **medium** | small |
-| 1.3 | snapshot reader can silently give up | **fixed** | done |
 | 2.5 | body resonator bank added; still not a shell modal model | low | large |
 | 2.6 | stepped-density idealisation | low (accepted) | research |
 | 2.7 | presets not fitted to recordings | low (accepted) | research |
@@ -560,8 +293,7 @@ Listed so they are not mistaken for missing work:
 | 2.11 | mode ordering swept at 40 random points, not proven | low (residual) | small |
 | 3.3a | link failures are silent, hides ordinary errors | low (toolchain) | workaround |
 | 3.x | Windows only, one GUI per process, GL 3.3, unsigned | low (platform) | large |
-| 4.1 | two sticks | **fixed** | done |
-| 4.2–4.6 | velocity, MIDI learn, units, feedback | low | small |
+| 4.2, 4.3, 4.4 | key velocity, MIDI learn, preset automation | low | small |
 | 5.x | audio baseline and real-budget RT guard added; GUI untested, hosts unproven | low (process) | small–medium |
 
 **What is left:** no high-severity item. Next, 2.1 (show the loaded shapes) and

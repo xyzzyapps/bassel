@@ -176,12 +176,12 @@ void apply_preset(void *user, int index)
         core::ParamId::Beater,     core::ParamId::PitchDrop,    core::ParamId::StrikeRadius,
         core::ParamId::LoadRadius, core::ParamId::LoadDensity,  core::ParamId::Gain,
         core::ParamId::Wires,      core::ParamId::Kettle,       core::ParamId::Coupling,
-        core::ParamId::Head2Pitch};
+        core::ParamId::Head2Pitch, core::ParamId::Body};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
                              p.gain_db,       p.wires,         p.kettle,       p.coupling,
-                             p.head2_pitch};
-    for (int i = 0; i < 13; ++i)
+                             p.head2_pitch,   p.body};
+    for (int i = 0; i < 14; ++i)
         app->source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
 }
 

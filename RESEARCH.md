@@ -175,6 +175,26 @@ composite solver (that is the correctness proof), and at non-zero offset the
 degenerate pairs must split. Palm pressure is already modelled as a global
 decaying pitch bend; the eccentric solve would make it local.
 
+## Per-source study notes
+
+First pass, from the sources' abstracts and our own model. "Reproduce" means the
+figure still to be rebuilt as a lab.
+
+| source | what it says | what bassel does | next check |
+|---|---|---|---|
+| Avanzini and Marogna | two heads couple through enclosed air; snare is string-membrane; tension modulates with amplitude | quasi-static air stiffness plus a lumped exchange; noise wires; a global pressure bend | reproduced the air mode-splitting mechanism in `check_air_coupling.py`; the wire spectrum and tension modulation are still open |
+| Tiwari and Gupta | air loading improves harmonicity and lengthens important modes | kettle spring plus two-way Helmholtz with attenuated feedback | partly reproduced: the air splitting is shown in `check_air_coupling.py`; the harmonicity/decay sweep of `Kettle` is still open |
+| Eigenspectra paper | smooth density, eccentric bayan | stepped density; eccentric Galerkin solver | reproduced the smooth-density mechanism in `check_smooth_loading.py` (ratios move toward harmonic as the transition sharpens); their exact profile is not reproduced |
+| Petthesis | measured tabla modal data | 13 presets, 24 modes | reproduced its harmonicity analysis in `check_tabla_partials.py` (measured peaks within 0.15% of whole multiples); a preset-by-preset comparison is still open |
+| Ramakrishna and Sondhi | analytic composite membrane | stepped-density ODE solver | reproduced independently in `check_loaded_membrane.py` using Y_n matching (low ratios collapse to 1:2:3), cross-checking the C++ solver |
+| Raman | the loaded head's partials become harmonic | the acoustic target of the tabla presets | reproduced: `test_presets` checks the second partial near 2x |
+| DAFx 2009 (nonlinear circular membranes) | tension modulation at large amplitude | fixed exponential `PitchDrop` plus `Pressure` | reproduced the Duffing pitch shift in `check_tension_modulation.py` (within 0.02% of theory); bassel still uses a fixed bend rather than displacement-driven tension |
+| DAFx 2020 (Fourier drum decomposition) | uneven tuning splits degenerate modes; a shell couples in | one frequency per (n, m), no splitting | reproduced the beating of a split pair in `check_mode_splitting.py` (loudness beats exactly at the split); bassel still does not split its degenerate pairs |
+| Bilbao | numerical stability of discrete schemes | explicit kicks with empirically attenuated feedback | reproduced the Courant bound in `check_cfl.py`; the kettle/shell bound is still to derive |
+| Rossing and Fletcher | membranes, shells, cavities, snares | the models above | reference for formulas; no figure to reproduce |
+| Morse and Ingard | Bessel modes, cavity impedance | `membrane.cpp`, kettle | reference for formulas; no figure to reproduce |
+| Fuchs | pedagogical membrane derivation | `math_dsp` M6 | reproduced: `check_membrane_modes` computes the mode table |
+
 ## Method
 
 For each source: derive or reproduce one key figure with a lab script under

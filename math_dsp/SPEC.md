@@ -500,6 +500,13 @@ backs it.
 | `check_mesh_modes.py` | mesh reproduces membrane patterns within 3 percent | C3 |
 | `check_rimguides.py` | rimguides cut error 3.11 to 2.04 percent; wave form matches C3 | C4 |
 | `check_interface.py` | junction rule matches the two-media formula to 0.0000 | M10 |
+| `check_air_coupling.py` | enclosed-air compliance splits a degenerate head pair, leaving one mode fixed | M10, M15 |
+| `check_cfl.py` | the 1D wave scheme is bounded at Courant <= 1 and diverges above it | M11 |
+| `check_tension_modulation.py` | measured pitch shift matches the Duffing formula within 0.02% | M14 |
+| `check_mode_splitting.py` | the envelope of a split pair beats at exactly the split frequency | M6, M16 |
+| `check_loaded_membrane.py` | an independent Y_n implementation of the composite membrane reproduces the harmonic collapse | M6, C1 |
+| `check_smooth_loading.py` | a smooth density profile shifts the ratios the same way a stepped patch does | M6, C1 |
+| `check_tabla_partials.py` | measured tabla peaks sit within 0.15% of whole multiples | M6, C1 |
 | `check_loss_laws.py` | treble drain equals the square law within half a percent | M14 |
 | `check_room.py` | one rule as drum and room; monotone decay with absorption | M15 |
 | `check_modal.py` | 770-fold cost; mesh comb diagnosed as diametral | M16 |

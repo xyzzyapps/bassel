@@ -73,6 +73,11 @@ void draw_radial_grid(const UiRect &plot, float s)
     const int xw = measure_text("r / R", size);
     draw_text("r / R", static_cast<int>(plot.x + plot.w - static_cast<float>(xw)),
              static_cast<int>(plot.y + plot.h + 4.0f), size, Color{100, 104, 116, 255});
+
+    // The vertical axis is dimensionless: a peak-normalised shape in one mode
+    // and a level relative to the display reference in the other.
+    draw_text("a.u.", static_cast<int>(plot.x + 2.0f),
+             static_cast<int>(plot.y + 2.0f), size, Color{100, 104, 116, 255});
 }
 
 void draw_polyline(const UiRect &plot, const float *ys, int count, Color colour, float thickness)

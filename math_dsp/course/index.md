@@ -13,12 +13,12 @@ borrowed from biology to keep the direction clear.
 
 | level | what it means here | in this course |
 |---|---|---|
-| **atom** | one idea, nothing assumed | glossary, M0, M1, M2, M3 - a sample, an arrow, a series term |
-| **molecule** | atoms combined into a first mechanism | M4, M5, M7, M9 - slots, the wave equation, one filter, one delay |
-| **cell** | mechanisms that do a job | M6, M8, M10, M11, M12, M13 - patterns, spectra, junctions, grids, matrices, impacts |
-| **tissue** | cells cooperating in a material | M14, M15, M16 - loss, rooms, comparing methods |
-| **organ** | one complete result | C1, C2, C3, C4 |
-| **organ system** | results working together | the course as a whole, and the reading paths below |
+| **atom** | one idea, nothing assumed | glossary, M0-M3 - a sample, an arrow, a series term |
+| **molecule** | atoms combined into a medium | M4-M6 - slots, the wave equation, membrane patterns |
+| **cell** | one mechanism that does a job | M7-M9 - a filter, an ingredient list, a fractional delay |
+| **tissue** | cells cooperating in a system | M10-M13 - junctions, grids, matrices, impacts |
+| **organ** | judgement over a material | M14-M16 - loss, rooms, comparing methods |
+| **organ system** | complete results working together | capstones C1-C4, and the reading paths below |
 | **organism** | the finished book | `math_dsp_course.pdf` |
 | **population** | the family it belongs to | the models the course can describe: membrane, mesh, modal, room |
 | **ecosystem** | where it lives | this repository: labs, figures, audio, and the instrument code in `bassel/` |

@@ -58,6 +58,7 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Head2LoadDensity, "head2_load_density", "H2 Mass", "x", 1.0, 60.0, 1.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::Bowl, "bowl", "Bowl", "x", 0.5, 2.0, 1.0, false, ParamInfo::Curve::Logarithmic},
 };
 
 const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};

@@ -158,6 +158,13 @@ state.
 | `check_mesh_modes.py` | a mesh of local rules reproduces a membrane's patterns | C3 |
 | `check_rimguides.py` | rimguides cut pitch error by a third, and why not more | C4 |
 | `check_interface.py` | the junction rule reproduces the two-media reflection formula exactly | M10 |
+| `check_air_coupling.py` | an enclosed air cavity splits a two-head mode pair, moving one mode only | M10, M15 |
+| `check_cfl.py` | the wave scheme is stable only below Courant number one | M11 |
+| `check_tension_modulation.py` | a stiffening membrane's pitch rises with amplitude, matching the Duffing formula | M14 |
+| `check_mode_splitting.py` | a split degenerate pair beats at exactly the split frequency | M6, M16 |
+| `check_loaded_membrane.py` | the composite membrane's ratios collapse towards 1:2:3, via an independent Y_n matching | M6, C1 |
+| `check_smooth_loading.py` | a smoothly varying density moves the ratios like a stepped patch | M6, C1 |
+| `check_tabla_partials.py` | measured tabla peaks sit on the harmonic ladder | M6, C1 |
 | `check_loss_laws.py` | a one-knob treble drain is the square law at low frequency | M14 |
 | `check_room.py` | one junction rule as drumskin and as room; the modal limit | M15 |
 | `check_modal.py` | modal synthesis against a mesh, on cost and on accuracy | M16 |

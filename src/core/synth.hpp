@@ -10,7 +10,7 @@
 
 namespace bassel::core {
 
-inline constexpr int kBodyN = 4;
+inline constexpr int kBodyN = 6;
 
 struct Snapshot {
     float amplitude[kModeCount];
@@ -114,6 +114,7 @@ private:
     double pressure_env_ = 0.0;
 
     double kettle_k_ = 0.0;
+    double kettle_K_ = 0.0;
     double kettle_vol_[kModeN] = {};
     // Enclosed-air stiffness between the two heads: both push on one shared
     // cavity pressure, which pushes both back.

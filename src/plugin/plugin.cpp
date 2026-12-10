@@ -411,12 +411,12 @@ void gui_apply_preset(void *user, int index)
                            ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
                            ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
                            ParamId::Wires,      ParamId::Kettle,       ParamId::Coupling,
-                           ParamId::Head2Pitch};
+                           ParamId::Head2Pitch, ParamId::Body};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
                              p.gain_db,       p.wires,         p.kettle,       p.coupling,
-                             p.head2_pitch};
-    for (int i = 0; i < 13; ++i) queue_param(pl, ids[i], values[i]);
+                             p.head2_pitch,   p.body};
+    for (int i = 0; i < 14; ++i) queue_param(pl, ids[i], values[i]);
     bassel::core::log::info("preset: %s", p.name);
 }
 

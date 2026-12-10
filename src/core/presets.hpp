@@ -24,6 +24,8 @@ struct Preset {
     // Second-head settings. Defaults keep every one-headed preset unchanged.
     double coupling = 0.0;
     double head2_pitch = -12.0;
+    // Vessel body amount, for pot-like drums.
+    double body = 0.0;
 };
 
 const Preset *presets();

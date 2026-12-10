@@ -30,6 +30,7 @@ enum class ParamId : std::uint32_t {
     PatchOffset,
     Head2LoadRadius,
     Head2LoadDensity,
+    Bowl,          // scales the kettle Helmholtz resonance frequency
     Count
 };
 

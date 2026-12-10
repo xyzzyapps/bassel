@@ -180,6 +180,7 @@ silent or clipping render is obvious.
 | **Patch Offset** | moves the syahi off centre; the bayan's asymmetric modes |
 | **H2 Syahi** | loading radius of the second head |
 | **H2 Mass** | loading density of the second head |
+| **Bowl** | size of the kettle cavity; scales its Helmholtz resonance |
 
 `Stick Height` and `Stick Tilt` are visual only — they move the drawn mallet and
 provably do not touch the audio. `Stick Angle` moves the mallet *and* rotates
@@ -239,7 +240,7 @@ The renderer evaluates the same sum over a 65x33 grid each frame and draws it
 with a diverging blue-white-pink colormap and a black wireframe.
 
 For the full architecture, the numerics, the threading model and the test plan,
-see [SPEC.md](SPEC.md).
+see [bassel.md](bassel.md).
 
 Known shortcomings — including two real-time safety bugs that can cause dropouts —
 are catalogued with measurements in [LIMITATIONS.md](LIMITATIONS.md). Read that

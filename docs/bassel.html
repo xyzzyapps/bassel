@@ -176,7 +176,7 @@ with no edits must not change that diff.</li>
 line endings and exactly one trailing newline, and <code>src/core/synth.cpp</code> writes
 its xorshift shifts as multiply/divide because a literal double-angle token would
 be parsed as a chunk reference.</p>
-<p>The physics and architecture are described in <code>SPEC.md</code>; build and play
+<p>The physics and architecture are described in <code>the Requirements part</code>; build and play
 instructions are in <code>README.md</code>, and this document is rendered to
 <code>docs/bassel.html</code>.</p>
 <h2 id="reading-guide-the-mathematics-behind-the-code">Reading guide: the mathematics behind the code</h2>
@@ -279,8 +279,1165 @@ covers each idea a file uses (M00-M16 are modules, C1-C4 capstones; see
 problem: M06 supplies the Bessel machinery and M11 the numerics, but the
 composite (stepped-density) case is beyond the course and is checked against
 Laird's table in C1 instead. The plugin's threading (a single-producer ring and
-a seqlock) is concurrency, not mathematics; no module covers it, and <code>SPEC.md</code>
+a seqlock) is concurrency, not mathematics; no module covers it, and <code>the Requirements part</code>
 section 3.3 documents it.</p>
+<h2 id="the-nine-levels-of-this-document">The nine levels of this document</h2>
+<p>The code is tangled bottom-up but the document is meant to be read top-down, so
+it is organised in layers where each is made only of the one before.</p>
+<table>
+<thead>
+<tr>
+<th>level</th>
+<th>in bassel</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>atom</strong></td>
+<td>Bessel evaluation, one mode, one parameter, one noise generator</td>
+</tr>
+<tr>
+<td><strong>molecule</strong></td>
+<td>the membrane basis, the loading solver, one phasor bank</td>
+</tr>
+<tr>
+<td><strong>cell</strong></td>
+<td>the <code>Synth</code>: two heads, kettle, body, wires</td>
+</tr>
+<tr>
+<td><strong>tissue</strong></td>
+<td>presets, and the instrument assembled from the synth</td>
+</tr>
+<tr>
+<td><strong>organ</strong></td>
+<td>the CLAP plugin</td>
+</tr>
+<tr>
+<td><strong>organ system</strong></td>
+<td>plugin, standalone and tools together</td>
+</tr>
+<tr>
+<td><strong>organism</strong></td>
+<td>the application and its GUI</td>
+</tr>
+<tr>
+<td><strong>population</strong></td>
+<td>the preset family, one engine covering many drum types</td>
+</tr>
+<tr>
+<td><strong>ecosystem</strong></td>
+<td>this repository: the code, <code>math_dsp/</code> and <code>RESEARCH.md</code></td>
+</tr>
+</tbody>
+</table>
+<p>Each code section below opens with what it does and which <code>math_dsp</code> module or
+research source explains the mathematics.</p>
+<h2 id="requirements-and-contracts">Requirements and contracts</h2>
+<p>bassel is a CLAP audio plugin (instrument) that synthesises a bass drum / timpani
+head by modal superposition, and renders the vibrating membrane live in 3D.</p>
+<p>Version 0.1.0. Windows x64. C++20 on MinGW-w64 UCRT.</p>
+<hr>
+<h3 id="1-purpose-and-scope">1. Purpose and scope</h3>
+<p>The instrument answers two questions at once:</p>
+<ol>
+<li><strong>What does a drum head sound like when you model the physics instead of
+sampling it?</strong> A circular membrane clamped at the rim has eigenmodes whose
+frequencies are ratios of Bessel zeros. Summing them with a strike-dependent
+excitation gives the characteristic inharmonic partials of a real head, and
+moving the strike point changes which partials speak.</li>
+<li><strong>What does it look like?</strong> The editor draws the actual superposition
+displacement field <code>sum a_nm * J_n(j_nm r) cos(n(phi - phi_strike))</code> as a
+shaded 3D surface with a diverging colormap and a wireframe, in the style of
+a MATLAB surface plot of a Bessel function.</li>
+</ol>
+<p>Out of scope for 0.1.0: multiple simultaneous head models, microphone
+positioning, VST3/AU wrappers, macOS/Linux builds, MIDI file playback.</p>
+<hr>
+<h3 id="2-physics-and-signal-model">2. Physics and signal model</h3>
+<h4 id="21-the-mode-set">2.1 The mode set</h4>
+<p>A thin circular membrane of radius <code>R</code>, clamped at <code>r = R</code>, satisfies the wave
+equation with zero boundary displacement. Its normal modes are</p>
+<pre><code>u_nm(r, phi, t) = J_n(j_nm r / R) * cos(n (phi - phi_0)) * cos(omega_nm t)
+</code></pre>
+<p>where <code>J_n</code> is the Bessel function of the first kind of order <code>n</code>, and <code>j_nm</code> is
+its <code>m</code>-th positive zero. The eigenvalue relation is <code>omega_nm = c j_nm / R</code>, so
+every mode's frequency is fixed by a Bessel zero:</p>
+<pre><code>f_nm = f_01 * (j_nm / j_01)
+</code></pre>
+<p>The first ratios, which are the classic inharmonic drum partials:</p>
+<table>
+<thead>
+<tr>
+<th>mode</th>
+<th>ratio</th>
+<th>note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(0,1)</td>
+<td>1.0000</td>
+<td>fundamental, axially symmetric</td>
+</tr>
+<tr>
+<td>(1,1)</td>
+<td>1.5933</td>
+<td>first asymmetric mode</td>
+</tr>
+<tr>
+<td>(2,1)</td>
+<td>2.1355</td>
+<td></td>
+</tr>
+<tr>
+<td>(0,2)</td>
+<td>2.2954</td>
+<td>second axially symmetric partial</td>
+</tr>
+<tr>
+<td>(3,1)</td>
+<td>2.6531</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h4 id="21a-loaded-heads-why-a-tabla-has-a-pitch-and-a-timpani-does-not">2.1a Loaded heads: why a tabla has a pitch and a timpani does not</h4>
+<p>Those ratios are <strong>inharmonic</strong>: 1.59 is not a musical interval, so an unloaded
+membrane has no clear pitch. That is correct for a timpani, a bass drum or a
+frame drum, and it is why they sound like drums rather than notes.</p>
+<p>The tabla, mridangam, dholak and most other South Asian drums escape this by
+gluing a heavier patch — the <em>syahi</em>, a paste of iron oxide, soot and starch —
+onto the head. The patch is roughly eight times the skin's density and covers
+about a quarter of the area. Raman (1934) showed that the first nine modes then
+collapse into five nearly harmonic partials, which is why these drums are tuned to
+the tonic and can play pitched phrases.</p>
+<p>bassel models this directly rather than faking it. The head becomes piecewise
+uniform:</p>
+<ul>
+<li>Wave speed is <code>c = sqrt(T/rho)</code>, so inside a heavier patch the wavenumber is
+<strong>larger</strong>: <code>k_in = k * sqrt(sigma)</code> where <code>sigma</code> is the density ratio.</li>
+<li>Inside (<code>rho &lt; b</code>) the solution must be finite at the origin, so it is
+<code>J_n(k_in rho)</code>.</li>
+<li>Outside (<code>b &lt; rho &lt; 1</code>) the origin is not in the domain, so a second independent
+solution is needed; the general solution is a combination of <code>J_n</code> and <code>Y_n</code>.</li>
+<li>Matching displacement and slope at <code>rho = b</code>, with the rim clamped, leaves one
+equation whose roots are the mode frequencies.</li>
+</ul>
+<p>Two parameters expose it: <code>load_radius</code> (patch size) and <code>load_density</code> (how much
+heavier than the skin). With <code>load_density = 1</code> the model reduces exactly to the
+Bessel zeros, which is asserted by the tests and is the correctness proof.</p>
+<p>Measured behaviour of the solver, sweeping the parameters:</p>
+<table>
+<thead>
+<tr>
+<th>loading</th>
+<th>first five partial ratios</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>none</td>
+<td>1.000, 1.593, 2.136, 2.295, 2.653</td>
+</tr>
+<tr>
+<td>syahi = 60x, r = 0.375</td>
+<td>1.000, 1.996, 3.045, 3.216, 4.069</td>
+</tr>
+</tbody>
+</table>
+<p>The loaded column has a genuine octave at the second partial: that is the pitch.</p>
+<h4 id="21b-why-the-outer-region-is-integrated-not-evaluated">2.1b Why the outer region is integrated, not evaluated</h4>
+<p>The textbook route is <code>Y_n</code> for the outer region. bassel does <strong>not</strong> use it. <code>Y_n</code>
+has no simple closed form at integer order, and a hand-rolled series for it was
+wrong twice during development with no cheap way to tell. Instead the outer
+solution is obtained by integrating Bessel's equation</p>
+<pre><code>rho^2 u'' + rho u' + (k^2 rho^2 - n^2) u = 0
+</code></pre>
+<p>outward from the patch edge with RK4, starting from the inner <code>J_n</code> solution and
+its derivative. This needs no second special function, and its unloaded limit
+self-checks: with <code>sigma = 1</code> the initial condition is <code>J_n</code> at every step, so the
+rim value is exactly <code>J_n(k)</code> and the roots are exactly the Bessel zeros.</p>
+<p>Cost note: the solver is the hot path of a loading change, because the bisection
+calls it ~100 times per root. 16 integration steps per wavelength brings a solve to
+2.9 ms; the first version used 4000 steps per unit and took 65 ms. It runs only
+when the loading parameters change, never in the audio callback.</p>
+<h4 id="22-excitation">2.2 Excitation</h4>
+<p>Striking the head at normalised radius <code>rho_s</code> sets each mode's initial
+amplitude proportionally to its own displacement at that point:</p>
+<pre><code>a_nm ~ |J_n(j_nm rho_s)| * ratio_nm^(-(0.35 + 0.9 * damping))
+</code></pre>
+<p>The consequences are musically correct and are asserted in the tests:</p>
+<ul>
+<li>A <strong>centre strike</strong> (<code>rho_s = 0</code>) excites only <code>n = 0</code> modes, because
+<code>J_n(0) = 0</code> for <code>n &gt; 0</code>. The head sounds like a pure deep boom.</li>
+<li>A <strong>strike near the rim</strong> excites the angular modes strongly, giving the
+brighter, more complex tone a real drum produces when struck off-centre.</li>
+<li>Amplitudes are normalised so the summed displacement at the instant of impact
+equals the note velocity, which makes velocity scaling predictable.</li>
+</ul>
+<p>Because <code>cos(n(phi - phi_0))</code> only rotates the pattern, the strike <strong>azimuth</strong>
+does not affect the sound at all. It is still tracked, because the renderer must
+draw the lobes where the strike actually happened. Each successive strike
+advances the azimuth by the golden angle so repeated hits do not produce
+identical-looking patterns.</p>
+<h4 id="23-synthesis">2.3 Synthesis</h4>
+<p>Each mode is an exponentially decaying complex phasor, advanced by one complex
+multiply per sample:</p>
+<pre><code>z &lt;- r_nm * (cos w + i sin w) * z        (r_nm = per-sample magnitude decay)
+output += Re(z)
+</code></pre>
+<p>This is the standard coupled-form resonator. It is chosen over a biquad because
+the decay and the rotation are independent, so retuning does not perturb the
+envelope, and because it cannot go unstable for <code>r &lt; 1</code>.</p>
+<p>Decay times follow <code>T60_nm = decay * ratio_nm^(-2 * damping)</code>. At
+<code>damping = 0</code> every partial rings equally long (an ideal membrane); at
+<code>damping = 1</code> the third partial is about eight times shorter, which is close to
+a real skin head.</p>
+<p>Additions on top of the modal body:</p>
+<ul>
+<li><strong>Beater transient</strong>: a short lowpassed-noise burst whose level is set by the
+<code>Beater</code> parameter. 30 ms T60, sample-rate independent.</li>
+<li><strong>Attack pitch bend</strong>: the whole bank starts <code>Pitch Drop</code> semitones sharp and
+relaxes to the tuned pitch over roughly 45 ms, one-pole smoothed. This is what
+makes a timpani stroke sound struck rather than switched on. The bend is
+applied to the rotation rate only, so the phase is continuous and there is no
+click.</li>
+<li><strong>DC blocker</strong>: one-pole highpass at ~0.995 coefficient, because the modal sum
+has a small DC component at onset.</li>
+<li><strong>Choke</strong>: a 12 ms fade of the whole bank, applied multiplicatively so the
+phasors are untouched and a re-strike after a choke is clean.</li>
+</ul>
+<h4 id="24-numerics">2.4 Numerics</h4>
+<p><code>J_n</code> is evaluated by three regimes, chosen because a single series does not
+work across the range:</p>
+<table>
+<thead>
+<tr>
+<th>region</th>
+<th>method</th>
+<th>why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>x &lt; 12</code></td>
+<td>power series</td>
+<td>almost no cancellation, converges fast</td>
+</tr>
+<tr>
+<td><code>x &gt;= 12</code>, <code>n &lt;= 1</code></td>
+<td>Hankel asymptotic, terms until smallest</td>
+<td>accurate to ~1e-15</td>
+</tr>
+<tr>
+<td><code>x &gt;= n</code> (above turning point)</td>
+<td>upward recurrence from accurate J0/J1</td>
+<td>the series loses ~10 digits here</td>
+</tr>
+<tr>
+<td><code>x &lt; n</code> (below turning point)</td>
+<td>power series</td>
+<td>J_n is exponentially small; no cancellation</td>
+</tr>
+</tbody>
+</table>
+<p>The series alone loses ten digits at <code>J_8(29.5)</code>; the recurrence is stable
+exactly where the series is not. Verified against Abramowitz &amp; Stegun reference
+values to better than 1e-11.</p>
+<p>Zeros are found by scanning outward for a sign change and bisecting. The scan
+step (0.02) is far below the oscillation period (~2*pi) so no root can be
+skipped, and the search starts from McMahon's asymptotic estimate so high orders
+do not scan from the origin. Sign changes are detected by comparing <strong>sign
+bits</strong>, not by testing <code>fa*fb &lt; 0</code>: for order 8 near the origin <code>J_n ~ 1e-13</code>,
+and the product of two such values underflows to <code>+0</code>, which silently defeats
+the classic test. This was a real bug during development.</p>
+<hr>
+<h3 id="3-architecture">3. Architecture</h3>
+<pre><code>                    +---------------------------+
+                    |        CLAP host          |
+                    +------------+--------------+
+                                 | clap_entry
+                    +------------v--------------+
+                    |  src/plugin/plugin.cpp    |   only TU that includes clap.h
+                    |  factory, ports, params,  |
+                    |  state, gui, timer        |
+                    +------+-------------+------+
+                           |             |
+             audio thread  |             | main thread (host timer, ~60 Hz)
+                           |             |
+        +------------------v--+      +---v---------------------+
+        |   core::Synth       |      |   gui::Gui              |
+        |   24 phasor modes   |      |   window + frame loop   |
+        |   no alloc, no lock |      |                         |
+        +----------+----------+      +---+---------------+-----+
+                   |                     |               |
+                   | seqlock snapshot    |               |
+                   +--------------------&gt;|               |
+                                         |               |
+                          +--------------v---+   +-------v---------+
+                          | MembraneRenderer |   |  UiLayout /     |
+                          | mesh + colormap  |   |  widgets, keys  |
+                          +------------------+   +-----------------+
+</code></pre>
+<h4 id="31-layer-rules">3.1 Layer rules</h4>
+<ul>
+<li><code>src/core/</code> — pure computation. No OS, no GL, no CLAP, no allocation in
+realtime paths, no logging from realtime paths. Fully unit tested.</li>
+<li><code>src/gui/</code> — raylib and Win32. Never includes <code>clap.h</code>.</li>
+<li><code>src/gui/font.{hpp,cpp}</code> — the only text entry point. It loads the embedded
+JetBrains Mono faces and exposes <code>draw_text</code> / <code>measure_text</code>; the rest of the
+GUI never calls <code>DrawText</code> or <code>MeasureText</code> directly.</li>
+<li><code>src/plugin/</code> — CLAP only. Never includes <code>raylib.h</code>.</li>
+<li><code>tools/</code> — harnesses that link the same objects the plugin uses.</li>
+</ul>
+<h4 id="32-the-raylib--windowsh-boundary">3.2 The raylib / windows.h boundary</h4>
+<p><code>raylib.h</code> and <code>windows.h</code> <strong>cannot coexist in one translation unit</strong>. Both
+declare <code>Rectangle</code>, <code>CloseWindow</code> and <code>ShowCursor</code>, and raylib's <code>DrawText</code>
+collides with <code>DrawTextA</code>. This is not stylistic; the compiler rejects it.</p>
+<p>The boundary is enforced by <code>gui/platform.hpp</code>, which deals only in <code>void *</code> and
+plain integers. <code>gui/w32_host.cpp</code> is the <strong>only</strong> GUI file that includes
+<code>windows.h</code>; every other GUI file includes only <code>raylib.h</code>. Verified by the
+build, which would fail loudly if a header leaked across.</p>
+<h4 id="33-threading">3.3 Threading</h4>
+<table>
+<thead>
+<tr>
+<th>thread</th>
+<th>owns</th>
+<th>rules</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>audio</td>
+<td><code>Synth</code> modes and parameters</td>
+<td>never allocates, locks or logs</td>
+</tr>
+<tr>
+<td>host main</td>
+<td><code>Gui</code>, all GL, window messages</td>
+<td>reads snapshots, never touches the synth</td>
+</tr>
+<tr>
+<td>any</td>
+<td>log sink</td>
+<td>mutex-protected, never called from audio</td>
+</tr>
+</tbody>
+</table>
+<p>Communication is one-way per direction and lock-free:</p>
+<ul>
+<li><strong>GUI → audio</strong>: parameter edits, note events, preset bundles, choke and
+gesture begin/end go into one fixed-size SPSC ring (<code>Plugin::EventQueue</code>, 256
+slots). The producer advances <code>head</code>, the consumer advances <code>tail</code>; neither can
+erase the other's work. An earlier shared counter could lose an event pushed
+while the audio thread was draining. A full queue drops the newest entry,
+which is acceptable at control rate. The audio thread drains the ring at the
+top of <code>process()</code> and is the only thread that writes the <code>Synth</code>.</li>
+<li><strong>audio → GUI</strong>: the display state (mode amplitudes, energy, strike azimuth) is
+published through a <strong>seqlock</strong>. The writer bumps an atomic sequence number to
+an odd value, writes the payload, then bumps it even; the reader retries if the
+value changed. The audio thread never waits. If the reader exhausts its retry
+budget it returns the last coherent frame rather than a blank one.</li>
+<li><strong>plugin → host</strong>: parameter changes made in the GUI are echoed to the host as
+<code>CLAP_EVENT_PARAM_VALUE</code> (and gesture begin/end) on <code>process-&gt;out_events</code>,
+instead of a parameter rescan per frame.</li>
+</ul>
+<p>The loaded-membrane solve never runs on the audio thread. When a loading
+parameter changes, the plugin asks the host for a main-thread callback and runs
+<code>Synth::solve_loading()</code> there (the standalone runs it from its UI loop). The
+solve publishes its ratio table under a seqlock; <code>process()</code> copies the table
+once per generation, which measured 0.006 ms against the 2.67 ms budget for 128
+frames. The audio thread also never logs or takes the Bessel-cache mutex.</p>
+<p>The first version of the seqlock wrote the payload <em>before</em> marking the sequence
+odd, which allows a reader to observe a half-updated frame. Fixed, and the
+reason is documented in <code>synth.cpp</code>.</p>
+<h4 id="34-one-gui-per-process">3.4 One GUI per process</h4>
+<p>raylib keeps window, GL context, font, shader and batch state in <strong>file-scope
+statics</strong>. Two instances with open editors would silently fight over them. The
+GUI therefore takes a process-wide mutex and the second instance to request an
+editor reports failure with one host log warning; its DSP keeps working. This is
+an accepted constraint of choosing raylib (see <code>docs/probes.md</code>).</p>
+<hr>
+<h3 id="4-parameters">4. Parameters</h3>
+<p>Twelve parameters, all automatable and modulatable.</p>
+<table>
+<thead>
+<tr>
+<th>id</th>
+<th>symbol</th>
+<th>range</th>
+<th>default</th>
+<th>display</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td><code>tune</code></td>
+<td>30–400 Hz</td>
+<td>55 Hz</td>
+<td>note name + Hz</td>
+</tr>
+<tr>
+<td>1</td>
+<td><code>decay</code></td>
+<td>0.05–12 s</td>
+<td>2.20 s</td>
+<td>seconds, log-mapped</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>damping</code></td>
+<td>0–1</td>
+<td>0.55</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>beater</code></td>
+<td>0–1</td>
+<td>0.45</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>pitch_drop</code></td>
+<td>0–12 st</td>
+<td>2.0 st</td>
+<td>semitones</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>strike_radius</code></td>
+<td>0–1</td>
+<td>0.32</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>stick_azimuth</code></td>
+<td>0–360 deg</td>
+<td>125 deg</td>
+<td>degrees</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>stick_height</code></td>
+<td>0–1</td>
+<td>0.55</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>stick_tilt</code></td>
+<td>0–85 deg</td>
+<td>58 deg</td>
+<td>degrees</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>load_radius</code></td>
+<td>0–0.95</td>
+<td>0</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>load_density</code></td>
+<td>1–60</td>
+<td>1</td>
+<td>ratio</td>
+</tr>
+<tr>
+<td>11</td>
+<td><code>gain</code></td>
+<td>-24–+12 dB</td>
+<td>-3.0 dB</td>
+<td>dB</td>
+</tr>
+<tr>
+<td>12</td>
+<td><code>wires</code></td>
+<td>0–1</td>
+<td>0</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>13</td>
+<td><code>head2_pitch</code></td>
+<td>-24–+24 st</td>
+<td>-12 st</td>
+<td>semitones</td>
+</tr>
+<tr>
+<td>14</td>
+<td><code>coupling</code></td>
+<td>0–1</td>
+<td>0</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>15</td>
+<td><code>kettle</code></td>
+<td>0–1</td>
+<td>0</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>16</td>
+<td><code>body</code></td>
+<td>0–1</td>
+<td>0</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>17</td>
+<td><code>stick2_level</code></td>
+<td>0–1</td>
+<td>0</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>18</td>
+<td><code>stick2_radius</code></td>
+<td>0–1</td>
+<td>0.5</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>19</td>
+<td><code>stick2_azimuth</code></td>
+<td>0–360 deg</td>
+<td>45 deg</td>
+<td>degrees</td>
+</tr>
+<tr>
+<td>20</td>
+<td><code>stick2_velocity</code></td>
+<td>0–1</td>
+<td>1</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>21</td>
+<td><code>pressure</code></td>
+<td>0–1</td>
+<td>0</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>22</td>
+<td><code>patch_offset</code></td>
+<td>0–1</td>
+<td>0</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>23</td>
+<td><code>head2_load_radius</code></td>
+<td>0–0.95</td>
+<td>0</td>
+<td>percent</td>
+</tr>
+<tr>
+<td>24</td>
+<td><code>head2_load_density</code></td>
+<td>1–60</td>
+<td>1</td>
+<td>ratio</td>
+</tr>
+<tr>
+<td>25</td>
+<td><code>bowl</code></td>
+<td>0.5–2</td>
+<td>1</td>
+<td>ratio</td>
+</tr>
+</tbody>
+</table>
+<p><code>load_radius</code> and <code>load_density</code> are the syahi. They are the parameters that
+decide <em>which instrument</em> this is; everything else shapes the stroke.</p>
+<h4 id="41-presets">4.1 Presets</h4>
+<p><code>core/presets.cpp</code> holds thirteen named instruments. The presets are physically
+motivated rather than sampled, and each carries a one-line note on what its
+loading does acoustically.</p>
+<table>
+<thead>
+<tr>
+<th>preset</th>
+<th>family</th>
+<th>loading</th>
+<th>character</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tabla Dayan</td>
+<td>Indian</td>
+<td>60x, r=0.375</td>
+<td>near 1:2:3:4, sharp pitched stroke</td>
+</tr>
+<tr>
+<td>Tabla Bayan</td>
+<td>Indian</td>
+<td>22x, r=0.52</td>
+<td>deep, gliding, hand-modulated</td>
+</tr>
+<tr>
+<td>Mridangam</td>
+<td>Indian</td>
+<td>40x, r=0.42</td>
+<td>heavy shell, long sustain</td>
+</tr>
+<tr>
+<td>Ghatam</td>
+<td>Indian</td>
+<td>12x, r=0.22</td>
+<td>clay pot, bright and ringing</td>
+</tr>
+<tr>
+<td>Dholak</td>
+<td>Indian</td>
+<td>18x, r=0.18</td>
+<td>loose slappy skin, mid pitch</td>
+</tr>
+<tr>
+<td>Dhol</td>
+<td>Indian</td>
+<td>8x, r=0.10</td>
+<td>large barrel, boom and slap</td>
+</tr>
+<tr>
+<td>Kanjira</td>
+<td>Indian</td>
+<td>none</td>
+<td>small frame drum, very short</td>
+</tr>
+<tr>
+<td>Thavil</td>
+<td>Indian</td>
+<td>20x, r=0.28</td>
+<td>Tamil barrel drum, hard attack</td>
+</tr>
+<tr>
+<td>Timpani</td>
+<td>Western</td>
+<td>none</td>
+<td>long soft boom</td>
+</tr>
+<tr>
+<td>Bass Drum</td>
+<td>Western</td>
+<td>none</td>
+<td>deep and damped</td>
+</tr>
+<tr>
+<td>Snare Drum</td>
+<td>Western</td>
+<td>none</td>
+<td>very short, bright</td>
+</tr>
+<tr>
+<td>Frame Drum</td>
+<td>Folk</td>
+<td>none</td>
+<td>loose mid-pitch skin</td>
+</tr>
+<tr>
+<td>Two-Headed Drum</td>
+<td>Folk</td>
+<td>none</td>
+<td>two coupled heads a fifth apart</td>
+</tr>
+</tbody>
+</table>
+<p>A preset is a pure parameter bundle, so a user who drags any slider away from its
+preset values gets a custom instrument, and the selector then highlights the
+preset whose loading is closest.</p>
+<h4 id="42-every-mode-comes-from-the-bessel-solver">4.2 Every mode comes from the Bessel solver</h4>
+<p>This is a hard invariant, not an implementation detail. All 24 modes of every
+preset are eigenvalues of the membrane problem solved in <code>loading.cpp</code>: either the
+composite (loaded) problem or, for unloaded heads, the plain Bessel zeros, which the
+same solver returns as the <code>sigma = 1</code> limit. There is no sampled or hand-tuned
+partial table anywhere in the instrument.</p>
+<p>Two bugs violated this and are recorded because both were silent:</p>
+<ul>
+<li>The solver's search bound was a fixed <code>k_max = 14.0</code>, but the 24 modes span <code>k</code>
+from 2.40 to 18.98. Every loaded preset silently lost its top modes. The bound is
+now derived from the requested orders.</li>
+<li>The missing modes were then filled with <em>unloaded</em> Bessel ratios, which are
+smaller than the solver's, so the mode list came out of frequency order. The
+synth now refuses to mix sources: if the solver returns fewer than <code>kModeCount</code>
+modes it keeps the previous table and logs a warning, rather than shipping a
+scrambled instrument.</li>
+</ul>
+<p><code>test_presets</code> asserts, for every preset, that the mode set is complete, that the
+ratios ascend, and that every loaded preset differs from the unloaded set.</p>
+<hr>
+<h3 id="5-rendering">5. Rendering</h3>
+<h4 id="50-typography">5.0 Typography</h4>
+<p>raylib draws with a built-in pixel font and offers no <code>SetFontDefault()</code>, so
+<code>DrawText</code> / <code>MeasureText</code> cannot be aimed at a custom face. Every text call in
+the GUI therefore goes through <code>gui/font.hpp</code>:</p>
+<ul>
+<li><code>draw_text()</code> and <code>measure_text()</code> wrap <code>DrawTextEx</code> / <code>MeasureTextEx</code>, so
+layout and drawing always use the same metrics.</li>
+<li>The Regular and Bold faces of <strong>JetBrains Mono</strong> (SIL OFL 1.1) are compiled
+into the binary. <code>tools/embed_font.cmake</code> turns the vendored TTFs into C++
+byte arrays at build time, and <code>font_load()</code> hands them to
+<code>LoadFontFromMemory()</code>. No font file is shipped beside the plugin, which keeps
+the import table limited to Windows system DLLs.</li>
+<li>The atlas is rasterised at 48 px with bilinear filtering and drawn between 9
+and 18 px. A monospaced face removes the default font's proportional
+surprises; the measured width is used everywhere a label is centred.</li>
+<li><code>font_load()</code> runs after <code>InitWindow()</code>; <code>font_unload()</code> runs before
+<code>CloseWindow()</code>, while the GL context is current. This is the same rule the
+membrane renderer and prop shader follow. If loading fails, the wrappers fall
+back to raylib's default font rather than leaving the UI blank.</li>
+</ul>
+<h4 id="51-surface">5.1 Surface</h4>
+<p>A 65 x 33 vertex grid over <code>(rho, phi)</code> is evaluated per frame from the mode
+amplitudes:</p>
+<ul>
+<li><strong>height</strong>: <code>sum a_nm * J_n(j_nm rho) * cos(n(phi - phi_strike))</code>, normalised
+by the snapshot energy so a hard hit does not overflow the frame.</li>
+<li><strong>normals</strong>: central differences of the height field in cylindrical
+coordinates, flipped to always point up.</li>
+<li><strong>colours</strong>: a diverging map — deep blue (down) → cyan → white (rest) →
+pink-light → pink (up) — scaled by the frame's peak height so both lobes are
+always visible.</li>
+<li><strong>wireframe</strong>: every 3rd radial ring and every 8th angular line in near-black,
+lifted 0.015 units to avoid z-fighting. The rim is drawn unconditionally,
+because 32 rings is not a multiple of 3 and the stepped loop would leave the
+disc's outer edge unframed.</li>
+<li><strong>axes</strong>: a MATLAB-style open box with tick marks, matching the reference
+image's <code>-10 / 0 / 10</code> framing.</li>
+</ul>
+<p>The 3D pass renders into an offscreen <code>RenderTexture</code> sized to the plot
+rectangle, then composites it. Sampling that target with a point filter avoids
+the white halo bilinear edge sampling produced.</p>
+<h4 id="52-idle-vs-live">5.2 Idle vs live</h4>
+<p>The head is drawn <strong>flat at rest</strong>. When it is silent there is no displacement to
+show, so the surface collapses to a plane rather than displaying any decorative
+pattern. <code>DisplayBlend</code> fades the live relief in and out over ~180 ms, with a
+hysteresis band (0.004–0.02 energy), so a note decaying out settles to flat
+instead of cutting abruptly.</p>
+<h4 id="52a-the-beater">5.2a The beater</h4>
+<p>A mallet is drawn at the strike point, so the impact is visible. Its placement is
+derived from the same <code>(radius, azimuth)</code> the synth uses, which guarantees the
+drawing cannot drift from the sound. Four parameters drive it:</p>
+<table>
+<thead>
+<tr>
+<th>parameter</th>
+<th>effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Strike</code></td>
+<td>radius of the contact point, 0 = centre, 1 = rim</td>
+</tr>
+<tr>
+<td><code>Stick Angle</code></td>
+<td>azimuth around the head in degrees</td>
+</tr>
+<tr>
+<td><code>Stick Height</code></td>
+<td>0 = tip resting on the skin, 1 = raised (lifts by 2.4 units)</td>
+</tr>
+<tr>
+<td><code>Stick Tilt</code></td>
+<td>lean away from vertical, 0–85 degrees, default 58</td>
+</tr>
+</tbody>
+</table>
+<p>The lean is applied <strong>tangentially</strong> — across the head rather than along the
+radius — because a radial lean at the default azimuth points almost straight down
+the camera axis and renders as a vertical stick however far the slider is pushed.
+Leaning across the head puts the angle in the screen plane and also matches how a
+mallet is actually held.</p>
+<p><code>Stick Height</code> and <code>Stick Tilt</code> are presentation-only and are asserted by the
+tests to leave the audio bit-identical. <code>Stick Angle</code> reaches the audio path only
+as the pattern's rotation, so it changes which lobes appear and not the sound;
+the tests assert that it leaves every mode amplitude and the energy unchanged.</p>
+<p>The stick jabs downward on impact: the renderer watches the snapshot's strike
+counter and decays a 120 ms pulse, which is why the stick appears to hit rather
+than teleport.</p>
+<h4 id="52b-tabs">5.2b Tabs</h4>
+<p>The view area has two tabs, and the control panel and piano stay visible on both,
+so the instrument is playable from either.</p>
+<ul>
+<li><strong>Membrane</strong> — the 3D surface, camera controls, beater.</li>
+<li><strong>Bessel</strong> — the head's live radial mode shapes.</li>
+</ul>
+<p>The Bessel tab plots the head's live mode shapes in <strong>two panels</strong>, because a
+membrane mode is a function of two coordinates and one panel could only show half
+of it.</p>
+<p><strong>Left: radial profile.</strong> Every mode <code>J_n(k rho)</code> across normalised radius
+<code>rho = r/R</code>. This is where the zeros are visible, and a curve's zero is a nodal
+circle — which is exactly a mode frequency.</p>
+<p>Two controls make this readable, and both exist because of a measured problem:</p>
+<ol>
+<li><strong>Height and level are separate questions.</strong> Scaling height by amplitude made
+the panel nearly useless: on Tabla Dayan, 18 of the 24 curves sat under 15% of
+the tallest, so they were visually flat on the axis and the tab appeared to show
+only a handful of curves. Height now shows the <em>shape</em> (every audible mode draws
+at full height by default) while <strong>opacity</strong> encodes the level. A &quot;real level&quot;
+toggle restores amplitude-proportional height for anyone who wants to read
+loudness off the plot instead.</li>
+<li><strong>Colour groups by angular order <code>n</code></strong>, so the six families are distinguishable
+even when 20+ curves are on screen at once.</li>
+</ol>
+<p><strong>Right: top-down surface.</strong> The same modes summed with their angular parts,
+<code>cos(n (phi - strike_phi))</code>, drawn as a filled disc. This is the shape actually
+sounding, and it is where nodal diameters become visible — something the radial
+profiles structurally cannot show, since they drop <code>phi</code> entirely. Four modes of
+the same <code>n</code> family drew as four similar squiggles before this panel existed.</p>
+<p>The disc is a <strong>contour map, not a gradient</strong>. A smooth gradient was tried first and
+was reported, correctly, as &quot;just colourful&quot; — you could not tell where one lobe
+ended. The field is now quantised into 11 bands with the band boundaries drawn as
+outlines, and the zero set drawn as solid black. Those black lines <em>are</em> the nodal
+circles and diameters, so the lobe count is countable at a glance. A colour key sits
+on the left.</p>
+<p>Two honest caveats about the right panel:</p>
+<ol>
+<li><strong>In &quot;all modes&quot; it usually looks like a plain dome, and that is correct.</strong> Right
+after a strike the axially symmetric fundamental genuinely dominates, measured
+at roughly twice the strongest angular mode, so the real surface <em>is</em> nearly a
+dome. Drawing something more interesting would be a lie.</li>
+<li><strong>The toggle isolates the strongest mode</strong>, showing it alone at full height and
+naming it with its nodal diameters. A dome communicates nothing about mode
+structure; isolating one mode makes the counts visible.</li>
+</ol>
+<p><strong>Sign stability.</strong> Both panels take the mode's <em>sign</em> from <code>Snapshot::phase_sign</code>,
+which is fixed at the strike from the signed excitation <code>J_n(j_nm rho_s)</code>. They must
+not derive a sign from <code>amplitude[]</code>: that is the rotating displacement, so its sign
+flips once per cycle and the disc visibly strobes between polarity states — reported
+as &quot;constantly changing colours&quot;. <code>test_presets</code> asserts both that <code>phase_sign</code> is
+stable for the life of a note and that <code>amplitude</code>'s sign does flip, so the reason
+the field exists cannot be quietly removed.</p>
+<p><strong>Signed excitation is also a physics fix, not only a display one.</strong> The synth
+previously took <code>fabs()</code> of the excitation, which made every mode start in phase.
+Adjacent radial modes genuinely start in antiphase where the strike point sits
+between two of their zeros, and discarding that sign collapses the modal sum into a
+featureless dome. Measured on a rim strike, the signs now come out mixed (+14/−9)
+rather than uniformly positive.</p>
+<p>Four details matter for the tab to be legible and honest:</p>
+<ol>
+<li><strong>Magnitude comes from the envelope, not the displacement.</strong> The snapshot's
+<code>amplitude[]</code> is real-valued displacement, which crosses zero at the mode
+frequency; drawing it made every curve shimmer at audio rate, and summing it
+made the disc flicker to nothing between frames. <code>envelope[]</code> is the phasor
+magnitude, which decays smoothly. Only the <em>sign</em> is taken from the
+displacement, so a mode can still draw inverted.</li>
+<li><strong>The divisor is a constant, not the frame peak.</strong> Normalising by the loudest
+mode in the frame made the plot scale-invariant: every curve held its height
+for the whole note and the tab looked frozen. A fixed reference
+(<code>kDisplayReference</code>) means the decay is visible.</li>
+<li><strong>Ghost curves</strong> show the unit shape of the brightest families at low alpha, so
+the live curve is visibly a scaled version of something.</li>
+</ol>
+<p>Camera input is suppressed on this tab (dragging a chart should not orbit
+anything), and the tab needs no render target.</p>
+<p>Tab selection is exposed to the standalone as <code>--tab 0|1</code> so both views can be
+captured headlessly.</p>
+<h4 id="52c-prop-lighting">5.2c Prop lighting</h4>
+<p>raylib's built-in material shader is <strong>unlit</strong>: it copies the vertex colour
+straight to <code>fragColor</code>. Every <code>DrawSphereEx</code> and <code>DrawCylinderEx</code> therefore
+renders as a flat silhouette, which made the mallet look like a paper cutout.
+Stacking offset primitives does not help either — the depth test hides every shell
+inside the first.</p>
+<p><code>gui/prop_shader.cpp</code> is a small Blinn-Phong shader used only for solid props.
+raylib's generated primitives already supply normals, so this costs one shader and
+no geometry changes.</p>
+<h4 id="53-interaction">5.3 Interaction</h4>
+<table>
+<thead>
+<tr>
+<th>input</th>
+<th>action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>left-drag on plot</td>
+<td>orbit (yaw / pitch), membrane tab only</td>
+</tr>
+<tr>
+<td>shift + left-drag</td>
+<td>pan</td>
+</tr>
+<tr>
+<td>wheel over plot</td>
+<td>zoom 0.35–4x</td>
+</tr>
+<tr>
+<td>&quot;reset view&quot;</td>
+<td>restore default camera</td>
+</tr>
+<tr>
+<td>click a tab</td>
+<td>switch between Membrane and Bessel</td>
+</tr>
+<tr>
+<td>click / drag on piano</td>
+<td>play notes, glissando between keys</td>
+</tr>
+<tr>
+<td><code>A W S E D F T G Y H U J K</code></td>
+<td>play a chromatic octave and a half</td>
+</tr>
+<tr>
+<td><code>O L P</code></td>
+<td>continue upward</td>
+</tr>
+<tr>
+<td><code>Z</code> / <code>X</code></td>
+<td>transpose the computer keyboard down / up an octave</td>
+</tr>
+<tr>
+<td><code>space</code></td>
+<td>choke the head</td>
+</tr>
+</tbody>
+</table>
+<p>Dragging on the plot never triggers a strike; the plot and the piano are
+separate hit-test regions, and the tests assert that the piano's black keys
+shadow the white keys beneath them.</p>
+<hr>
+<h3 id="6-clap-surface">6. CLAP surface</h3>
+<table>
+<thead>
+<tr>
+<th>extension</th>
+<th>implementation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>clap.audio-ports</code></td>
+<td>0 inputs, 1 stereo output</td>
+</tr>
+<tr>
+<td><code>clap.note-ports</code></td>
+<td>1 input, CLAP / MIDI / MIDI-MPE dialects</td>
+</tr>
+<tr>
+<td><code>clap.params</code></td>
+<td>12 params, value↔text, flush</td>
+</tr>
+<tr>
+<td><code>clap.state</code></td>
+<td>versioned blob, magic + count + 12 doubles</td>
+</tr>
+<tr>
+<td><code>clap.latency</code></td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>clap.gui</code></td>
+<td>Win32, embedded and floating, resizable</td>
+</tr>
+<tr>
+<td><code>clap.timer-support</code></td>
+<td>16 ms timer drives one frame per callback</td>
+</tr>
+</tbody>
+</table>
+<p>The DLL exports exactly one symbol, <code>clap_entry</code>, and imports <strong>only Windows
+system DLLs</strong> — no <code>glfw3.dll</code>, no <code>libstdc++-6.dll</code>, no <code>libwinpthread-1.dll</code>.
+This is asserted by inspecting the import table.</p>
+<p><code>clap_entry</code> must be declared <code>extern</code>: a namespace-scope <code>const</code> object has
+internal linkage in C++ by default, which <code>dllexport</code> rejects.</p>
+<hr>
+<h3 id="7-tests">7. Tests</h3>
+<p>Nine suites, all passing, run by <code>ctest</code>.</p>
+<table>
+<thead>
+<tr>
+<th>suite</th>
+<th>covers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bessel</code></td>
+<td>J_n against reference values; 25 reference zeros to 1e-9; roots are roots (scaled by local slope); monotonicity in m</td>
+</tr>
+<tr>
+<td><code>loading</code></td>
+<td>the unloaded limit reduces EXACTLY to the Bessel zeros; loading only lowers pitch; monotone in density and patch size; tabla-like loading is measurably more harmonic; continuity across a density sweep; 40 random loading points are complete, finite and strictly ascending; degenerate inputs</td>
+</tr>
+<tr>
+<td><code>presets</code></td>
+<td>table integrity and unique names; every value inside its parameter range; tabla measurably more harmonic than timpani; applying a preset moves every mirrored value; unknown preset rejected; different presets render different audio; every preset renders finite, audible, bounded audio</td>
+</tr>
+<tr>
+<td><code>membrane</code></td>
+<td>partial ratios 1.593 / 2.135; rim vanishes; basis normalised to peak 1; centre strike excites no angular mode; fundamental axisymmetric; n=2 is pi-periodic</td>
+</tr>
+<tr>
+<td><code>synth</code></td>
+<td>10 s stability at 4 tunings; silence before a strike; exact tuning at 4 sample rates (all within 0.00 cents); decay; choke; velocity scaling; strike position; stick angle drives the snapshot but not the sound; stick height/tilt leave audio bit-identical; snapshot monotonicity; per-preset 24-band spectral baseline; a steady 128-frame block and a loading-change block within the real 2.67 ms budget, with the solve timed off-thread</td>
+</tr>
+<tr>
+<td><code>params</code></td>
+<td>table integrity; normalised round-trip; clamping; text formatting; note naming; cents; MIDI</td>
+</tr>
+<tr>
+<td><code>ui</code></td>
+<td>band stacking; tab strip layout and hit tests; slot hit tests; piano tiling; black keys shadow white; chromatic key mapping</td>
+</tr>
+<tr>
+<td><code>display</code></td>
+<td>blend targets; hysteresis; no single-frame snap; degenerate input</td>
+</tr>
+<tr>
+<td><code>plot2d</code></td>
+<td>family colours; mode-shape sampling agrees with core <code>J_n</code>; rim vanishes; gain scales linearly; ghost equals unit shape; display gain is envelope-based, sign-correct, decay-visible and clamped; a real strike produces several visible curves and they flatten after decay</td>
+</tr>
+</tbody>
+</table>
+<p>Tuning accuracy is measured two independent ways: a Goertzel scan near the
+expected frequency (reported in cents) and the partial-ratio table.</p>
+<p>Two real bugs were found and fixed by these tests rather than by inspection:
+the choke ramped the wrong way, and snapshot &quot;energy&quot; tracked oscillating
+displacement instead of the phasor envelope (so it was not monotonic).</p>
+<p>A third was found while building the Bessel tab: the zero finder reported the
+trivial <code>J_n(0) = 0</code> at the origin as a mode frequency, because that point tests
+as a sign change against a zero neighbour. The origin is now excluded explicitly.</p>
+<p>Four more were caught while making the tab live, all of which had produced
+silently wrong output:</p>
+<ul>
+<li>The Bessel tab normalised by the frame's peak, which made the plot
+scale-invariant: the entire note's decay was invisible and two screenshots at
+different frame counts came out byte-identical. Fixed with a constant reference.</li>
+<li>The tab animated from <code>amplitude[]</code>, which is real-valued displacement and
+therefore crosses zero at the mode frequency, so curves shimmered instead of
+breathing. <code>Snapshot</code> now also carries <code>envelope[]</code>, the phasor magnitude.</li>
+<li><code>PropShader</code> and <code>MembraneRenderer</code> unloaded GL objects from their destructors,
+after <code>CloseWindow()</code>. That is a use-after-free on a dead context and crashed
+with heap corruption on every exit. Teardown moved to explicit
+<code>release_gpu()</code> / <code>destroy()</code> calls made while the context is current.</li>
+<li><code>UnloadMaterial</code> was called on materials from <code>LoadMaterialDefault</code>, whose
+texture is raylib's shared default white texture. Unloading it freed memory
+still in use by every other material. Only the CPU-side struct is deleted now.</li>
+</ul>
+<p>A sixth, and the most embarrassing, was caught while making the mallet more
+horizontal: <code>Gui::stick_placement()</code> assigned the <strong>normalised</strong> parameter value
+(0..1) directly into fields measured in degrees (0..360 and 0..85). The slider
+moved, the label updated, and the geometry never changed, because a &quot;tilt&quot; of
+0.58 degrees is visually identical to zero. Every field now goes through
+<code>param_from_normalised</code>, and <code>test_ui</code> pins the mapping plus the requirement that
+the default tilt is a visibly angled value.</p>
+<hr>
+<h3 id="8-tools">8. Tools</h3>
+<table>
+<thead>
+<tr>
+<th>tool</th>
+<th>purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bassel_standalone</code></td>
+<td>the full instrument in its own window with real audio; also <code>--shot</code> for screenshots</td>
+</tr>
+<tr>
+<td><code>bassel_host</code></td>
+<td>headless CLAP loader: enumerates, activates, strikes, renders, checks NaN/peak, round-trips state, rejects truncated state</td>
+</tr>
+<tr>
+<td><code>render_wav</code></td>
+<td>offline render of one note to 16-bit WAV, with peak/RMS report</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h3 id="9-known-constraints">9. Known constraints</h3>
+<ol>
+<li><strong>One GUI per process</strong>, for the raylib reason in §3.4.</li>
+<li><strong>Windows x64 only.</strong> The window backend is Win32 and the build uses
+MinGW-w64. The core and the synth are portable C++20 and would run unchanged.</li>
+<li><strong>No emulated GL</strong>: raylib 5.5 needs OpenGL 3.3. The GUI reports a clear
+error and gives up rather than falling back to software.</li>
+<li><strong>Embedded GUI resize</strong> is honoured through <code>adjust_size</code>/<code>set_size</code>; a host
+that ignores resize hints will show the layout at the default 980x700.</li>
+<li><code>set_parent</code> is only accepted for <code>CLAP_WINDOW_API_WIN32</code>.</li>
+</ol>
+<hr>
+<h3 id="10-build">10. Build</h3>
+<p>See <code>README.md</code>. The build encodes three non-obvious workarounds, the first two
+explained in <code>docs/probes.md</code>:</p>
+<ol>
+<li><strong>GLFW IAT shim</strong> — the MSYS2 <code>libraylib.a</code> was compiled against GLFW's
+<em>import</em> library, so all 73 GLFW calls go through <code>__imp_glfw*</code> IAT slots.
+Linking static GLFW cannot satisfy them, and linking the import library makes
+<code>glfw3.dll</code> a hard runtime dependency. <code>src/platform/glfw_iat_shim.cpp</code> is
+generated by <code>tools/gen_glfw_shim.ps1</code> and defines those slots as pointers to
+the static functions.</li>
+<li><strong>Rescan link group</strong> — the static archives reference each other circularly.
+Without <code>$&lt;LINK_GROUP:RESCAN,...&gt;</code> the link fails, and MinGW's UCRT
+<code>collect2</code> reports only <code>ld returned 5 exit status</code>, losing the actual
+undefined-symbol list.</li>
+<li><strong>Embedded font data</strong> — CMake runs <code>tools/embed_font.cmake</code> at build time to
+turn <code>third_party/fonts/JetBrainsMono-{Regular,Bold}.ttf</code> into byte arrays in
+<code>build/generated/</code>. <code>gui/font.cpp</code> loads them with <code>LoadFontFromMemory()</code>, so
+the plugin needs no font file at runtime. The generated translation units are
+build artefacts and are never committed.</li>
+</ol>
+<hr>
+<h3 id="11-literate-source-goweb">11. Literate source (goweb)</h3>
+<p><code>bassel.md</code> is the source of truth. It is a
+<a href="https://github.com/xyzzyapps/goweb">goweb</a> program: prose plus named chunks with
+<code>file:</code> attributes. <code>goweb tangle bassel.md</code> writes the C++ tree. The tangled
+files are committed, so a clean checkout builds with CMake alone; goweb is a
+local editing tool and is not vendored or committed.</p>
+<p>Workflow:</p>
+<ul>
+<li>Build goweb into <code>tools/goweb.exe</code>; the README shows the commands.</li>
+<li>Edit <code>bassel.md</code>.</li>
+<li>Run <code>tools/goweb.exe tangle bassel.md</code> to rewrite the tree.</li>
+<li>Run <code>git diff</code> to review the edit's effect on both the document and the
+generated sources. Tangle is idempotent: running it again with no edits must
+leave that diff unchanged, which is the drift check.</li>
+<li>Run <code>tools/goweb.exe render bassel.md -o docs/bassel.html</code> to publish the
+readable document.</li>
+</ul>
+<p>Three constraints follow from the chunk syntax and are not style choices:</p>
+<ol>
+<li><strong>LF, one trailing newline.</strong> goweb normalises line endings and appends a
+newline to every output, so the tree must use LF and exactly one final
+newline. <code>.gitattributes</code> enforces this for the tangled paths.</li>
+<li><strong>No literal double-angle token in chunk bodies.</strong> goweb's reference scanner
+pairs any double-less-than with the next double-greater-than, even across
+lines. <code>synth.cpp</code> therefore writes the xorshift's shifts as multiply/divide
+by powers of two, which is bit-identical for <code>uint32_t</code>.</li>
+<li><strong>Chunk names are labels, not module names.</strong> <code>reverse</code> names each chunk after
+its basename and suffixes duplicates (<code>bessel</code>, <code>bessel-2</code>); the <code>file:</code>
+attribute is what selects the output path.</li>
+</ol>
+<hr>
+<h3 id="future-work">Future work</h3>
+<p>Deliberately not done yet, listed so it is not mistaken for finished:</p>
+<ul>
+<li><strong>Two sticks on one membrane.</strong> The longer-term goal is two beaters playing the
+same head at different points simultaneously, which is how tabla and mridangam
+are actually played. The head is shared — only the stick position, angle and
+height would be per-stick. Not started.</li>
+<li><strong>Eccentric loading</strong> (<code>load_offset</code>): the bayan's syahi is off-centre, which is
+what lets the player press the bare side and glide the pitch. The solver already
+handles the concentric case; this needs the asymmetric boundary condition.</li>
+<li><strong>Palm pressure / pitch glide</strong> as a real-time modulation rather than the
+current fixed <code>Pitch Drop</code>.</li>
+<li><strong>Kettle air coupling</strong>, which is how a timpani gets its harmonic partials. The
+current timpani preset approximates the character with decay and damping.</li>
+<li>macOS and Linux GUI backends.</li>
+<li>Per-mode meters in the editor.</li>
+</ul>
 <h2 id="build-system">Build system</h2>
 <p><a id="chunk-cmakelists"></a>
 <strong><a href="#chunk-cmakelists"><code>&lt;&lt;CMakeLists&gt;&gt;</code></a></strong> · <code>CMakeLists.txt</code></p>
@@ -1709,6 +2866,7 @@ const ParamInfo kParams[kParamCount] = {
      ParamInfo::Curve::Linear},
     {ParamId::Head2LoadDensity, &quot;head2_load_density&quot;, &quot;H2 Mass&quot;, &quot;x&quot;, 1.0, 60.0, 1.0, false,
      ParamInfo::Curve::Linear},
+    {ParamId::Bowl, &quot;bowl&quot;, &quot;Bowl&quot;, &quot;x&quot;, 0.5, 2.0, 1.0, false, ParamInfo::Curve::Logarithmic},
 };
 
 const char *kNoteNames[12] = {&quot;C&quot;, &quot;C#&quot;, &quot;D&quot;, &quot;D#&quot;, &quot;E&quot;, &quot;F&quot;, &quot;F#&quot;, &quot;G&quot;, &quot;G#&quot;, &quot;A&quot;, &quot;A#&quot;, &quot;B&quot;};
@@ -1866,6 +3024,7 @@ enum class ParamId : std::uint32_t {
     PatchOffset,
     Head2LoadRadius,
     Head2LoadDensity,
+    Bowl,          // scales the kettle Helmholtz resonance frequency
     Count
 };
 
@@ -1913,7 +3072,7 @@ unloaded head is ambiguous, so Timpani wins that tie deliberately.</p>
 and RESEARCH.md lists the measured tabla sources (Raman, Ramakrishna and Sondhi,
 the eigenspectra paper). The values are physically motivated, not fitted to
 recordings (LIMITATIONS.md 2.7). The per-instrument acoustic notes are tabulated
-in SPEC.md 4.1 rather than beside each row.</p>
+in section 4 below.1 rather than beside each row.</p>
 <p><a id="chunk-presets"></a>
 <strong><a href="#chunk-presets"><code>&lt;&lt;presets&gt;&gt;</code></a></strong> · <code>src/core/presets.cpp</code></p>
 <pre><code>#include &quot;core/presets.hpp&quot;
@@ -1939,7 +3098,7 @@ const Preset kPresets[] = {
 
     {&quot;Ghatam&quot;, &quot;Indian&quot;,
      &quot;clay pot, bright and ringing, short pitched body&quot;,
-     196.0, 1.60, 0.55, 0.66, 1.0, 0.45, 0.22, 12.0, -6.0, 0.0, 0.0},
+     196.0, 1.60, 0.55, 0.66, 1.0, 0.45, 0.22, 12.0, -6.0, 0.0, 0.0, 0.0, -12.0, 0.7},
 
     {&quot;Dholak&quot;, &quot;Indian&quot;,
      &quot;loose slappy skin, little loading, mid pitch&quot;,
@@ -2058,6 +3217,8 @@ struct Preset {
     // Second-head settings. Defaults keep every one-headed preset unchanged.
     double coupling = 0.0;
     double head2_pitch = -12.0;
+    // Vessel body amount, for pot-like drums.
+    double body = 0.0;
 };
 
 const Preset *presets();
@@ -2091,10 +3252,14 @@ the damping tilt, M13 for the strike amplitudes, M06 for the mode shapes behind
 them, and M16 for why the modal method is the right one here.</p>
 <p>Two extra banks share the same step: a second (resonant) head driven only by
 coupling, and a small inharmonic vessel-body bank. The kettle adds an air spring
-on the axially symmetric modes plus a one-way Helmholtz resonance. The noise
-state persists across calls so a beater burst does not restart every block.</p>
+on the axially symmetric modes plus a two-way Helmholtz resonance; its stiffness
+is the spring strength times the resonance frequency squared, so the
+low-frequency limit matches the spring. Palm pressure is a global pitch bend that
+starts at full strength when the hand lands with the stroke and relaxes from
+there. The noise state persists across calls so a beater burst does not restart
+every block.</p>
 <p>Threading is not mathematics: the audio thread owns this state, and the GUI reads
-display state through a seqlock, documented in SPEC.md 3.3. The seqlock's memory
+display state through a seqlock, documented in section 3 below.3. The seqlock's memory
 ordering is deliberate: the writer marks the sequence odd with a release fence
 before touching the payload and even after, and the reader retries if the
 sequence moved. If the retry budget runs out it shows the last coherent frame
@@ -2118,7 +3283,11 @@ constexpr double kTwoPi = 6.283185307179586476925;
 constexpr double kLn1000 = 6.9077552789821370521;
 constexpr int kSubBlock = 32;
 
-constexpr double kBodyRatio[kBodyN] = {1.37, 2.09, 2.74, 3.51};
+// Inextensional ring modes of a thin cylindrical shell (Rayleigh):
+// f_m proportional to m(m^2-1)/sqrt(m^2+1), for m = 2..7, scaled to sit just
+// above the head's fundamental. These are the pot's own partials, not a
+// membrane's.
+constexpr double kBodyRatio[kBodyN] = {1.34, 3.79, 7.28, 11.77, 17.26, 23.76};
 
 struct Rng {
     std::uint32_t s = 0x9E3779B9u;
@@ -2273,8 +3442,12 @@ void Synth::recalc_modes()
                (vol_max * vol_max);
 
     kettle_amt_ = kettle;
-    kettle_w_ = w0 * 1.5;
+    // Bowl size sets the Helmholtz frequency: a larger cavity is lower.
+    kettle_w_ = w0 * 1.5 * params_[static_cast&lt;int&gt;(ParamId::Bowl)];
     kettle_gamma_ = kTwoPi * 3.0;
+    // Chosen so the low-frequency limit of the resonator equals the air spring
+    // strength kettle_k_.
+    kettle_K_ = kettle_k_ * kettle_w_ * kettle_w_;
 
     for (int i = 0; i &lt; kBodyN; ++i) {
         const double w = kTwoPi * tuning_hz_ * kBodyRatio[i] * inv_sample_rate_;
@@ -2424,6 +3597,7 @@ bool Synth::apply_preset(const char *name)
     set_param(ParamId::Kettle, p-&gt;kettle);
     set_param(ParamId::Coupling, p-&gt;coupling);
     set_param(ParamId::Head2Pitch, p-&gt;head2_pitch);
+    set_param(ParamId::Body, p-&gt;body);
 
     solve_loading();
     adopt_ratios();
@@ -2503,7 +3677,7 @@ void Synth::strike(double velocity)
 
     choke_gain_ = 1.0;
     choke_target_ = 1.0;
-    pressure_env_ = 1.0; // the hand lands with the stroke, then relaxes
+    pressure_env_ = 1.0;
     ++strike_count_;
     noise_state_ = 0x9E3779B9u ^ (strike_count_ * 2654435761u);
     active_ = true;
@@ -2578,19 +3752,8 @@ void Synth::process(float *out, std::uint32_t frames)
             sinwb[i] = std::sin(wb);
         }
 
-        double kettle_kick[kModeN];
-        for (int i = 0; i &lt; kModeN; ++i) {
-            const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
-            kettle_kick[i] = kettle_k_ * kettle_vol_[i] / w * inv_sample_rate_;
-        }
-
         for (std::uint32_t s = 0; s &lt; chunk; ++s) {
             double mix = 0.0;
-
-            double volume = 0.0;
-            if (kettle_k_ &gt; 0.0)
-                for (int i = 0; i &lt; kModeN; ++i)
-                    volume += kettle_vol_[i] * (y1_[i] + y1b_[i]);
 
             for (int i = 0; i &lt; kModeN; ++i) {
                 const double re = y1_[i];
@@ -2613,7 +3776,6 @@ void Synth::process(float *out, std::uint32_t frames)
                     y2_[i] -= coupling_ * d2;
                     y2b_[i] += coupling_ * d2;
                 }
-                if (kettle_k_ &gt; 0.0) y2_[i] -= kettle_kick[i] * volume;
                 mix += y1_[i] + y1b_[i];
             }
 
@@ -2643,16 +3805,26 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += body_y1_[i] * 0.5;
             }
 
+            // Kettle Helmholtz resonator, two-way: the cavity pressure is
+            // driven by the volume the head displaces and pushes back on the
+            // same modes, so it can pull their partials. At low frequency this
+            // reduces to the air spring of strength kettle_k_.
             double kettle_out = 0.0;
             if (kettle_amt_ &gt; 0.0) {
-                double volume_dot = 0.0;
+                double volume = 0.0;
                 for (int i = 0; i &lt; kModeN; ++i)
-                    volume_dot += kettle_vol_[i] * freq_[i] * y2_[i];
+                    volume += kettle_vol_[i] * (y1_[i] + y1b_[i]);
+
                 kettle_pv_ += (-kettle_w_ * kettle_w_ * kettle_p_ -
-                               kettle_gamma_ * kettle_pv_ + volume_dot * 500.0) *
+                               kettle_gamma_ * kettle_pv_ + kettle_K_ * volume) *
                               inv_sample_rate_;
                 kettle_p_ += kettle_pv_ * inv_sample_rate_;
-                kettle_out = kettle_p_ * kettle_amt_;
+
+                for (int i = 0; i &lt; kModeN; ++i) {
+                    const double w = kTwoPi * std::max(1e-3, freq_[i] * bend_);
+                    y2_[i] -= kettle_vol_[i] * kettle_p_ / w * inv_sample_rate_ * 0.1;
+                }
+                kettle_out = kettle_p_ / (kettle_w_ * kettle_w_) * kettle_amt_ * 0.2;
             }
 
             if (choke_gain_ != choke_target_)
@@ -2758,7 +3930,7 @@ void Synth::read_snapshot(Snapshot &amp;out) const
 
 namespace bassel::core {
 
-inline constexpr int kBodyN = 4;
+inline constexpr int kBodyN = 6;
 
 struct Snapshot {
     float amplitude[kModeCount];
@@ -2862,6 +4034,7 @@ private:
     double pressure_env_ = 0.0;
 
     double kettle_k_ = 0.0;
+    double kettle_K_ = 0.0;
     double kettle_vol_[kModeN] = {};
     // Enclosed-air stiffness between the two heads: both push on one shared
     // cavity pressure, which pushes both back.
@@ -3105,7 +4278,7 @@ loop. Frames are paced by the caller, never by raylib's <code>SetTargetFPS</code
 inside <code>EndDrawing</code> would stall the host's UI thread.</p>
 <p>The drawing is a view of the modal sum: the membrane surface and the Bessel tab
 both evaluate the mode shapes of M06 (the tab's zeros are its still rings). The
-rest is systems code - input, hit testing, layout - documented in SPEC.md
+rest is systems code - input, hit testing, layout - documented in the Requirements part
 section 5. Nothing here changes the sound; stick height and tilt are deliberately
 presentation-only, and every displayed value goes through the parameter's
 normalised-to-physical mapping.</p>
@@ -4188,6 +5361,11 @@ void draw_radial_grid(const UiRect &amp;plot, float s)
     const int xw = measure_text(&quot;r / R&quot;, size);
     draw_text(&quot;r / R&quot;, static_cast&lt;int&gt;(plot.x + plot.w - static_cast&lt;float&gt;(xw)),
              static_cast&lt;int&gt;(plot.y + plot.h + 4.0f), size, Color{100, 104, 116, 255});
+
+    // The vertical axis is dimensionless: a peak-normalised shape in one mode
+    // and a level relative to the display reference in the other.
+    draw_text(&quot;a.u.&quot;, static_cast&lt;int&gt;(plot.x + 2.0f),
+             static_cast&lt;int&gt;(plot.y + 2.0f), size, Color{100, 104, 116, 255});
 }
 
 void draw_polyline(const UiRect &amp;plot, const float *ys, int count, Color colour, float thickness)
@@ -5409,7 +6587,7 @@ over. It holds no raylib state, which is why it is unit-tested without a window.
 The layout stacks fixed bands (tabs, plot, panel, preset bar, keybed) and gives
 the plot the remaining space; the parameter slots wrap to two rows when there
 are more than twelve. No mathematics lives here - the shapes it positions are
-drawn from M06 elsewhere - and SPEC.md section 5 is the rendering contract.</p>
+drawn from M06 elsewhere - and section 5 below is the rendering contract.</p>
 <p><a id="chunk-ui"></a>
 <strong><a href="#chunk-ui"><code>&lt;&lt;ui&gt;&gt;</code></a></strong> · <code>src/gui/ui.cpp</code></p>
 <pre><code>#include &quot;gui/ui.hpp&quot;
@@ -5949,7 +7127,7 @@ void *__imp_glfwWindowShouldClose = reinterpret_cast&lt;void *&gt;(&amp;glfwWind
 parameter events, and the handoff between the host main thread and the audio
 thread. The GUI never touches the synth; it pushes events into a
 single-producer ring and reads display state through a seqlock. No <code>math_dsp</code>
-module covers concurrency; <code>SPEC.md</code> section 3.3 is the architecture, and M01 is
+module covers concurrency; <code>the Requirements part</code> section 3.3 is the architecture, and M01 is
 the only course touchpoint (audio is a stream of samples).</p>
 <h3 id="the-plugin-boundary-plugincpp">The plugin boundary (plugin.cpp)</h3>
 <p>This is the CLAP surface and the only file that includes <code>clap/clap.h</code>. It is
@@ -5962,7 +7140,7 @@ single-producer/single-consumer ring that the audio thread drains at the top of
 Parameter changes are echoed to the host as CLAP output events. Saved state is
 versioned (<code>BASSEL01</code>, <code>02</code>, <code>03</code>): parameters were only ever appended, so an
 older blob is read as a prefix of the current value list and the missing ones
-take their defaults. <code>SPEC.md</code> 3.3 documents the architecture. No <code>math_dsp</code> module covers concurrency; M01 is the
+take their defaults. <code>the Requirements part</code> 3.3 documents the architecture. No <code>math_dsp</code> module covers concurrency; M01 is the
 only course touchpoint (audio is a stream of samples).</p>
 <p><a id="chunk-plugin"></a>
 <strong><a href="#chunk-plugin"><code>&lt;&lt;plugin&gt;&gt;</code></a></strong> · <code>src/plugin/plugin.cpp</code></p>
@@ -6379,12 +7557,12 @@ void gui_apply_preset(void *user, int index)
                            ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
                            ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
                            ParamId::Wires,      ParamId::Kettle,       ParamId::Coupling,
-                           ParamId::Head2Pitch};
+                           ParamId::Head2Pitch, ParamId::Body};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
                              p.gain_db,       p.wires,         p.kettle,       p.coupling,
-                             p.head2_pitch};
-    for (int i = 0; i &lt; 13; ++i) queue_param(pl, ids[i], values[i]);
+                             p.head2_pitch,   p.body};
+    for (int i = 0; i &lt; 14; ++i) queue_param(pl, ids[i], values[i]);
     bassel::core::log::info(&quot;preset: %s&quot;, p.name);
 }
 
@@ -7820,6 +8998,7 @@ int main()
             if (!within(ParamId::Gain, p.gain_db)) in_range = false;
             if (!within(ParamId::Wires, p.wires)) in_range = false;
             if (!within(ParamId::Kettle, p.kettle)) in_range = false;
+            if (!within(ParamId::Body, p.body)) in_range = false;
         }
         check(in_range, &quot;every preset value is inside its parameter range&quot;);
 
@@ -8217,16 +9396,16 @@ constexpr double kFingerprint[13][kBandCount] = {
     {-37.171, -34.144, -31.035, -27.525, -23.382, -17.197, 0.000, -18.522, -28.996, -13.004, -28.774, -16.731, -32.939, -32.194, -37.764, -31.459, -35.787, -47.792, -40.152, -43.119, -41.771, -52.974, -47.337, -37.040},
     {-32.680, -31.548, -28.339, 0.000, -12.459, -24.621, -12.638, -14.466, -22.334, -20.592, -17.793, -27.216, -24.538, -42.012, -35.460, -37.893, -42.382, -50.141, -46.051, -48.663, -47.747, -61.164, -52.822, -44.286},
     {-40.108, -40.248, -38.354, -32.376, -30.079, -22.039, -17.114, -30.129, 0.000, -29.485, -21.162, -32.257, -23.930, -36.813, -26.946, -30.552, -37.559, -37.424, -34.076, -36.040, -26.807, -28.570, -32.295, -49.021},
-    {-49.134, -46.924, -44.208, -40.897, -37.638, -33.785, -28.087, 0.000, -27.416, -37.310, -46.632, -28.900, -39.958, -34.974, -31.888, -41.573, -35.041, -56.286, -46.889, -50.427, -48.501, -55.537, -54.504, -42.335},
+    {-45.101, -42.598, -39.853, -36.779, -33.676, -30.094, -25.029, 0.000, -15.452, -25.028, -34.646, -27.252, -41.309, -27.243, -30.752, -40.159, -32.093, -47.014, -40.324, -47.524, -43.652, -52.844, -48.203, -41.239},
     {-31.211, -28.148, -24.675, -20.364, -13.934, 0.000, -14.623, -22.503, -33.981, -18.928, -24.676, -19.552, -26.419, -31.458, -27.085, -27.388, -36.188, -34.898, -34.374, -38.785, -25.838, -26.386, -31.183, -40.844},
     {-21.484, -16.780, -6.669, 0.000, -12.430, -3.984, -13.652, -14.084, -12.127, -21.745, -21.742, -21.500, -22.241, -29.836, -32.890, -27.572, -36.497, -39.474, -34.437, -42.337, -28.037, -29.493, -33.500, -33.818},
     {-29.395, -30.115, -27.001, -24.691, -21.946, -18.898, -13.523, -9.470, 0.000, -6.481, -18.195, -10.950, -8.526, -12.978, -16.960, -14.983, -20.434, -15.059, -20.518, -36.534, -8.920, -12.356, -17.680, -19.198},
     {-39.398, -35.902, -31.910, -26.522, 0.000, -20.214, -29.768, -45.321, -27.134, -38.965, -32.699, -27.000, -34.499, -41.595, -41.673, -40.758, -47.452, -66.050, -49.139, -52.611, -50.496, -57.010, -56.510, -44.111},
-    {-16.811, -15.270, -10.275, 0.000, -17.633, -3.271, -1.872, -14.244, -14.314, -15.803, -4.559, -19.540, -20.980, -24.564, -27.096, -28.184, -31.251, -35.866, -35.620, -37.801, -37.918, -46.400, -42.244, -37.649},
-    {-16.554, 0.000, -13.438, -5.634, -12.090, -12.967, -16.722, -16.830, -25.132, -21.088, -22.087, -23.532, -25.736, -30.243, -32.625, -31.766, -36.719, -46.946, -39.194, -41.993, -40.679, -52.312, -46.111, -36.124},
+    {-25.274, -16.413, -9.254, 0.000, -14.267, -5.916, -5.017, -17.601, -16.699, -18.130, -7.337, -22.178, -23.772, -27.765, -30.124, -31.385, -34.778, -38.601, -37.820, -39.988, -40.787, -48.221, -45.737, -40.760},
+    {-15.022, 0.000, -13.264, -6.553, -12.798, -13.904, -17.591, -17.749, -25.932, -22.024, -22.931, -24.452, -26.627, -31.182, -33.531, -32.688, -37.689, -47.774, -40.034, -42.823, -41.579, -53.146, -47.066, -37.032},
     {-38.016, -38.694, -35.590, -32.867, -29.726, -26.804, -18.180, 0.000, -21.608, -10.415, -28.845, -26.004, -21.043, -40.318, -20.789, -26.111, -25.070, -20.369, -29.240, -34.244, -15.717, -18.648, -25.263, -22.791},
     {-38.379, -34.970, -31.105, -25.949, 0.000, -21.852, -12.577, -29.918, -25.857, -24.961, -32.525, -30.233, -36.167, -37.312, -40.804, -40.276, -45.543, -56.959, -47.968, -50.901, -49.429, -60.004, -54.993, -44.482},
-    {-38.805, -36.889, -33.160, -25.286, 0.000, -25.724, -8.360, -35.198, -28.006, -30.612, -22.757, -21.730, -27.004, -37.866, -42.546, -37.519, -44.598, -40.812, -40.702, -50.256, -33.300, -36.912, -38.675, -56.738},
+    {-21.373, -18.055, -12.112, 0.000, -15.584, -31.989, -17.615, -10.237, -9.247, -18.764, -15.242, -24.607, -21.051, -27.760, -30.449, -26.564, -34.712, -33.451, -31.729, -41.838, -24.506, -26.965, -29.285, -40.556},
 };
 
 }
@@ -8640,6 +9819,29 @@ int main()
         check(peak_abs(loaded) &lt; 4.0, &quot;second-head loading stays bounded&quot;, peak_abs(loaded));
     }
 
+    std::printf(&quot;coupled stability sweep\n&quot;);
+    {
+        bool ok = true;
+        for (double hz : {30.0, 110.0, 400.0}) {
+            for (double amount : {0.5, 1.0}) {
+                Synth s;
+                s.set_sample_rate(sr);
+                s.set_param(ParamId::Tune, hz);
+                s.set_param(ParamId::Kettle, amount);
+                s.set_param(ParamId::Bowl, 2.0);
+                s.set_param(ParamId::Coupling, amount);
+                s.set_param(ParamId::Stick2Level, 1.0);
+                s.set_param(ParamId::PitchDrop, 0.0);
+                s.solve_loading();
+                s.strike(1.0);
+                const auto x = render(s, 1.0, sr);
+                for (float v : x)
+                    if (!std::isfinite(v) || std::fabs(v) &gt; 8.0f) ok = false;
+            }
+        }
+        check(ok, &quot;heads, kettle and body stay bounded across tunings&quot;);
+    }
+
     std::printf(&quot;snapshot\n&quot;);
     {
         Synth s;
@@ -8673,17 +9875,19 @@ int main()
         const ParamId ids[] = {ParamId::Tune,       ParamId::Decay,        ParamId::Damping,
                                ParamId::Beater,     ParamId::PitchDrop,    ParamId::StrikeRadius,
                                ParamId::LoadRadius, ParamId::LoadDensity,  ParamId::Gain,
-                               ParamId::Wires,      ParamId::Kettle};
+                               ParamId::Wires,      ParamId::Kettle,       ParamId::Coupling,
+                               ParamId::Head2Pitch, ParamId::Body};
         const int n_presets = std::min(preset_count(), 13);
         for (int p = 0; p &lt; n_presets; ++p) {
             const Preset &amp;pr = presets()[p];
             const double values[] = {pr.tune_hz,       pr.decay_s,       pr.damping,
                                      pr.beater,       pr.pitch_drop_st, pr.strike_radius,
                                      pr.load_radius,  pr.load_density,  pr.gain_db,
-                                     pr.wires,        pr.kettle};
+                                     pr.wires,        pr.kettle,        pr.coupling,
+                                     pr.head2_pitch,  pr.body};
             Synth s;
             s.set_sample_rate(sr);
-            for (int i = 0; i &lt; 11; ++i) s.set_param(ids[i], values[i]);
+            for (int i = 0; i &lt; 14; ++i) s.set_param(ids[i], values[i]);
             s.solve_loading();
             s.strike(0.8);
             const auto x = render(s, 1.0, sr);
@@ -9900,12 +11104,12 @@ void apply_preset(void *user, int index)
         core::ParamId::Beater,     core::ParamId::PitchDrop,    core::ParamId::StrikeRadius,
         core::ParamId::LoadRadius, core::ParamId::LoadDensity,  core::ParamId::Gain,
         core::ParamId::Wires,      core::ParamId::Kettle,       core::ParamId::Coupling,
-        core::ParamId::Head2Pitch};
+        core::ParamId::Head2Pitch, core::ParamId::Body};
     const double values[] = {p.tune_hz,       p.decay_s,       p.damping,      p.beater,
                              p.pitch_drop_st, p.strike_radius, p.load_radius, p.load_density,
                              p.gain_db,       p.wires,         p.kettle,       p.coupling,
-                             p.head2_pitch};
-    for (int i = 0; i &lt; 13; ++i)
+                             p.head2_pitch,   p.body};
+    for (int i = 0; i &lt; 14; ++i)
         app-&gt;source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
 }
 
@@ -10221,109 +11425,109 @@ bool window_should_close();
     <table>
       <tr><th>Name</th><th>File</th><th>Tags</th><th>Line</th></tr>
       
-      <tr><td><a href="#chunk-cmakelists"><code>&lt;&lt;CMakeLists&gt;&gt;</code></a></td><td>CMakeLists.txt</td><td></td><td>65</td></tr>
+      <tr><td><a href="#chunk-cmakelists"><code>&lt;&lt;CMakeLists&gt;&gt;</code></a></td><td>CMakeLists.txt</td><td></td><td>844</td></tr>
       
-      <tr><td><a href="#chunk-bessel"><code>&lt;&lt;bessel&gt;&gt;</code></a></td><td>src/core/bessel.cpp</td><td></td><td>295</td></tr>
+      <tr><td><a href="#chunk-bessel"><code>&lt;&lt;bessel&gt;&gt;</code></a></td><td>src/core/bessel.cpp</td><td></td><td>1074</td></tr>
       
-      <tr><td><a href="#chunk-bessel-2"><code>&lt;&lt;bessel-2&gt;&gt;</code></a></td><td>src/core/bessel.hpp</td><td></td><td>499</td></tr>
+      <tr><td><a href="#chunk-bessel-2"><code>&lt;&lt;bessel-2&gt;&gt;</code></a></td><td>src/core/bessel.hpp</td><td></td><td>1278</td></tr>
       
-      <tr><td><a href="#chunk-loading"><code>&lt;&lt;loading&gt;&gt;</code></a></td><td>src/core/loading.cpp</td><td></td><td>540</td></tr>
+      <tr><td><a href="#chunk-loading"><code>&lt;&lt;loading&gt;&gt;</code></a></td><td>src/core/loading.cpp</td><td></td><td>1319</td></tr>
       
-      <tr><td><a href="#chunk-loading-2"><code>&lt;&lt;loading-2&gt;&gt;</code></a></td><td>src/core/loading.hpp</td><td></td><td>1024</td></tr>
+      <tr><td><a href="#chunk-loading-2"><code>&lt;&lt;loading-2&gt;&gt;</code></a></td><td>src/core/loading.hpp</td><td></td><td>1803</td></tr>
       
-      <tr><td><a href="#chunk-log"><code>&lt;&lt;log&gt;&gt;</code></a></td><td>src/core/log.cpp</td><td></td><td>1087</td></tr>
+      <tr><td><a href="#chunk-log"><code>&lt;&lt;log&gt;&gt;</code></a></td><td>src/core/log.cpp</td><td></td><td>1866</td></tr>
       
-      <tr><td><a href="#chunk-log-2"><code>&lt;&lt;log-2&gt;&gt;</code></a></td><td>src/core/log.hpp</td><td></td><td>1236</td></tr>
+      <tr><td><a href="#chunk-log-2"><code>&lt;&lt;log-2&gt;&gt;</code></a></td><td>src/core/log.hpp</td><td></td><td>2015</td></tr>
       
-      <tr><td><a href="#chunk-membrane"><code>&lt;&lt;membrane&gt;&gt;</code></a></td><td>src/core/membrane.cpp</td><td></td><td>1294</td></tr>
+      <tr><td><a href="#chunk-membrane"><code>&lt;&lt;membrane&gt;&gt;</code></a></td><td>src/core/membrane.cpp</td><td></td><td>2073</td></tr>
       
-      <tr><td><a href="#chunk-membrane-2"><code>&lt;&lt;membrane-2&gt;&gt;</code></a></td><td>src/core/membrane.hpp</td><td></td><td>1402</td></tr>
+      <tr><td><a href="#chunk-membrane-2"><code>&lt;&lt;membrane-2&gt;&gt;</code></a></td><td>src/core/membrane.hpp</td><td></td><td>2181</td></tr>
       
-      <tr><td><a href="#chunk-params"><code>&lt;&lt;params&gt;&gt;</code></a></td><td>src/core/params.cpp</td><td></td><td>1442</td></tr>
+      <tr><td><a href="#chunk-params"><code>&lt;&lt;params&gt;&gt;</code></a></td><td>src/core/params.cpp</td><td></td><td>2221</td></tr>
       
-      <tr><td><a href="#chunk-params-2"><code>&lt;&lt;params-2&gt;&gt;</code></a></td><td>src/core/params.hpp</td><td></td><td>1627</td></tr>
+      <tr><td><a href="#chunk-params-2"><code>&lt;&lt;params-2&gt;&gt;</code></a></td><td>src/core/params.hpp</td><td></td><td>2407</td></tr>
       
-      <tr><td><a href="#chunk-presets"><code>&lt;&lt;presets&gt;&gt;</code></a></td><td>src/core/presets.cpp</td><td></td><td>1713</td></tr>
+      <tr><td><a href="#chunk-presets"><code>&lt;&lt;presets&gt;&gt;</code></a></td><td>src/core/presets.cpp</td><td></td><td>2494</td></tr>
       
-      <tr><td><a href="#chunk-presets-2"><code>&lt;&lt;presets-2&gt;&gt;</code></a></td><td>src/core/presets.hpp</td><td></td><td>1829</td></tr>
+      <tr><td><a href="#chunk-presets-2"><code>&lt;&lt;presets-2&gt;&gt;</code></a></td><td>src/core/presets.hpp</td><td></td><td>2610</td></tr>
       
-      <tr><td><a href="#chunk-synth"><code>&lt;&lt;synth&gt;&gt;</code></a></td><td>src/core/synth.cpp</td><td></td><td>1904</td></tr>
+      <tr><td><a href="#chunk-synth"><code>&lt;&lt;synth&gt;&gt;</code></a></td><td>src/core/synth.cpp</td><td></td><td>2691</td></tr>
       
-      <tr><td><a href="#chunk-synth-2"><code>&lt;&lt;synth-2&gt;&gt;</code></a></td><td>src/core/synth.hpp</td><td></td><td>2549</td></tr>
+      <tr><td><a href="#chunk-synth-2"><code>&lt;&lt;synth-2&gt;&gt;</code></a></td><td>src/core/synth.hpp</td><td></td><td>3343</td></tr>
       
-      <tr><td><a href="#chunk-capture"><code>&lt;&lt;capture&gt;&gt;</code></a></td><td>src/gui/capture.cpp</td><td></td><td>2720</td></tr>
+      <tr><td><a href="#chunk-capture"><code>&lt;&lt;capture&gt;&gt;</code></a></td><td>src/gui/capture.cpp</td><td></td><td>3515</td></tr>
       
-      <tr><td><a href="#chunk-display"><code>&lt;&lt;display&gt;&gt;</code></a></td><td>src/gui/display.cpp</td><td></td><td>2746</td></tr>
+      <tr><td><a href="#chunk-display"><code>&lt;&lt;display&gt;&gt;</code></a></td><td>src/gui/display.cpp</td><td></td><td>3541</td></tr>
       
-      <tr><td><a href="#chunk-display-2"><code>&lt;&lt;display-2&gt;&gt;</code></a></td><td>src/gui/display.hpp</td><td></td><td>2771</td></tr>
+      <tr><td><a href="#chunk-display-2"><code>&lt;&lt;display-2&gt;&gt;</code></a></td><td>src/gui/display.hpp</td><td></td><td>3566</td></tr>
       
-      <tr><td><a href="#chunk-font"><code>&lt;&lt;font&gt;&gt;</code></a></td><td>src/gui/font.cpp</td><td></td><td>2788</td></tr>
+      <tr><td><a href="#chunk-font"><code>&lt;&lt;font&gt;&gt;</code></a></td><td>src/gui/font.cpp</td><td></td><td>3583</td></tr>
       
-      <tr><td><a href="#chunk-font-2"><code>&lt;&lt;font-2&gt;&gt;</code></a></td><td>src/gui/font.hpp</td><td></td><td>2884</td></tr>
+      <tr><td><a href="#chunk-font-2"><code>&lt;&lt;font-2&gt;&gt;</code></a></td><td>src/gui/font.hpp</td><td></td><td>3679</td></tr>
       
-      <tr><td><a href="#chunk-gui"><code>&lt;&lt;gui&gt;&gt;</code></a></td><td>src/gui/gui.cpp</td><td></td><td>2921</td></tr>
+      <tr><td><a href="#chunk-gui"><code>&lt;&lt;gui&gt;&gt;</code></a></td><td>src/gui/gui.cpp</td><td></td><td>3716</td></tr>
       
-      <tr><td><a href="#chunk-gui-2"><code>&lt;&lt;gui-2&gt;&gt;</code></a></td><td>src/gui/gui.hpp</td><td></td><td>3666</td></tr>
+      <tr><td><a href="#chunk-gui-2"><code>&lt;&lt;gui-2&gt;&gt;</code></a></td><td>src/gui/gui.hpp</td><td></td><td>4461</td></tr>
       
-      <tr><td><a href="#chunk-platform"><code>&lt;&lt;platform&gt;&gt;</code></a></td><td>src/gui/platform.hpp</td><td></td><td>3786</td></tr>
+      <tr><td><a href="#chunk-platform"><code>&lt;&lt;platform&gt;&gt;</code></a></td><td>src/gui/platform.hpp</td><td></td><td>4581</td></tr>
       
-      <tr><td><a href="#chunk-plot2d"><code>&lt;&lt;plot2d&gt;&gt;</code></a></td><td>src/gui/plot2d.cpp</td><td></td><td>3827</td></tr>
+      <tr><td><a href="#chunk-plot2d"><code>&lt;&lt;plot2d&gt;&gt;</code></a></td><td>src/gui/plot2d.cpp</td><td></td><td>4622</td></tr>
       
-      <tr><td><a href="#chunk-plot2d-2"><code>&lt;&lt;plot2d-2&gt;&gt;</code></a></td><td>src/gui/plot2d.hpp</td><td></td><td>3891</td></tr>
+      <tr><td><a href="#chunk-plot2d-2"><code>&lt;&lt;plot2d-2&gt;&gt;</code></a></td><td>src/gui/plot2d.hpp</td><td></td><td>4686</td></tr>
       
-      <tr><td><a href="#chunk-plot2d_draw"><code>&lt;&lt;plot2d_draw&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.cpp</td><td></td><td>3924</td></tr>
+      <tr><td><a href="#chunk-plot2d_draw"><code>&lt;&lt;plot2d_draw&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.cpp</td><td></td><td>4719</td></tr>
       
-      <tr><td><a href="#chunk-plot2d_draw-2"><code>&lt;&lt;plot2d_draw-2&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.hpp</td><td></td><td>4402</td></tr>
+      <tr><td><a href="#chunk-plot2d_draw-2"><code>&lt;&lt;plot2d_draw-2&gt;&gt;</code></a></td><td>src/gui/plot2d_draw.hpp</td><td></td><td>5202</td></tr>
       
-      <tr><td><a href="#chunk-prop_shader"><code>&lt;&lt;prop_shader&gt;&gt;</code></a></td><td>src/gui/prop_shader.cpp</td><td></td><td>4422</td></tr>
+      <tr><td><a href="#chunk-prop_shader"><code>&lt;&lt;prop_shader&gt;&gt;</code></a></td><td>src/gui/prop_shader.cpp</td><td></td><td>5222</td></tr>
       
-      <tr><td><a href="#chunk-prop_shader-2"><code>&lt;&lt;prop_shader-2&gt;&gt;</code></a></td><td>src/gui/prop_shader.hpp</td><td></td><td>4570</td></tr>
+      <tr><td><a href="#chunk-prop_shader-2"><code>&lt;&lt;prop_shader-2&gt;&gt;</code></a></td><td>src/gui/prop_shader.hpp</td><td></td><td>5370</td></tr>
       
-      <tr><td><a href="#chunk-render"><code>&lt;&lt;render&gt;&gt;</code></a></td><td>src/gui/render.cpp</td><td></td><td>4624</td></tr>
+      <tr><td><a href="#chunk-render"><code>&lt;&lt;render&gt;&gt;</code></a></td><td>src/gui/render.cpp</td><td></td><td>5424</td></tr>
       
-      <tr><td><a href="#chunk-render-2"><code>&lt;&lt;render-2&gt;&gt;</code></a></td><td>src/gui/render.hpp</td><td></td><td>5109</td></tr>
+      <tr><td><a href="#chunk-render-2"><code>&lt;&lt;render-2&gt;&gt;</code></a></td><td>src/gui/render.hpp</td><td></td><td>5909</td></tr>
       
-      <tr><td><a href="#chunk-ui"><code>&lt;&lt;ui&gt;&gt;</code></a></td><td>src/gui/ui.cpp</td><td></td><td>5227</td></tr>
+      <tr><td><a href="#chunk-ui"><code>&lt;&lt;ui&gt;&gt;</code></a></td><td>src/gui/ui.cpp</td><td></td><td>6027</td></tr>
       
-      <tr><td><a href="#chunk-ui-2"><code>&lt;&lt;ui-2&gt;&gt;</code></a></td><td>src/gui/ui.hpp</td><td></td><td>5429</td></tr>
+      <tr><td><a href="#chunk-ui-2"><code>&lt;&lt;ui-2&gt;&gt;</code></a></td><td>src/gui/ui.hpp</td><td></td><td>6229</td></tr>
       
-      <tr><td><a href="#chunk-w32_host"><code>&lt;&lt;w32_host&gt;&gt;</code></a></td><td>src/gui/w32_host.cpp</td><td></td><td>5517</td></tr>
+      <tr><td><a href="#chunk-w32_host"><code>&lt;&lt;w32_host&gt;&gt;</code></a></td><td>src/gui/w32_host.cpp</td><td></td><td>6317</td></tr>
       
-      <tr><td><a href="#chunk-glfw_iat_shim"><code>&lt;&lt;glfw_iat_shim&gt;&gt;</code></a></td><td>src/platform/glfw_iat_shim.cpp</td><td></td><td>5681</td></tr>
+      <tr><td><a href="#chunk-glfw_iat_shim"><code>&lt;&lt;glfw_iat_shim&gt;&gt;</code></a></td><td>src/platform/glfw_iat_shim.cpp</td><td></td><td>6481</td></tr>
       
-      <tr><td><a href="#chunk-plugin"><code>&lt;&lt;plugin&gt;&gt;</code></a></td><td>src/plugin/plugin.cpp</td><td></td><td>5787</td></tr>
+      <tr><td><a href="#chunk-plugin"><code>&lt;&lt;plugin&gt;&gt;</code></a></td><td>src/plugin/plugin.cpp</td><td></td><td>6587</td></tr>
       
-      <tr><td><a href="#chunk-test_bessel"><code>&lt;&lt;test_bessel&gt;&gt;</code></a></td><td>tests/test_bessel.cpp</td><td></td><td>6681</td></tr>
+      <tr><td><a href="#chunk-test_bessel"><code>&lt;&lt;test_bessel&gt;&gt;</code></a></td><td>tests/test_bessel.cpp</td><td></td><td>7481</td></tr>
       
-      <tr><td><a href="#chunk-test_display"><code>&lt;&lt;test_display&gt;&gt;</code></a></td><td>tests/test_display.cpp</td><td></td><td>6758</td></tr>
+      <tr><td><a href="#chunk-test_display"><code>&lt;&lt;test_display&gt;&gt;</code></a></td><td>tests/test_display.cpp</td><td></td><td>7558</td></tr>
       
-      <tr><td><a href="#chunk-test_loading"><code>&lt;&lt;test_loading&gt;&gt;</code></a></td><td>tests/test_loading.cpp</td><td></td><td>6831</td></tr>
+      <tr><td><a href="#chunk-test_loading"><code>&lt;&lt;test_loading&gt;&gt;</code></a></td><td>tests/test_loading.cpp</td><td></td><td>7631</td></tr>
       
-      <tr><td><a href="#chunk-test_membrane"><code>&lt;&lt;test_membrane&gt;&gt;</code></a></td><td>tests/test_membrane.cpp</td><td></td><td>7153</td></tr>
+      <tr><td><a href="#chunk-test_membrane"><code>&lt;&lt;test_membrane&gt;&gt;</code></a></td><td>tests/test_membrane.cpp</td><td></td><td>7953</td></tr>
       
-      <tr><td><a href="#chunk-test_params"><code>&lt;&lt;test_params&gt;&gt;</code></a></td><td>tests/test_params.cpp</td><td></td><td>7267</td></tr>
+      <tr><td><a href="#chunk-test_params"><code>&lt;&lt;test_params&gt;&gt;</code></a></td><td>tests/test_params.cpp</td><td></td><td>8067</td></tr>
       
-      <tr><td><a href="#chunk-test_plot2d"><code>&lt;&lt;test_plot2d&gt;&gt;</code></a></td><td>tests/test_plot2d.cpp</td><td></td><td>7374</td></tr>
+      <tr><td><a href="#chunk-test_plot2d"><code>&lt;&lt;test_plot2d&gt;&gt;</code></a></td><td>tests/test_plot2d.cpp</td><td></td><td>8174</td></tr>
       
-      <tr><td><a href="#chunk-test_presets"><code>&lt;&lt;test_presets&gt;&gt;</code></a></td><td>tests/test_presets.cpp</td><td></td><td>7557</td></tr>
+      <tr><td><a href="#chunk-test_presets"><code>&lt;&lt;test_presets&gt;&gt;</code></a></td><td>tests/test_presets.cpp</td><td></td><td>8357</td></tr>
       
-      <tr><td><a href="#chunk-test_synth"><code>&lt;&lt;test_synth&gt;&gt;</code></a></td><td>tests/test_synth.cpp</td><td></td><td>7949</td></tr>
+      <tr><td><a href="#chunk-test_synth"><code>&lt;&lt;test_synth&gt;&gt;</code></a></td><td>tests/test_synth.cpp</td><td></td><td>8750</td></tr>
       
-      <tr><td><a href="#chunk-test_ui"><code>&lt;&lt;test_ui&gt;&gt;</code></a></td><td>tests/test_ui.cpp</td><td></td><td>8594</td></tr>
+      <tr><td><a href="#chunk-test_ui"><code>&lt;&lt;test_ui&gt;&gt;</code></a></td><td>tests/test_ui.cpp</td><td></td><td>9420</td></tr>
       
-      <tr><td><a href="#chunk-embed_font"><code>&lt;&lt;embed_font&gt;&gt;</code></a></td><td>tools/embed_font.cmake</td><td></td><td>8899</td></tr>
+      <tr><td><a href="#chunk-embed_font"><code>&lt;&lt;embed_font&gt;&gt;</code></a></td><td>tools/embed_font.cmake</td><td></td><td>9725</td></tr>
       
-      <tr><td><a href="#chunk-gen_glfw_shim"><code>&lt;&lt;gen_glfw_shim&gt;&gt;</code></a></td><td>tools/gen_glfw_shim.ps1</td><td></td><td>8968</td></tr>
+      <tr><td><a href="#chunk-gen_glfw_shim"><code>&lt;&lt;gen_glfw_shim&gt;&gt;</code></a></td><td>tools/gen_glfw_shim.ps1</td><td></td><td>9794</td></tr>
       
-      <tr><td><a href="#chunk-host"><code>&lt;&lt;host&gt;&gt;</code></a></td><td>tools/host.cpp</td><td></td><td>9032</td></tr>
+      <tr><td><a href="#chunk-host"><code>&lt;&lt;host&gt;&gt;</code></a></td><td>tools/host.cpp</td><td></td><td>9858</td></tr>
       
-      <tr><td><a href="#chunk-render_wav"><code>&lt;&lt;render_wav&gt;&gt;</code></a></td><td>tools/render_wav.cpp</td><td></td><td>9409</td></tr>
+      <tr><td><a href="#chunk-render_wav"><code>&lt;&lt;render_wav&gt;&gt;</code></a></td><td>tools/render_wav.cpp</td><td></td><td>10235</td></tr>
       
-      <tr><td><a href="#chunk-standalone"><code>&lt;&lt;standalone&gt;&gt;</code></a></td><td>tools/standalone.cpp</td><td></td><td>9545</td></tr>
+      <tr><td><a href="#chunk-standalone"><code>&lt;&lt;standalone&gt;&gt;</code></a></td><td>tools/standalone.cpp</td><td></td><td>10371</td></tr>
       
-      <tr><td><a href="#chunk-standalone_audio"><code>&lt;&lt;standalone_audio&gt;&gt;</code></a></td><td>tools/standalone_audio.cpp</td><td></td><td>9911</td></tr>
+      <tr><td><a href="#chunk-standalone_audio"><code>&lt;&lt;standalone_audio&gt;&gt;</code></a></td><td>tools/standalone_audio.cpp</td><td></td><td>10737</td></tr>
       
-      <tr><td><a href="#chunk-standalone_audio-2"><code>&lt;&lt;standalone_audio-2&gt;&gt;</code></a></td><td>tools/standalone_audio.hpp</td><td></td><td>10005</td></tr>
+      <tr><td><a href="#chunk-standalone_audio-2"><code>&lt;&lt;standalone_audio-2&gt;&gt;</code></a></td><td>tools/standalone_audio.hpp</td><td></td><td>10831</td></tr>
       
     </table>
   </details>
