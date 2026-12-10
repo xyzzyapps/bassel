@@ -31,7 +31,9 @@ Rgb lerp_rgb(Rgb a, Rgb b, float t)
 
 Color diverging_colormap(float t)
 {
-    static const Rgb white{1.00f, 1.00f, 1.00f};
+    // Not pure white: the rest plane must still read as a surface against the
+    // near-white plot background.
+    static const Rgb white{0.88f, 0.89f, 0.92f};
     static const Rgb cyan{0.52f, 0.72f, 0.97f};
     static const Rgb blue{0.13f, 0.30f, 0.95f};
     static const Rgb pink_light{1.00f, 0.87f, 0.95f};

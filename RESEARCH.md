@@ -195,6 +195,25 @@ figure still to be rebuilt as a lab.
 | Morse and Ingard | Bessel modes, cavity impedance | `membrane.cpp`, kettle | reference for formulas; no figure to reproduce |
 | Fuchs | pedagogical membrane derivation | `math_dsp` M6 | reproduced: `check_membrane_modes` computes the mode table |
 
+## Comparison results so far
+
+What has been measured against a source, and what has not.
+
+| comparison | result |
+|---|---|
+| Tabla Dayan partials vs Petthesis measured multiples | first three: 1.000, 1.9965, 3.045 against 1, 2, 3 - errors 0.17% and 1.5% |
+| Eccentric Galerkin vs the analytic concentric solver | 0.76% mean on the first five partials at zero offset |
+| Smooth density vs stepped patch | same direction (ratios move toward harmonic); no exact profile comparison |
+| Two-head air coupling | the antisymmetric mode is unmoved, the symmetric one rises; matches the reported mechanism |
+| 1D wave scheme vs the Courant bound | bounded at mu <= 1, diverged above it |
+| Duffing pitch shift vs theory | within 0.02% |
+| Split-pair beating | exact measurement of the split frequency |
+| Loaded membrane via Y_n vs the stepped solver | harmonic collapse reproduced independently |
+
+Still not compared numerically: a preset-by-preset tabla table (only Dayan's
+first three partials are checked), the eccentric truncation error off centre,
+and the kettle's two-way coupling against a measured timpani spectrum.
+
 ## Method
 
 For each source: derive or reproduce one key figure with a lab script under

@@ -81,8 +81,6 @@ private:
     double ratios_[kModeN] = {};
     double ratios_b_[kModeN] = {};
     Mode shapes_[kModeN] = {};
-    // Identity of each sounding partial, from the solver. The loaded order can
-    // differ from the unloaded one, so excitation and display follow these.
     int loaded_n_[kModeN] = {};
     int loaded_m_[kModeN] = {};
 
@@ -109,15 +107,11 @@ private:
     double tuning_hz_ = 55.0;
     double bend_ = 1.0;
     double coupling_ = 0.0;
-    // Palm pressure: a decaying tension change after the strike. A global pitch
-    // scale, not a local 2D deformation (see LIMITATIONS.md 2.3).
     double pressure_env_ = 0.0;
 
     double kettle_k_ = 0.0;
     double kettle_K_ = 0.0;
     double kettle_vol_[kModeN] = {};
-    // Enclosed-air stiffness between the two heads: both push on one shared
-    // cavity pressure, which pushes both back.
     double shell_k_ = 0.0;
     double kettle_amt_ = 0.0;
     double kettle_w_ = 0.0;
@@ -138,8 +132,6 @@ private:
     double beater_env_ = 0.0;
     double beater_decay_ = 0.0;
     double beater_lp_ = 0.0;
-    // One-pole coefficient of the beater noise: brighter for a rim strike and a
-    // harder stroke, because the contact is shorter and sharper.
     double beater_lp_coeff_ = 0.35;
     std::uint32_t noise_state_ = 0x9E3779B9u;
 

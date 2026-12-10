@@ -138,8 +138,6 @@ int solve_loaded_modes(int n, const Loading &loading, int count, double k_max, L
     for (double k = k_prev + kStep; k <= k_max && found < count; k += kStep) {
         const double f = rim_value(n, k, sigma, b);
         if (std::isfinite(f_prev) && std::isfinite(f) && ((f_prev < 0.0) != (f < 0.0))) {
-            // One sign change can hide an even number of roots inside the step.
-            // Peel roots off the bracket until its ends agree in sign again.
             double lo = k_prev;
             double hi = k;
             for (int guard = 0; guard < 8 && found < count; ++guard) {
@@ -192,7 +190,6 @@ double loaded_radial_shape(const Loading &loading, int n, int m, double rho)
     if (b > 1.0) b = 1.0;
     const bool unloaded = !(sigma > 1.0) || !(b > 1e-6);
 
-    // Loading only lowers a mode's k, so the unloaded zero is a safe bound.
     const double k_max = bessel_zero(n, m) * 1.10;
     LoadedMode found[24];
     const int count = solve_loaded_modes(n, loading, m, k_max, found);
@@ -207,8 +204,6 @@ double loaded_radial_shape(const Loading &loading, int n, int m, double rho)
                                 k_in * bessel_j_prime(n, k_in * b));
     };
 
-    // Normalise to peak 1, on the same grid membrane.cpp uses, so the unloaded
-    // limit matches radial_shape exactly.
     double peak = 0.0;
     for (int i = 0; i <= 200; ++i) {
         const double x = static_cast<double>(i) / 200.0;
@@ -291,10 +286,6 @@ int eccentric_partial_ratios(const Loading &loading, double *out, int count)
 {
     if (!out || count < 1) return 0;
 
-    // Basis generated directly from Bessel zeros: a wider set than the mode
-    // table, because truncation is the accuracy limit of the projection. No
-    // normalisation is needed: generalized eigenvalues are invariant under a
-    // diagonal rescaling of the basis.
     constexpr int kBn = 7;
     constexpr int kBm = 5;
     constexpr int nb = kBn * kBm;

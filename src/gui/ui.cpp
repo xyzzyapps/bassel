@@ -11,50 +11,70 @@ constexpr int kSharpAfter[7] = {1, 3, -1, 6, 8, 10, -1};
 
 }
 
-void UiLayout::compute(float width, float height)
+void UiLayout::compute(float width, float height, const bool *visible)
 {
-    const float margin = 10.0f;
-    const float keybed_h = std::clamp(height * 0.15f, 58.0f, 96.0f);
-    // More parameters need more rows; three rows also get a taller panel so the
-    // sliders keep usable height at the minimum window size.
-    const int rows = (kSlots > 16) ? 3 : ((kSlots > 12) ? 2 : 1);
-    const float panel_h = (rows == 3) ? std::clamp(height * 0.24f, 120.0f, 170.0f)
-                                     : std::clamp(height * 0.17f, 84.0f, 120.0f);
-    const float preset_h = 28.0f;
+    // Every fixed metric scales with the window, so a maximised window does not
+    // leave a tiny piano and tab strip around a huge plot.
+    scale = std::clamp(height / 700.0f, 0.68f, 1.5f);
+    const float margin = 10.0f * scale;
+    int shown = 0;
+    for (int i = 0; i < kSlots; ++i)
+        if (!visible || visible[i]) ++shown;
+    if (shown < 1) shown = 1;
+    const float keybed_h = std::clamp(height * 0.15f, 58.0f * scale, 96.0f * scale);
+    // More parameters need more rows, and each row needs room for a label, a
+    // slider track and a value at the current text scale. The panel grows to
+    // fit them rather than squeezing the text.
+    const int rows = (shown > 16) ? 3 : ((shown > 12) ? 2 : 1);
+    const float needed = static_cast<float>(rows) * (30.0f * scale + 16.0f) +
+                         static_cast<float>(rows + 1) * 6.0f;
+    const float base_h = (rows == 3) ? std::clamp(height * 0.24f, 120.0f, 170.0f)
+                                    : std::clamp(height * 0.17f, 84.0f, 120.0f);
+    const float panel_h = std::max(base_h, std::min(needed, height * 0.45f));
+    const float preset_h = 28.0f * scale;
 
     keybed = UiRect{margin, height - keybed_h - margin, width - 2.0f * margin, keybed_h};
     preset_bar = UiRect{margin, keybed.y - preset_h - margin, width - 2.0f * margin, preset_h};
     panel = UiRect{margin, preset_bar.y - panel_h - margin, width - 2.0f * margin, panel_h};
 
-    const float tab_h = 26.0f;
+    const float tab_h = 26.0f * scale;
     tabs = UiRect{margin, margin, width - 2.0f * margin, tab_h};
     plot = UiRect{margin, tabs.y + tabs.h + 6.0f, width - 2.0f * margin,
                   std::max(40.0f, panel.y - tabs.y - tabs.h - 2.0f * margin - 6.0f)};
 
     float tab_x = tabs.x;
     for (int i = 0; i < kTabCount; ++i) {
-        const float w = 110.0f;
+        const float w = 110.0f * scale;
         tab_button[i] = UiRect{tab_x, tabs.y, w, tab_h};
-        tab_x += w + 4.0f;
+        tab_x += w + 4.0f * scale;
     }
 
-    const float pad = 6.0f;
-    const int per_row = (kSlots + rows - 1) / rows;
+    const float pad = 6.0f * scale;
+    const int per_row = (shown + rows - 1) / rows;
     const float usable = panel.w - 2.0f * pad;
     const float slot_w = usable / static_cast<float>(per_row);
     const float slot_h = (panel.h - static_cast<float>(rows + 1) * pad) / static_cast<float>(rows);
+    int placed = 0;
     for (int i = 0; i < kSlots; ++i) {
-        const int row = i / per_row;
-        const int col = i % per_row;
+        if (visible && !visible[i]) {
+            slot[i] = UiRect{};
+            continue;
+        }
+        const int row = placed / per_row;
+        const int col = placed % per_row;
         slot[i] = UiRect{panel.x + pad + slot_w * static_cast<float>(col),
                          panel.y + pad + (slot_h + pad) * static_cast<float>(row), slot_w - 4.0f,
                          slot_h};
+        ++placed;
     }
 
-    reset_view = UiRect{plot.x + plot.w - 92.0f, plot.y + 10.0f, 82.0f, 26.0f};
+    reset_view = UiRect{plot.x + plot.w - 92.0f * scale, plot.y + 10.0f * scale, 82.0f * scale,
+                        26.0f * scale};
 
-    disc_toggle = UiRect{plot.x + plot.w - 150.0f, plot.y + 4.0f, 140.0f, 20.0f};
-    scale_toggle = UiRect{plot.x + plot.w - 292.0f, plot.y + 4.0f, 138.0f, 20.0f};
+    disc_toggle = UiRect{plot.x + plot.w - 150.0f * scale, plot.y + 4.0f * scale, 140.0f * scale,
+                         20.0f * scale};
+    scale_toggle = UiRect{plot.x + plot.w - 292.0f * scale, plot.y + 4.0f * scale,
+                           138.0f * scale, 20.0f * scale};
 
     const float white_w = keybed.w / static_cast<float>(kWhiteKeyCount);
     for (int i = 0; i < kWhiteKeyCount; ++i)
@@ -70,7 +90,6 @@ void UiLayout::compute(float width, float height)
                               keybed.y, bw, keybed.h * 0.62f};
     }
 
-    scale = std::clamp(height / 700.0f, 0.68f, 1.5f);
 }
 
 int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int capacity,
@@ -88,19 +107,21 @@ int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int
                                  field_w,
                                  layout.preset_bar.h - 2.0f * kPad};
 
-    layout.preset_row_h = 22.0f;
     layout.preset_rows = n;
 
     if (!open) {
+        layout.preset_row_h = 22.0f * layout.scale;
         layout.preset_list = UiRect{layout.preset_field.x, layout.preset_field.y, field_w, 0.0f};
         for (int i = 0; i < capacity; ++i) layout.preset_item[i] = UiRect{};
         return 0;
     }
 
+    const float avail = std::max(24.0f, layout.preset_field.y - layout.plot.y - 4.0f);
+    layout.preset_row_h = std::clamp(avail / static_cast<float>(n), 12.0f * layout.scale,
+                                     22.0f * layout.scale);
     const float list_h = layout.preset_row_h * static_cast<float>(n);
     const float list_y = layout.preset_field.y - list_h - 2.0f;
-    layout.preset_list = UiRect{layout.preset_field.x, std::max(layout.plot.y, list_y), field_w,
-                                list_h};
+    layout.preset_list = UiRect{layout.preset_field.x, list_y, field_w, list_h};
 
     for (int i = 0; i < n; ++i) {
         layout.preset_item[i] = UiRect{layout.preset_list.x,
@@ -134,7 +155,7 @@ double ui_drag_to_normalised(double start_norm, float start_y, float current_y, 
 int ui_slot_at(const UiLayout &layout, float x, float y)
 {
     for (int i = 0; i < UiLayout::kSlots; ++i)
-        if (layout.slot[i].contains(x, y)) return i;
+        if (layout.slot[i].w > 0.0f && layout.slot[i].contains(x, y)) return i;
     return -1;
 }
 

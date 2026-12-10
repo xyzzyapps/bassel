@@ -26,9 +26,11 @@ After that: 2.4 (kettle resonator), then 2.5 (vessel modal body as a sibling eng
 
 - [x] RESEARCH.md figure reproduction: Raman, Fuchs, air coupling (Avanzini, Tiwari-Gupta), Courant stability (Bilbao), tension modulation (DAFx 2009), mode splitting (DAFx 2020), loaded membrane (Ramakrishna-Sondhi).
 - [x] Eigenspectra: smooth-density mechanism reproduced in `check_smooth_loading.py` (the paper's exact profile is not).
-- [x] Petthesis: its reported stroke spectra reproduced in `check_tabla_partials.py` (downloaded and text-extracted for the research only; not committed). Remaining: a preset-by-preset comparison with the measurements.
-- [ ] Reorganise math_dsp as atomic -> molecular -> cell -> tissue (see below).
-- [ ] Reorganise bassel.md in the same layers.
+- [x] Petthesis: its reported stroke spectra reproduced in `check_tabla_partials.py` (downloaded and text-extracted for the research only; not committed).
+- [x] Deep comparisons recorded in RESEARCH.md (Tabla Dayan 0.17%/1.5% against measured multiples, eccentric Galerkin 0.76%, and the rest).
+- [ ] Remaining research: a preset-by-preset tabla comparison.
+- [x] Reorganise math_dsp into the nine levels: the index carries the map and the level names; the module order is kept because it is the topological order (moving files would break dependencies).
+- [x] Reorganise bassel.md: the level map is in the document and the normative Requirements part moved to the end (759 lines, no tangled output changed).
 
 ### Layered structure (agreed)
 

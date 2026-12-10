@@ -122,6 +122,8 @@ struct App {
     SynthSource source;
     bassel::gui::Gui gui;
     core::Snapshot snap{};
+    // Last preset chosen in the GUI, or -1 after a manual edit.
+    int preset_index = -1;
 };
 
 double param_get(void *user, core::ParamId id)
@@ -131,7 +133,9 @@ double param_get(void *user, core::ParamId id)
 
 void param_changed(void *user, core::ParamId id, double normalised)
 {
-    static_cast<App *>(user)->source.set_param(id, normalised);
+    auto *app = static_cast<App *>(user);
+    app->preset_index = -1;
+    app->source.set_param(id, normalised);
 }
 
 void snapshot_get(void *user, core::Snapshot &out)
@@ -154,15 +158,8 @@ void choke(void *user) { static_cast<App *>(user)->source.choke(); }
 
 int preset_index(void *user)
 {
-    auto *app = static_cast<App *>(user);
-    core::Loading l;
-    l.load_radius = core::param_from_normalised(core::ParamId::LoadRadius,
-                                                app->source.norm(core::ParamId::LoadRadius));
-    l.density_ratio = core::param_from_normalised(core::ParamId::LoadDensity,
-                                                  app->source.norm(core::ParamId::LoadDensity));
-    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
-    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
-    return core::preset_index_for_loading(l);
+    // -1 means "Custom": nothing was applied, or a slider moved since.
+    return static_cast<App *>(user)->preset_index;
 }
 
 void apply_preset(void *user, int index)
@@ -183,6 +180,7 @@ void apply_preset(void *user, int index)
                              p.head2_pitch,   p.body};
     for (int i = 0; i < 14; ++i)
         app->source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
+    app->preset_index = index;
 }
 
 void usage()

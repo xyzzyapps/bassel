@@ -47,6 +47,9 @@ struct Plugin {
 
     bassel::gui::Gui *gui = nullptr;
     bool gui_requested = false;
+    // Last preset chosen in the GUI, or -1 after a manual edit. Deriving the
+    // selection from the loading alone was wrong: many presets share one.
+    int preset_index = -1;
 
     struct PendingEvent {
         enum class Kind : int { Param, NoteOn, NoteOff, Choke, GestureBegin, GestureEnd };
@@ -279,8 +282,6 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
 
     std::uint32_t count = 0;
     std::memcpy(&count, header + 8, 4);
-    // Parameters were only ever appended, so an older blob is a prefix of the
-    // current value list; the count says how many values follow.
     if (count == 0 || count > static_cast<std::uint32_t>(kParamCount)) return false;
 
     double values[kParamCount];
@@ -319,6 +320,7 @@ void gui_param_changed(void *user, ParamId id, double normalised)
     auto *pl = static_cast<Plugin *>(user);
     const int i = static_cast<int>(id);
     if (i < 0 || i >= kParamCount) return;
+    pl->preset_index = -1;
 
     const double value = bassel::core::param_from_normalised(id, normalised);
     pl->norm_values[i].store(static_cast<float>(normalised), std::memory_order_relaxed);
@@ -387,20 +389,6 @@ void gui_choke(void *user)
     pl->push_event(e);
 }
 
-bassel::core::Loading gui_loading(Plugin *pl)
-{
-    bassel::core::Loading l;
-    l.load_radius = bassel::core::param_from_normalised(
-        ParamId::LoadRadius, pl->norm_values[static_cast<int>(ParamId::LoadRadius)].load(
-                                 std::memory_order_relaxed));
-    l.density_ratio = bassel::core::param_from_normalised(
-        ParamId::LoadDensity, pl->norm_values[static_cast<int>(ParamId::LoadDensity)].load(
-                                  std::memory_order_relaxed));
-    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
-    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
-    return l;
-}
-
 void gui_apply_preset(void *user, int index)
 {
     auto *pl = static_cast<Plugin *>(user);
@@ -417,20 +405,23 @@ void gui_apply_preset(void *user, int index)
                              p.gain_db,       p.wires,         p.kettle,       p.coupling,
                              p.head2_pitch,   p.body};
     for (int i = 0; i < 14; ++i) queue_param(pl, ids[i], values[i]);
+    pl->preset_index = index;
     bassel::core::log::info("preset: %s", p.name);
 }
 
 int gui_preset_index(void *user)
 {
-    auto *pl = static_cast<Plugin *>(user);
-    return bassel::core::preset_index_for_loading(gui_loading(pl));
+    // -1 means "Custom": no preset has been applied, or a slider was moved.
+    // Guessing the nearest preset from the loading was misleading, because
+    // several presets share one loading.
+    return static_cast<Plugin *>(user)->preset_index;
 }
 
 const char *gui_instrument_name(void *user)
 {
     auto *pl = static_cast<Plugin *>(user);
-    const int idx = bassel::core::preset_index_for_loading(gui_loading(pl));
-    if (idx < 0) return "Custom";
+    const int idx = pl->preset_index;
+    if (idx < 0 || idx >= bassel::core::preset_count()) return "Custom";
     return bassel::core::presets()[idx].name;
 }
 

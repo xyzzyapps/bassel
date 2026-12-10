@@ -74,8 +74,6 @@ void draw_radial_grid(const UiRect &plot, float s)
     draw_text("r / R", static_cast<int>(plot.x + plot.w - static_cast<float>(xw)),
              static_cast<int>(plot.y + plot.h + 4.0f), size, Color{100, 104, 116, 255});
 
-    // The vertical axis is dimensionless: a peak-normalised shape in one mode
-    // and a level relative to the display reference in the other.
     draw_text("a.u.", static_cast<int>(plot.x + 2.0f),
              static_cast<int>(plot.y + 2.0f), size, Color{100, 104, 116, 255});
 }
@@ -104,7 +102,7 @@ inline constexpr int kContourBands = 5;
 
 Color band_colour(int index)
 {
-    if (index == 0) return Color{252, 252, 254, 255};
+    if (index == 0) return Color{238, 240, 246, 255};
 
     const float a = static_cast<float>(std::abs(index)) / static_cast<float>(kContourBands);
     if (index < 0) {

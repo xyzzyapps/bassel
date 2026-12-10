@@ -15,10 +15,6 @@ constexpr double kTwoPi = 6.283185307179586476925;
 constexpr double kLn1000 = 6.9077552789821370521;
 constexpr int kSubBlock = 32;
 
-// Inextensional ring modes of a thin cylindrical shell (Rayleigh):
-// f_m proportional to m(m^2-1)/sqrt(m^2+1), for m = 2..7, scaled to sit just
-// above the head's fundamental. These are the pot's own partials, not a
-// membrane's.
 constexpr double kBodyRatio[kBodyN] = {1.34, 3.79, 7.28, 11.77, 17.26, 23.76};
 
 struct Rng {
@@ -167,18 +163,12 @@ void Synth::recalc_modes()
     const double w0 = kTwoPi * tuning_hz_;
     kettle_k_ = kettle * 0.2 * w0 * w0 / (vol_max * vol_max);
 
-    // The enclosed air between the heads: same volume weights, scaled by the
-    // Coupling parameter. It adds to the lumped exchange rather than replacing
-    // it, so the two mechanisms are explicit in the model.
     shell_k_ = params_[static_cast<int>(ParamId::Coupling)] * 0.2 * w0 * w0 /
                (vol_max * vol_max);
 
     kettle_amt_ = kettle;
-    // Bowl size sets the Helmholtz frequency: a larger cavity is lower.
     kettle_w_ = w0 * 1.5 * params_[static_cast<int>(ParamId::Bowl)];
     kettle_gamma_ = kTwoPi * 3.0;
-    // Chosen so the low-frequency limit of the resonator equals the air spring
-    // strength kettle_k_.
     kettle_K_ = kettle_k_ * kettle_w_ * kettle_w_;
 
     for (int i = 0; i < kBodyN; ++i) {
@@ -223,8 +213,6 @@ bool Synth::solve_loading()
     const auto solve_one = [&](const Loading &l, double *out_r, int *out_n, int *out_m) {
         int n = 0;
         if (l.load_offset > 1e-6) {
-            // Off-centre patch: the Galerkin projection. Identities come from
-            // the unloaded table by index, which is a display approximation.
             n = eccentric_partial_ratios(l, out_r, kCandidates);
             const ModeTable &t = mode_table();
             for (int i = 0; i < n; ++i) {
@@ -403,7 +391,6 @@ void Synth::strike(double velocity)
 
     beater_env_ = beater * velocity;
     beater_lp_ = 0.0;
-    // Shorter, brighter contact near the rim and at higher velocity.
     beater_lp_coeff_ = 0.20 + 0.30 * radius + 0.20 * velocity;
     beater_decay_ = t60_coeff(0.030 / (0.6 + velocity), sample_rate_);
 
@@ -460,9 +447,6 @@ void Synth::process(float *out, std::uint32_t frames)
         const double bend_smooth = 1.0 - std::pow(1.0 - bend_coeff_, static_cast<double>(chunk));
         bend_ += (1.0 - bend_) * bend_smooth;
 
-        // Palm pressure relaxes with a 0.4 s half-life and lowers the pitch by
-        // up to five percent. This is a global tension scale, not the local
-        // deformation of a real hand (LIMITATIONS.md 2.3).
         pressure_env_ *= std::pow(0.5, static_cast<double>(chunk) / (0.4 * sample_rate_));
         const double pitch_scale =
             1.0 - params_[static_cast<int>(ParamId::Pressure)] * 0.05 * pressure_env_;
@@ -511,8 +495,6 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += y1_[i] + y1b_[i];
             }
 
-            // Enclosed air between the heads: pressure from the net volume they
-            // displace, applied back as a symplectic velocity kick.
             if (shell_k_ > 0.0) {
                 double s1 = 0.0;
                 double s2 = 0.0;
@@ -537,10 +519,6 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += body_y1_[i] * 0.5;
             }
 
-            // Kettle Helmholtz resonator, two-way: the cavity pressure is
-            // driven by the volume the head displaces and pushes back on the
-            // same modes, so it can pull their partials. At low frequency this
-            // reduces to the air spring of strength kettle_k_.
             double kettle_out = 0.0;
             if (kettle_amt_ > 0.0) {
                 double volume = 0.0;

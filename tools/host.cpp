@@ -327,8 +327,6 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        // Older state blobs are prefixes of the current value list. The header
-        // layout is unchanged: 8 magic bytes, a count, a latency word, values.
         std::printf("state migration\n");
         {
             struct OldVersion {

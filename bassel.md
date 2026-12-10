@@ -80,765 +80,6 @@ it is organised in layers where each is made only of the one before.
 Each code section below opens with what it does and which `math_dsp` module or
 research source explains the mathematics.
 
-## Requirements and contracts
-
-bassel is a CLAP audio plugin (instrument) that synthesises a bass drum / timpani
-head by modal superposition, and renders the vibrating membrane live in 3D.
-
-Version 0.1.0. Windows x64. C++20 on MinGW-w64 UCRT.
-
----
-
-### 1. Purpose and scope
-
-The instrument answers two questions at once:
-
-1. **What does a drum head sound like when you model the physics instead of
-   sampling it?** A circular membrane clamped at the rim has eigenmodes whose
-   frequencies are ratios of Bessel zeros. Summing them with a strike-dependent
-   excitation gives the characteristic inharmonic partials of a real head, and
-   moving the strike point changes which partials speak.
-2. **What does it look like?** The editor draws the actual superposition
-   displacement field `sum a_nm * J_n(j_nm r) cos(n(phi - phi_strike))` as a
-   shaded 3D surface with a diverging colormap and a wireframe, in the style of
-   a MATLAB surface plot of a Bessel function.
-
-Out of scope for 0.1.0: multiple simultaneous head models, microphone
-positioning, VST3/AU wrappers, macOS/Linux builds, MIDI file playback.
-
----
-
-### 2. Physics and signal model
-
-#### 2.1 The mode set
-
-A thin circular membrane of radius `R`, clamped at `r = R`, satisfies the wave
-equation with zero boundary displacement. Its normal modes are
-
-```
-u_nm(r, phi, t) = J_n(j_nm r / R) * cos(n (phi - phi_0)) * cos(omega_nm t)
-```
-
-where `J_n` is the Bessel function of the first kind of order `n`, and `j_nm` is
-its `m`-th positive zero. The eigenvalue relation is `omega_nm = c j_nm / R`, so
-every mode's frequency is fixed by a Bessel zero:
-
-```
-f_nm = f_01 * (j_nm / j_01)
-```
-
-The first ratios, which are the classic inharmonic drum partials:
-
-| mode | ratio | note |
-|---|---|---|
-| (0,1) | 1.0000 | fundamental, axially symmetric |
-| (1,1) | 1.5933 | first asymmetric mode |
-| (2,1) | 2.1355 | |
-| (0,2) | 2.2954 | second axially symmetric partial |
-| (3,1) | 2.6531 | |
-
-#### 2.1a Loaded heads: why a tabla has a pitch and a timpani does not
-
-Those ratios are **inharmonic**: 1.59 is not a musical interval, so an unloaded
-membrane has no clear pitch. That is correct for a timpani, a bass drum or a
-frame drum, and it is why they sound like drums rather than notes.
-
-The tabla, mridangam, dholak and most other South Asian drums escape this by
-gluing a heavier patch — the *syahi*, a paste of iron oxide, soot and starch —
-onto the head. The patch is roughly eight times the skin's density and covers
-about a quarter of the area. Raman (1934) showed that the first nine modes then
-collapse into five nearly harmonic partials, which is why these drums are tuned to
-the tonic and can play pitched phrases.
-
-bassel models this directly rather than faking it. The head becomes piecewise
-uniform:
-
-- Wave speed is `c = sqrt(T/rho)`, so inside a heavier patch the wavenumber is
-  **larger**: `k_in = k * sqrt(sigma)` where `sigma` is the density ratio.
-- Inside (`rho < b`) the solution must be finite at the origin, so it is
-  `J_n(k_in rho)`.
-- Outside (`b < rho < 1`) the origin is not in the domain, so a second independent
-  solution is needed; the general solution is a combination of `J_n` and `Y_n`.
-- Matching displacement and slope at `rho = b`, with the rim clamped, leaves one
-  equation whose roots are the mode frequencies.
-
-Two parameters expose it: `load_radius` (patch size) and `load_density` (how much
-heavier than the skin). With `load_density = 1` the model reduces exactly to the
-Bessel zeros, which is asserted by the tests and is the correctness proof.
-
-Measured behaviour of the solver, sweeping the parameters:
-
-| loading | first five partial ratios |
-|---|---|
-| none | 1.000, 1.593, 2.136, 2.295, 2.653 |
-| syahi = 60x, r = 0.375 | 1.000, 1.996, 3.045, 3.216, 4.069 |
-
-The loaded column has a genuine octave at the second partial: that is the pitch.
-
-#### 2.1b Why the outer region is integrated, not evaluated
-
-The textbook route is `Y_n` for the outer region. bassel does **not** use it. `Y_n`
-has no simple closed form at integer order, and a hand-rolled series for it was
-wrong twice during development with no cheap way to tell. Instead the outer
-solution is obtained by integrating Bessel's equation
-
-```
-rho^2 u'' + rho u' + (k^2 rho^2 - n^2) u = 0
-```
-
-outward from the patch edge with RK4, starting from the inner `J_n` solution and
-its derivative. This needs no second special function, and its unloaded limit
-self-checks: with `sigma = 1` the initial condition is `J_n` at every step, so the
-rim value is exactly `J_n(k)` and the roots are exactly the Bessel zeros.
-
-Cost note: the solver is the hot path of a loading change, because the bisection
-calls it ~100 times per root. 16 integration steps per wavelength brings a solve to
-2.9 ms; the first version used 4000 steps per unit and took 65 ms. It runs only
-when the loading parameters change, never in the audio callback.
-
-#### 2.2 Excitation
-
-Striking the head at normalised radius `rho_s` sets each mode's initial
-amplitude proportionally to its own displacement at that point:
-
-```
-a_nm ~ |J_n(j_nm rho_s)| * ratio_nm^(-(0.35 + 0.9 * damping))
-```
-
-The consequences are musically correct and are asserted in the tests:
-
-- A **centre strike** (`rho_s = 0`) excites only `n = 0` modes, because
-  `J_n(0) = 0` for `n > 0`. The head sounds like a pure deep boom.
-- A **strike near the rim** excites the angular modes strongly, giving the
-  brighter, more complex tone a real drum produces when struck off-centre.
-- Amplitudes are normalised so the summed displacement at the instant of impact
-  equals the note velocity, which makes velocity scaling predictable.
-
-Because `cos(n(phi - phi_0))` only rotates the pattern, the strike **azimuth**
-does not affect the sound at all. It is still tracked, because the renderer must
-draw the lobes where the strike actually happened. Each successive strike
-advances the azimuth by the golden angle so repeated hits do not produce
-identical-looking patterns.
-
-#### 2.3 Synthesis
-
-Each mode is an exponentially decaying complex phasor, advanced by one complex
-multiply per sample:
-
-```
-z <- r_nm * (cos w + i sin w) * z        (r_nm = per-sample magnitude decay)
-output += Re(z)
-```
-
-This is the standard coupled-form resonator. It is chosen over a biquad because
-the decay and the rotation are independent, so retuning does not perturb the
-envelope, and because it cannot go unstable for `r < 1`.
-
-Decay times follow `T60_nm = decay * ratio_nm^(-2 * damping)`. At
-`damping = 0` every partial rings equally long (an ideal membrane); at
-`damping = 1` the third partial is about eight times shorter, which is close to
-a real skin head.
-
-Additions on top of the modal body:
-
-- **Beater transient**: a short lowpassed-noise burst whose level is set by the
-  `Beater` parameter. 30 ms T60, sample-rate independent.
-- **Attack pitch bend**: the whole bank starts `Pitch Drop` semitones sharp and
-  relaxes to the tuned pitch over roughly 45 ms, one-pole smoothed. This is what
-  makes a timpani stroke sound struck rather than switched on. The bend is
-  applied to the rotation rate only, so the phase is continuous and there is no
-  click.
-- **DC blocker**: one-pole highpass at ~0.995 coefficient, because the modal sum
-  has a small DC component at onset.
-- **Choke**: a 12 ms fade of the whole bank, applied multiplicatively so the
-  phasors are untouched and a re-strike after a choke is clean.
-
-#### 2.4 Numerics
-
-`J_n` is evaluated by three regimes, chosen because a single series does not
-work across the range:
-
-| region | method | why |
-|---|---|---|
-| `x < 12` | power series | almost no cancellation, converges fast |
-| `x >= 12`, `n <= 1` | Hankel asymptotic, terms until smallest | accurate to ~1e-15 |
-| `x >= n` (above turning point) | upward recurrence from accurate J0/J1 | the series loses ~10 digits here |
-| `x < n` (below turning point) | power series | J_n is exponentially small; no cancellation |
-
-The series alone loses ten digits at `J_8(29.5)`; the recurrence is stable
-exactly where the series is not. Verified against Abramowitz & Stegun reference
-values to better than 1e-11.
-
-Zeros are found by scanning outward for a sign change and bisecting. The scan
-step (0.02) is far below the oscillation period (~2*pi) so no root can be
-skipped, and the search starts from McMahon's asymptotic estimate so high orders
-do not scan from the origin. Sign changes are detected by comparing **sign
-bits**, not by testing `fa*fb < 0`: for order 8 near the origin `J_n ~ 1e-13`,
-and the product of two such values underflows to `+0`, which silently defeats
-the classic test. This was a real bug during development.
-
----
-
-### 3. Architecture
-
-```
-                    +---------------------------+
-                    |        CLAP host          |
-                    +------------+--------------+
-                                 | clap_entry
-                    +------------v--------------+
-                    |  src/plugin/plugin.cpp    |   only TU that includes clap.h
-                    |  factory, ports, params,  |
-                    |  state, gui, timer        |
-                    +------+-------------+------+
-                           |             |
-             audio thread  |             | main thread (host timer, ~60 Hz)
-                           |             |
-        +------------------v--+      +---v---------------------+
-        |   core::Synth       |      |   gui::Gui              |
-        |   24 phasor modes   |      |   window + frame loop   |
-        |   no alloc, no lock |      |                         |
-        +----------+----------+      +---+---------------+-----+
-                   |                     |               |
-                   | seqlock snapshot    |               |
-                   +-------------------->|               |
-                                         |               |
-                          +--------------v---+   +-------v---------+
-                          | MembraneRenderer |   |  UiLayout /     |
-                          | mesh + colormap  |   |  widgets, keys  |
-                          +------------------+   +-----------------+
-```
-
-#### 3.1 Layer rules
-
-- `src/core/` — pure computation. No OS, no GL, no CLAP, no allocation in
-  realtime paths, no logging from realtime paths. Fully unit tested.
-- `src/gui/` — raylib and Win32. Never includes `clap.h`.
-- `src/gui/font.{hpp,cpp}` — the only text entry point. It loads the embedded
-  JetBrains Mono faces and exposes `draw_text` / `measure_text`; the rest of the
-  GUI never calls `DrawText` or `MeasureText` directly.
-- `src/plugin/` — CLAP only. Never includes `raylib.h`.
-- `tools/` — harnesses that link the same objects the plugin uses.
-
-#### 3.2 The raylib / windows.h boundary
-
-`raylib.h` and `windows.h` **cannot coexist in one translation unit**. Both
-declare `Rectangle`, `CloseWindow` and `ShowCursor`, and raylib's `DrawText`
-collides with `DrawTextA`. This is not stylistic; the compiler rejects it.
-
-The boundary is enforced by `gui/platform.hpp`, which deals only in `void *` and
-plain integers. `gui/w32_host.cpp` is the **only** GUI file that includes
-`windows.h`; every other GUI file includes only `raylib.h`. Verified by the
-build, which would fail loudly if a header leaked across.
-
-#### 3.3 Threading
-
-| thread | owns | rules |
-|---|---|---|
-| audio | `Synth` modes and parameters | never allocates, locks or logs |
-| host main | `Gui`, all GL, window messages | reads snapshots, never touches the synth |
-| any | log sink | mutex-protected, never called from audio |
-
-Communication is one-way per direction and lock-free:
-
-- **GUI → audio**: parameter edits, note events, preset bundles, choke and
-  gesture begin/end go into one fixed-size SPSC ring (`Plugin::EventQueue`, 256
-  slots). The producer advances `head`, the consumer advances `tail`; neither can
-  erase the other's work. An earlier shared counter could lose an event pushed
-  while the audio thread was draining. A full queue drops the newest entry,
-  which is acceptable at control rate. The audio thread drains the ring at the
-  top of `process()` and is the only thread that writes the `Synth`.
-- **audio → GUI**: the display state (mode amplitudes, energy, strike azimuth) is
-  published through a **seqlock**. The writer bumps an atomic sequence number to
-  an odd value, writes the payload, then bumps it even; the reader retries if the
-  value changed. The audio thread never waits. If the reader exhausts its retry
-  budget it returns the last coherent frame rather than a blank one.
-- **plugin → host**: parameter changes made in the GUI are echoed to the host as
-  `CLAP_EVENT_PARAM_VALUE` (and gesture begin/end) on `process->out_events`,
-  instead of a parameter rescan per frame.
-
-The loaded-membrane solve never runs on the audio thread. When a loading
-parameter changes, the plugin asks the host for a main-thread callback and runs
-`Synth::solve_loading()` there (the standalone runs it from its UI loop). The
-solve publishes its ratio table under a seqlock; `process()` copies the table
-once per generation, which measured 0.006 ms against the 2.67 ms budget for 128
-frames. The audio thread also never logs or takes the Bessel-cache mutex.
-
-The first version of the seqlock wrote the payload *before* marking the sequence
-odd, which allows a reader to observe a half-updated frame. Fixed, and the
-reason is documented in `synth.cpp`.
-
-#### 3.4 One GUI per process
-
-raylib keeps window, GL context, font, shader and batch state in **file-scope
-statics**. Two instances with open editors would silently fight over them. The
-GUI therefore takes a process-wide mutex and the second instance to request an
-editor reports failure with one host log warning; its DSP keeps working. This is
-an accepted constraint of choosing raylib (see `docs/probes.md`).
-
----
-
-### 4. Parameters
-
-Twelve parameters, all automatable and modulatable.
-
-| id | symbol | range | default | display |
-|---|---|---|---|---|
-| 0 | `tune` | 30–400 Hz | 55 Hz | note name + Hz |
-| 1 | `decay` | 0.05–12 s | 2.20 s | seconds, log-mapped |
-| 2 | `damping` | 0–1 | 0.55 | percent |
-| 3 | `beater` | 0–1 | 0.45 | percent |
-| 4 | `pitch_drop` | 0–12 st | 2.0 st | semitones |
-| 5 | `strike_radius` | 0–1 | 0.32 | percent |
-| 6 | `stick_azimuth` | 0–360 deg | 125 deg | degrees |
-| 7 | `stick_height` | 0–1 | 0.55 | percent |
-| 8 | `stick_tilt` | 0–85 deg | 58 deg | degrees |
-| 9 | `load_radius` | 0–0.95 | 0 | percent |
-| 10 | `load_density` | 1–60 | 1 | ratio |
-| 11 | `gain` | -24–+12 dB | -3.0 dB | dB |
-| 12 | `wires` | 0–1 | 0 | percent |
-| 13 | `head2_pitch` | -24–+24 st | -12 st | semitones |
-| 14 | `coupling` | 0–1 | 0 | percent |
-| 15 | `kettle` | 0–1 | 0 | percent |
-| 16 | `body` | 0–1 | 0 | percent |
-| 17 | `stick2_level` | 0–1 | 0 | percent |
-| 18 | `stick2_radius` | 0–1 | 0.5 | percent |
-| 19 | `stick2_azimuth` | 0–360 deg | 45 deg | degrees |
-| 20 | `stick2_velocity` | 0–1 | 1 | percent |
-| 21 | `pressure` | 0–1 | 0 | percent |
-| 22 | `patch_offset` | 0–1 | 0 | percent |
-| 23 | `head2_load_radius` | 0–0.95 | 0 | percent |
-| 24 | `head2_load_density` | 1–60 | 1 | ratio |
-| 25 | `bowl` | 0.5–2 | 1 | ratio |
-
-`load_radius` and `load_density` are the syahi. They are the parameters that
-decide *which instrument* this is; everything else shapes the stroke.
-
-#### 4.1 Presets
-
-`core/presets.cpp` holds thirteen named instruments. The presets are physically
-motivated rather than sampled, and each carries a one-line note on what its
-loading does acoustically.
-
-| preset | family | loading | character |
-|---|---|---|---|
-| Tabla Dayan | Indian | 60x, r=0.375 | near 1:2:3:4, sharp pitched stroke |
-| Tabla Bayan | Indian | 22x, r=0.52 | deep, gliding, hand-modulated |
-| Mridangam | Indian | 40x, r=0.42 | heavy shell, long sustain |
-| Ghatam | Indian | 12x, r=0.22 | clay pot, bright and ringing |
-| Dholak | Indian | 18x, r=0.18 | loose slappy skin, mid pitch |
-| Dhol | Indian | 8x, r=0.10 | large barrel, boom and slap |
-| Kanjira | Indian | none | small frame drum, very short |
-| Thavil | Indian | 20x, r=0.28 | Tamil barrel drum, hard attack |
-| Timpani | Western | none | long soft boom |
-| Bass Drum | Western | none | deep and damped |
-| Snare Drum | Western | none | very short, bright |
-| Frame Drum | Folk | none | loose mid-pitch skin |
-| Two-Headed Drum | Folk | none | two coupled heads a fifth apart |
-
-A preset is a pure parameter bundle, so a user who drags any slider away from its
-preset values gets a custom instrument, and the selector then highlights the
-preset whose loading is closest.
-
-#### 4.2 Every mode comes from the Bessel solver
-
-This is a hard invariant, not an implementation detail. All 24 modes of every
-preset are eigenvalues of the membrane problem solved in `loading.cpp`: either the
-composite (loaded) problem or, for unloaded heads, the plain Bessel zeros, which the
-same solver returns as the `sigma = 1` limit. There is no sampled or hand-tuned
-partial table anywhere in the instrument.
-
-Two bugs violated this and are recorded because both were silent:
-
-- The solver's search bound was a fixed `k_max = 14.0`, but the 24 modes span `k`
-  from 2.40 to 18.98. Every loaded preset silently lost its top modes. The bound is
-  now derived from the requested orders.
-- The missing modes were then filled with *unloaded* Bessel ratios, which are
-  smaller than the solver's, so the mode list came out of frequency order. The
-  synth now refuses to mix sources: if the solver returns fewer than `kModeCount`
-  modes it keeps the previous table and logs a warning, rather than shipping a
-  scrambled instrument.
-
-`test_presets` asserts, for every preset, that the mode set is complete, that the
-ratios ascend, and that every loaded preset differs from the unloaded set.
-
----
-
-### 5. Rendering
-
-#### 5.0 Typography
-
-raylib draws with a built-in pixel font and offers no `SetFontDefault()`, so
-`DrawText` / `MeasureText` cannot be aimed at a custom face. Every text call in
-the GUI therefore goes through `gui/font.hpp`:
-
-- `draw_text()` and `measure_text()` wrap `DrawTextEx` / `MeasureTextEx`, so
-  layout and drawing always use the same metrics.
-- The Regular and Bold faces of **JetBrains Mono** (SIL OFL 1.1) are compiled
-  into the binary. `tools/embed_font.cmake` turns the vendored TTFs into C++
-  byte arrays at build time, and `font_load()` hands them to
-  `LoadFontFromMemory()`. No font file is shipped beside the plugin, which keeps
-  the import table limited to Windows system DLLs.
-- The atlas is rasterised at 48 px with bilinear filtering and drawn between 9
-  and 18 px. A monospaced face removes the default font's proportional
-  surprises; the measured width is used everywhere a label is centred.
-- `font_load()` runs after `InitWindow()`; `font_unload()` runs before
-  `CloseWindow()`, while the GL context is current. This is the same rule the
-  membrane renderer and prop shader follow. If loading fails, the wrappers fall
-  back to raylib's default font rather than leaving the UI blank.
-
-#### 5.1 Surface
-
-A 65 x 33 vertex grid over `(rho, phi)` is evaluated per frame from the mode
-amplitudes:
-
-- **height**: `sum a_nm * J_n(j_nm rho) * cos(n(phi - phi_strike))`, normalised
-  by the snapshot energy so a hard hit does not overflow the frame.
-- **normals**: central differences of the height field in cylindrical
-  coordinates, flipped to always point up.
-- **colours**: a diverging map — deep blue (down) → cyan → white (rest) →
-  pink-light → pink (up) — scaled by the frame's peak height so both lobes are
-  always visible.
-- **wireframe**: every 3rd radial ring and every 8th angular line in near-black,
-  lifted 0.015 units to avoid z-fighting. The rim is drawn unconditionally,
-  because 32 rings is not a multiple of 3 and the stepped loop would leave the
-  disc's outer edge unframed.
-- **axes**: a MATLAB-style open box with tick marks, matching the reference
-  image's `-10 / 0 / 10` framing.
-
-The 3D pass renders into an offscreen `RenderTexture` sized to the plot
-rectangle, then composites it. Sampling that target with a point filter avoids
-the white halo bilinear edge sampling produced.
-
-#### 5.2 Idle vs live
-
-The head is drawn **flat at rest**. When it is silent there is no displacement to
-show, so the surface collapses to a plane rather than displaying any decorative
-pattern. `DisplayBlend` fades the live relief in and out over ~180 ms, with a
-hysteresis band (0.004–0.02 energy), so a note decaying out settles to flat
-instead of cutting abruptly.
-
-#### 5.2a The beater
-
-A mallet is drawn at the strike point, so the impact is visible. Its placement is
-derived from the same `(radius, azimuth)` the synth uses, which guarantees the
-drawing cannot drift from the sound. Four parameters drive it:
-
-| parameter | effect |
-|---|---|
-| `Strike` | radius of the contact point, 0 = centre, 1 = rim |
-| `Stick Angle` | azimuth around the head in degrees |
-| `Stick Height` | 0 = tip resting on the skin, 1 = raised (lifts by 2.4 units) |
-| `Stick Tilt` | lean away from vertical, 0–85 degrees, default 58 |
-
-The lean is applied **tangentially** — across the head rather than along the
-radius — because a radial lean at the default azimuth points almost straight down
-the camera axis and renders as a vertical stick however far the slider is pushed.
-Leaning across the head puts the angle in the screen plane and also matches how a
-mallet is actually held.
-
-`Stick Height` and `Stick Tilt` are presentation-only and are asserted by the
-tests to leave the audio bit-identical. `Stick Angle` reaches the audio path only
-as the pattern's rotation, so it changes which lobes appear and not the sound;
-the tests assert that it leaves every mode amplitude and the energy unchanged.
-
-The stick jabs downward on impact: the renderer watches the snapshot's strike
-counter and decays a 120 ms pulse, which is why the stick appears to hit rather
-than teleport.
-
-#### 5.2b Tabs
-
-The view area has two tabs, and the control panel and piano stay visible on both,
-so the instrument is playable from either.
-
-- **Membrane** — the 3D surface, camera controls, beater.
-- **Bessel** — the head's live radial mode shapes.
-
-The Bessel tab plots the head's live mode shapes in **two panels**, because a
-membrane mode is a function of two coordinates and one panel could only show half
-of it.
-
-**Left: radial profile.** Every mode `J_n(k rho)` across normalised radius
-`rho = r/R`. This is where the zeros are visible, and a curve's zero is a nodal
-circle — which is exactly a mode frequency.
-
-Two controls make this readable, and both exist because of a measured problem:
-
-1. **Height and level are separate questions.** Scaling height by amplitude made
-   the panel nearly useless: on Tabla Dayan, 18 of the 24 curves sat under 15% of
-   the tallest, so they were visually flat on the axis and the tab appeared to show
-   only a handful of curves. Height now shows the *shape* (every audible mode draws
-   at full height by default) while **opacity** encodes the level. A "real level"
-   toggle restores amplitude-proportional height for anyone who wants to read
-   loudness off the plot instead.
-2. **Colour groups by angular order `n`**, so the six families are distinguishable
-   even when 20+ curves are on screen at once.
-
-**Right: top-down surface.** The same modes summed with their angular parts,
-`cos(n (phi - strike_phi))`, drawn as a filled disc. This is the shape actually
-sounding, and it is where nodal diameters become visible — something the radial
-profiles structurally cannot show, since they drop `phi` entirely. Four modes of
-the same `n` family drew as four similar squiggles before this panel existed.
-
-The disc is a **contour map, not a gradient**. A smooth gradient was tried first and
-was reported, correctly, as "just colourful" — you could not tell where one lobe
-ended. The field is now quantised into 11 bands with the band boundaries drawn as
-outlines, and the zero set drawn as solid black. Those black lines *are* the nodal
-circles and diameters, so the lobe count is countable at a glance. A colour key sits
-on the left.
-
-Two honest caveats about the right panel:
-
-1. **In "all modes" it usually looks like a plain dome, and that is correct.** Right
-   after a strike the axially symmetric fundamental genuinely dominates, measured
-   at roughly twice the strongest angular mode, so the real surface *is* nearly a
-   dome. Drawing something more interesting would be a lie.
-2. **The toggle isolates the strongest mode**, showing it alone at full height and
-   naming it with its nodal diameters. A dome communicates nothing about mode
-   structure; isolating one mode makes the counts visible.
-
-**Sign stability.** Both panels take the mode's *sign* from `Snapshot::phase_sign`,
-which is fixed at the strike from the signed excitation `J_n(j_nm rho_s)`. They must
-not derive a sign from `amplitude[]`: that is the rotating displacement, so its sign
-flips once per cycle and the disc visibly strobes between polarity states — reported
-as "constantly changing colours". `test_presets` asserts both that `phase_sign` is
-stable for the life of a note and that `amplitude`'s sign does flip, so the reason
-the field exists cannot be quietly removed.
-
-**Signed excitation is also a physics fix, not only a display one.** The synth
-previously took `fabs()` of the excitation, which made every mode start in phase.
-Adjacent radial modes genuinely start in antiphase where the strike point sits
-between two of their zeros, and discarding that sign collapses the modal sum into a
-featureless dome. Measured on a rim strike, the signs now come out mixed (+14/−9)
-rather than uniformly positive.
-
-Four details matter for the tab to be legible and honest:
-
-1. **Magnitude comes from the envelope, not the displacement.** The snapshot's
-   `amplitude[]` is real-valued displacement, which crosses zero at the mode
-   frequency; drawing it made every curve shimmer at audio rate, and summing it
-   made the disc flicker to nothing between frames. `envelope[]` is the phasor
-   magnitude, which decays smoothly. Only the *sign* is taken from the
-   displacement, so a mode can still draw inverted.
-2. **The divisor is a constant, not the frame peak.** Normalising by the loudest
-   mode in the frame made the plot scale-invariant: every curve held its height
-   for the whole note and the tab looked frozen. A fixed reference
-   (`kDisplayReference`) means the decay is visible.
-3. **Ghost curves** show the unit shape of the brightest families at low alpha, so
-   the live curve is visibly a scaled version of something.
-
-Camera input is suppressed on this tab (dragging a chart should not orbit
-anything), and the tab needs no render target.
-
-Tab selection is exposed to the standalone as `--tab 0|1` so both views can be
-captured headlessly.
-
-#### 5.2c Prop lighting
-
-raylib's built-in material shader is **unlit**: it copies the vertex colour
-straight to `fragColor`. Every `DrawSphereEx` and `DrawCylinderEx` therefore
-renders as a flat silhouette, which made the mallet look like a paper cutout.
-Stacking offset primitives does not help either — the depth test hides every shell
-inside the first.
-
-`gui/prop_shader.cpp` is a small Blinn-Phong shader used only for solid props.
-raylib's generated primitives already supply normals, so this costs one shader and
-no geometry changes.
-
-#### 5.3 Interaction
-
-| input | action |
-|---|---|
-| left-drag on plot | orbit (yaw / pitch), membrane tab only |
-| shift + left-drag | pan |
-| wheel over plot | zoom 0.35–4x |
-| "reset view" | restore default camera |
-| click a tab | switch between Membrane and Bessel |
-| click / drag on piano | play notes, glissando between keys |
-| `A W S E D F T G Y H U J K` | play a chromatic octave and a half |
-| `O L P` | continue upward |
-| `Z` / `X` | transpose the computer keyboard down / up an octave |
-| `space` | choke the head |
-
-Dragging on the plot never triggers a strike; the plot and the piano are
-separate hit-test regions, and the tests assert that the piano's black keys
-shadow the white keys beneath them.
-
----
-
-### 6. CLAP surface
-
-| extension | implementation |
-|---|---|
-| `clap.audio-ports` | 0 inputs, 1 stereo output |
-| `clap.note-ports` | 1 input, CLAP / MIDI / MIDI-MPE dialects |
-| `clap.params` | 12 params, value↔text, flush |
-| `clap.state` | versioned blob, magic + count + 12 doubles |
-| `clap.latency` | 0 |
-| `clap.gui` | Win32, embedded and floating, resizable |
-| `clap.timer-support` | 16 ms timer drives one frame per callback |
-
-The DLL exports exactly one symbol, `clap_entry`, and imports **only Windows
-system DLLs** — no `glfw3.dll`, no `libstdc++-6.dll`, no `libwinpthread-1.dll`.
-This is asserted by inspecting the import table.
-
-`clap_entry` must be declared `extern`: a namespace-scope `const` object has
-internal linkage in C++ by default, which `dllexport` rejects.
-
----
-
-### 7. Tests
-
-Nine suites, all passing, run by `ctest`.
-
-| suite | covers |
-|---|---|
-| `bessel` | J_n against reference values; 25 reference zeros to 1e-9; roots are roots (scaled by local slope); monotonicity in m |
-| `loading` | the unloaded limit reduces EXACTLY to the Bessel zeros; loading only lowers pitch; monotone in density and patch size; tabla-like loading is measurably more harmonic; continuity across a density sweep; 40 random loading points are complete, finite and strictly ascending; degenerate inputs |
-| `presets` | table integrity and unique names; every value inside its parameter range; tabla measurably more harmonic than timpani; applying a preset moves every mirrored value; unknown preset rejected; different presets render different audio; every preset renders finite, audible, bounded audio |
-| `membrane` | partial ratios 1.593 / 2.135; rim vanishes; basis normalised to peak 1; centre strike excites no angular mode; fundamental axisymmetric; n=2 is pi-periodic |
-| `synth` | 10 s stability at 4 tunings; silence before a strike; exact tuning at 4 sample rates (all within 0.00 cents); decay; choke; velocity scaling; strike position; stick angle drives the snapshot but not the sound; stick height/tilt leave audio bit-identical; snapshot monotonicity; per-preset 24-band spectral baseline; a steady 128-frame block and a loading-change block within the real 2.67 ms budget, with the solve timed off-thread |
-| `params` | table integrity; normalised round-trip; clamping; text formatting; note naming; cents; MIDI |
-| `ui` | band stacking; tab strip layout and hit tests; slot hit tests; piano tiling; black keys shadow white; chromatic key mapping |
-| `display` | blend targets; hysteresis; no single-frame snap; degenerate input |
-| `plot2d` | family colours; mode-shape sampling agrees with core `J_n`; rim vanishes; gain scales linearly; ghost equals unit shape; display gain is envelope-based, sign-correct, decay-visible and clamped; a real strike produces several visible curves and they flatten after decay |
-
-Tuning accuracy is measured two independent ways: a Goertzel scan near the
-expected frequency (reported in cents) and the partial-ratio table.
-
-Two real bugs were found and fixed by these tests rather than by inspection:
-the choke ramped the wrong way, and snapshot "energy" tracked oscillating
-displacement instead of the phasor envelope (so it was not monotonic).
-
-A third was found while building the Bessel tab: the zero finder reported the
-trivial `J_n(0) = 0` at the origin as a mode frequency, because that point tests
-as a sign change against a zero neighbour. The origin is now excluded explicitly.
-
-Four more were caught while making the tab live, all of which had produced
-silently wrong output:
-
-- The Bessel tab normalised by the frame's peak, which made the plot
-  scale-invariant: the entire note's decay was invisible and two screenshots at
-  different frame counts came out byte-identical. Fixed with a constant reference.
-- The tab animated from `amplitude[]`, which is real-valued displacement and
-  therefore crosses zero at the mode frequency, so curves shimmered instead of
-  breathing. `Snapshot` now also carries `envelope[]`, the phasor magnitude.
-- `PropShader` and `MembraneRenderer` unloaded GL objects from their destructors,
-  after `CloseWindow()`. That is a use-after-free on a dead context and crashed
-  with heap corruption on every exit. Teardown moved to explicit
-  `release_gpu()` / `destroy()` calls made while the context is current.
-- `UnloadMaterial` was called on materials from `LoadMaterialDefault`, whose
-  texture is raylib's shared default white texture. Unloading it freed memory
-  still in use by every other material. Only the CPU-side struct is deleted now.
-
-A sixth, and the most embarrassing, was caught while making the mallet more
-horizontal: `Gui::stick_placement()` assigned the **normalised** parameter value
-(0..1) directly into fields measured in degrees (0..360 and 0..85). The slider
-moved, the label updated, and the geometry never changed, because a "tilt" of
-0.58 degrees is visually identical to zero. Every field now goes through
-`param_from_normalised`, and `test_ui` pins the mapping plus the requirement that
-the default tilt is a visibly angled value.
-
----
-
-### 8. Tools
-
-| tool | purpose |
-|---|---|
-| `bassel_standalone` | the full instrument in its own window with real audio; also `--shot` for screenshots |
-| `bassel_host` | headless CLAP loader: enumerates, activates, strikes, renders, checks NaN/peak, round-trips state, rejects truncated state |
-| `render_wav` | offline render of one note to 16-bit WAV, with peak/RMS report |
-
----
-
-### 9. Known constraints
-
-1. **One GUI per process**, for the raylib reason in §3.4.
-2. **Windows x64 only.** The window backend is Win32 and the build uses
-   MinGW-w64. The core and the synth are portable C++20 and would run unchanged.
-3. **No emulated GL**: raylib 5.5 needs OpenGL 3.3. The GUI reports a clear
-   error and gives up rather than falling back to software.
-4. **Embedded GUI resize** is honoured through `adjust_size`/`set_size`; a host
-   that ignores resize hints will show the layout at the default 980x700.
-5. `set_parent` is only accepted for `CLAP_WINDOW_API_WIN32`.
-
----
-
-### 10. Build
-
-See `README.md`. The build encodes three non-obvious workarounds, the first two
-explained in `docs/probes.md`:
-
-1. **GLFW IAT shim** — the MSYS2 `libraylib.a` was compiled against GLFW's
-   *import* library, so all 73 GLFW calls go through `__imp_glfw*` IAT slots.
-   Linking static GLFW cannot satisfy them, and linking the import library makes
-   `glfw3.dll` a hard runtime dependency. `src/platform/glfw_iat_shim.cpp` is
-   generated by `tools/gen_glfw_shim.ps1` and defines those slots as pointers to
-   the static functions.
-2. **Rescan link group** — the static archives reference each other circularly.
-   Without `$<LINK_GROUP:RESCAN,...>` the link fails, and MinGW's UCRT
-   `collect2` reports only `ld returned 5 exit status`, losing the actual
-   undefined-symbol list.
-3. **Embedded font data** — CMake runs `tools/embed_font.cmake` at build time to
-   turn `third_party/fonts/JetBrainsMono-{Regular,Bold}.ttf` into byte arrays in
-   `build/generated/`. `gui/font.cpp` loads them with `LoadFontFromMemory()`, so
-   the plugin needs no font file at runtime. The generated translation units are
-   build artefacts and are never committed.
-
----
-
-### 11. Literate source (goweb)
-
-`bassel.md` is the source of truth. It is a
-[goweb](https://github.com/xyzzyapps/goweb) program: prose plus named chunks with
-`file:` attributes. `goweb tangle bassel.md` writes the C++ tree. The tangled
-files are committed, so a clean checkout builds with CMake alone; goweb is a
-local editing tool and is not vendored or committed.
-
-Workflow:
-
-- Build goweb into `tools/goweb.exe`; the README shows the commands.
-- Edit `bassel.md`.
-- Run `tools/goweb.exe tangle bassel.md` to rewrite the tree.
-- Run `git diff` to review the edit's effect on both the document and the
-  generated sources. Tangle is idempotent: running it again with no edits must
-  leave that diff unchanged, which is the drift check.
-- Run `tools/goweb.exe render bassel.md -o docs/bassel.html` to publish the
-  readable document.
-
-Three constraints follow from the chunk syntax and are not style choices:
-
-1. **LF, one trailing newline.** goweb normalises line endings and appends a
-   newline to every output, so the tree must use LF and exactly one final
-   newline. `.gitattributes` enforces this for the tangled paths.
-2. **No literal double-angle token in chunk bodies.** goweb's reference scanner
-   pairs any double-less-than with the next double-greater-than, even across
-   lines. `synth.cpp` therefore writes the xorshift's shifts as multiply/divide
-   by powers of two, which is bit-identical for `uint32_t`.
-3. **Chunk names are labels, not module names.** `reverse` names each chunk after
-   its basename and suffixes duplicates (`bessel`, `bessel-2`); the `file:`
-   attribute is what selects the output path.
-
----
-
-### Future work
-
-Deliberately not done yet, listed so it is not mistaken for finished:
-
-- **Two sticks on one membrane.** The longer-term goal is two beaters playing the
-  same head at different points simultaneously, which is how tabla and mridangam
-  are actually played. The head is shared — only the stick position, angle and
-  height would be per-stick. Not started.
-- **Eccentric loading** (`load_offset`): the bayan's syahi is off-centre, which is
-  what lets the player press the bare side and glide the pitch. The solver already
-  handles the concentric case; this needs the asymmetric boundary condition.
-- **Palm pressure / pitch glide** as a real-time modulation rather than the
-  current fixed `Pitch Drop`.
-- **Kettle air coupling**, which is how a timpani gets its harmonic partials. The
-  current timpani preset approximates the character with decay and damping.
-- macOS and Linux GUI backends.
-- Per-mode meters in the editor.
-
 ## Build system
 
 <<CMakeLists>>= file: CMakeLists.txt
@@ -1316,6 +557,15 @@ Mathematics: M06 is the eigenvalue problem and the Bessel equation, M04 is the
 slot (derivative) notation, M11 is numerical integration and its error, and C1
 checks the resulting pitches. RESEARCH.md lists the composite-membrane sources.
 
+The public helpers share the same machinery. `loaded_radial_shape` returns one
+mode's normalised shape (`J_n` inside, integrated outside). `LoadedShapes`
+builds the whole sounding set once per loading so a display can evaluate many
+points cheaply. `eccentric_partial_ratios` handles a patch whose centre is
+offset from the head's by a Galerkin projection: stiffness is diagonal in the
+Bessel basis and the mass matrix comes from the density profile, solved by
+Cholesky reduction and Jacobi rotations. Patch offset zero must reproduce the
+analytic solver - that agreement is the correctness proof.
+
 <<loading>>= file: src/core/loading.cpp
 #include "core/loading.hpp"
 
@@ -1457,8 +707,6 @@ int solve_loaded_modes(int n, const Loading &loading, int count, double k_max, L
     for (double k = k_prev + kStep; k <= k_max && found < count; k += kStep) {
         const double f = rim_value(n, k, sigma, b);
         if (std::isfinite(f_prev) && std::isfinite(f) && ((f_prev < 0.0) != (f < 0.0))) {
-            // One sign change can hide an even number of roots inside the step.
-            // Peel roots off the bracket until its ends agree in sign again.
             double lo = k_prev;
             double hi = k;
             for (int guard = 0; guard < 8 && found < count; ++guard) {
@@ -1511,7 +759,6 @@ double loaded_radial_shape(const Loading &loading, int n, int m, double rho)
     if (b > 1.0) b = 1.0;
     const bool unloaded = !(sigma > 1.0) || !(b > 1e-6);
 
-    // Loading only lowers a mode's k, so the unloaded zero is a safe bound.
     const double k_max = bessel_zero(n, m) * 1.10;
     LoadedMode found[24];
     const int count = solve_loaded_modes(n, loading, m, k_max, found);
@@ -1526,8 +773,6 @@ double loaded_radial_shape(const Loading &loading, int n, int m, double rho)
                                 k_in * bessel_j_prime(n, k_in * b));
     };
 
-    // Normalise to peak 1, on the same grid membrane.cpp uses, so the unloaded
-    // limit matches radial_shape exactly.
     double peak = 0.0;
     for (int i = 0; i <= 200; ++i) {
         const double x = static_cast<double>(i) / 200.0;
@@ -1610,10 +855,6 @@ int eccentric_partial_ratios(const Loading &loading, double *out, int count)
 {
     if (!out || count < 1) return 0;
 
-    // Basis generated directly from Bessel zeros: a wider set than the mode
-    // table, because truncation is the accuracy limit of the projection. No
-    // normalisation is needed: generalized eigenvalues are invariant under a
-    // diagonal rescaling of the basis.
     constexpr int kBn = 7;
     constexpr int kBm = 5;
     constexpr int nb = kBn * kBm;
@@ -1808,9 +1049,6 @@ namespace bassel::core {
 struct Loading {
     double density_ratio = 1.0;
     double load_radius = 0.0;
-    // Distance of the patch centre from the head centre. Zero is the
-    // separable case the analytic solver handles; non-zero needs the Galerkin
-    // projection in eccentric_partial_ratios().
     double load_offset = 0.0;
 };
 
@@ -1825,17 +1063,12 @@ int solve_loaded_modes(int n, const Loading &loading, int count, double k_max, L
 
 double loaded_fundamental_ratio(const Loading &loading);
 
-// Radial shape of the loaded (n, m) mode at rho in [0,1], normalised to peak 1:
-// J_n inside the patch, Bessel's equation integrated outward beyond it. Meant
-// for display setup, not per-pixel use, since it solves for the root each call.
 double loaded_radial_shape(const Loading &loading, int n, int m, double rho);
 
 void loaded_partial_ratios(const Loading &loading, int max_n, int max_m, double *out,
                            int *out_count, int *out_n = nullptr, int *out_m = nullptr,
                            double *out_k = nullptr);
 
-// Precomputed radial shapes for one loading, so a display can evaluate many
-// points without re-solving. Build once per loading change.
 inline constexpr int kMaxLoadedShapes = 24;
 struct LoadedShapes {
     Loading loading{};
@@ -1845,19 +1078,11 @@ struct LoadedShapes {
     double k[kMaxLoadedShapes] = {};
     double norm[kMaxLoadedShapes] = {};
 
-    // Normalised shape of `mode` at rho in [0,1]; 0 if the table is empty.
     double at(int mode, double rho) const;
 };
 
-// Fills `out` with the sounding mode set for this loading. Returns false if the
-// solver could not produce a full set.
 bool build_loaded_shapes(const Loading &loading, int max_n, int max_m, LoadedShapes &out);
 
-// Solves a head whose patch may be off-centre, by Galerkin projection on the
-// 24 unloaded modes: K v = lambda M v with a diagonal K and a mass matrix from
-// the density profile. Writes `count` partial ratios (fundamental = 1) and
-// returns how many were written. At zero offset this must agree with the
-// analytic concentric solver; that agreement is the correctness proof.
 int eccentric_partial_ratios(const Loading &loading, double *out, int count);
 
 }
@@ -2190,9 +1415,6 @@ struct Mode {
     double bessel_zero;
 };
 
-// The table holds the lowest kModeCount modes. Candidates are generated on this
-// wider (n, m) grid because the lowest 24 are not a rectangle in (n, m): the set
-// reaches (6,1) and (1,5) while excluding e.g. (5,4).
 inline constexpr int kMaxN = 6;
 inline constexpr int kMaxM = 5;
 inline constexpr int kModeCount = 24;
@@ -2437,7 +1659,7 @@ enum class ParamId : std::uint32_t {
     PatchOffset,
     Head2LoadRadius,
     Head2LoadDensity,
-    Bowl,          // scales the kettle Helmholtz resonance frequency
+    Bowl,
     Count
 };
 
@@ -2503,15 +1725,15 @@ namespace {
 const Preset kPresets[] = {
     {"Tabla Dayan", "Indian",
      "concentric syahi, partials near 1:2:3:4, sharp pitched stroke",
-     146.8, 1.20, 0.62, 0.62, 1.5, 0.30, 0.375, 60.0, -4.0, 0.0, 0.0},
+     146.8, 1.20, 0.62, 0.62, 1.5, 0.30, 0.375, 60.0, -4.0, 0.0, 0.0, 0.0, -12.0, 0.15},
 
     {"Tabla Bayan", "Indian",
      "bass drum of the pair, eccentric-weighted, deep and gliding",
-     73.4, 2.60, 0.45, 0.40, 5.0, 0.42, 0.52, 22.0, -3.0, 0.0, 0.0},
+     73.4, 2.60, 0.45, 0.40, 5.0, 0.42, 0.52, 22.0, -3.0, 0.0, 0.0, 0.0, -12.0, 0.20},
 
     {"Mridangam", "Indian",
      "heavy shell, long sustain, concentric loading, round tone",
-     130.8, 3.20, 0.38, 0.52, 2.0, 0.34, 0.42, 40.0, -4.0, 0.25, 0.0},
+     130.8, 3.20, 0.38, 0.52, 2.0, 0.34, 0.42, 40.0, -4.0, 0.25, 0.0, 0.0, -12.0, 0.30},
 
     {"Ghatam", "Indian",
      "clay pot, bright and ringing, short pitched body",
@@ -2519,39 +1741,39 @@ const Preset kPresets[] = {
 
     {"Dholak", "Indian",
      "loose slappy skin, little loading, mid pitch",
-     110.0, 0.90, 0.70, 0.72, 2.5, 0.38, 0.18, 18.0, -4.0, 0.20, 0.0},
+     123.0, 0.65, 0.70, 0.72, 2.5, 0.38, 0.18, 18.0, -4.0, 0.20, 0.0, 0.0, -12.0, 0.25},
 
     {"Dhol", "Indian",
      "large barrel drum, minimal loading, boom and slap",
-     65.4, 1.40, 0.72, 0.80, 3.5, 0.45, 0.10, 8.0, -2.0, 0.10, 0.0},
+     55.0, 1.90, 0.72, 0.80, 3.5, 0.45, 0.10, 8.0, -2.0, 0.10, 0.0, 0.0, -12.0, 0.35},
 
     {"Kanjira", "Indian",
      "small frame drum, very short and bright",
-     261.6, 0.45, 0.80, 0.85, 1.0, 0.40, 0.0, 1.0, -6.0, 0.35, 0.0},
+     261.6, 0.45, 0.80, 0.85, 1.0, 0.40, 0.0, 1.0, -6.0, 0.35, 0.0, 0.0, -12.0, 0.20},
 
     {"Thavil", "Indian",
      "Tamil barrel drum, hard stick attack, moderate loading",
-     98.0, 1.10, 0.68, 0.78, 2.0, 0.40, 0.28, 20.0, -3.0, 0.0, 0.0},
+     82.0, 0.75, 0.68, 0.95, 2.0, 0.45, 0.28, 20.0, -3.0, 0.0, 0.0, 0.0, -12.0, 0.30},
 
     {"Timpani", "Western",
      "no loading, coupled kettle, long soft boom",
-     73.4, 4.50, 0.30, 0.22, 1.5, 0.30, 0.0, 1.0, -2.0, 0.0, 0.55},
+     73.4, 4.50, 0.30, 0.22, 1.5, 0.30, 0.0, 1.0, -2.0, 0.0, 0.55, 0.0, -12.0, 0.40},
 
     {"Bass Drum", "Western",
      "unloaded, deep and damped",
-     43.7, 1.80, 0.60, 0.55, 3.0, 0.35, 0.0, 1.0, -2.0, 0.0, 0.20},
+     43.7, 1.80, 0.60, 0.55, 3.0, 0.35, 0.0, 1.0, -2.0, 0.0, 0.20, 0.0, -12.0, 0.45},
 
     {"Snare Drum", "Western",
      "very short, bright, wire-like noise",
-     196.0, 0.28, 0.88, 0.95, 0.5, 0.45, 0.0, 1.0, -6.0, 0.9, 0.0},
+     196.0, 0.28, 0.88, 0.95, 0.5, 0.45, 0.0, 1.0, -6.0, 0.9, 0.0, 0.0, -12.0, 0.35},
 
     {"Frame Drum", "Folk",
      "unloaded, loose mid-pitch skin",
-     98.0, 1.20, 0.66, 0.60, 2.0, 0.36, 0.0, 1.0, -4.0, 0.0, 0.0},
+     130.0, 2.20, 0.45, 0.60, 2.0, 0.30, 0.0, 1.0, -4.0, 0.0, 0.0, 0.0, -12.0, 0.40},
 
     {"Two-Headed Drum", "Folk",
      "two coupled heads a fifth apart, long beating decay",
-     98.0, 3.20, 0.45, 0.45, 1.5, 0.35, 0.0, 1.0, -3.0, 0.15, 0.0, 0.55, -7.0},
+     110.0, 3.20, 0.45, 0.45, 1.5, 0.35, 0.0, 1.0, -3.0, 0.15, 0.0, 0.55, -7.0, 0.40},
 };
 
 constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
@@ -2631,10 +1853,8 @@ struct Preset {
     double gain_db;
     double wires;
     double kettle;
-    // Second-head settings. Defaults keep every one-headed preset unchanged.
     double coupling = 0.0;
     double head2_pitch = -12.0;
-    // Vessel body amount, for pot-like drums.
     double body = 0.0;
 };
 
@@ -2678,8 +1898,13 @@ on the axially symmetric modes plus a two-way Helmholtz resonance; its stiffness
 is the spring strength times the resonance frequency squared, so the
 low-frequency limit matches the spring. Palm pressure is a global pitch bend that
 starts at full strength when the hand lands with the stroke and relaxes from
-there. The noise state persists across calls so a beater burst does not restart
-every block.
+there (a 0.4 s half-life, at most five percent). The kettle's resonator
+stiffness is its air-spring strength times the resonance frequency squared, so
+the low-frequency limit matches, and `Bowl` scales that frequency (a larger
+cavity is lower). Enclosed air between the heads adds a shared pressure
+stiffness on top of the lumped exchange. The beater noise is brighter for a rim
+strike or a hard stroke and its burst is shorter at higher velocity. The noise
+state persists across calls so a burst does not restart every block.
 
 Threading is not mathematics: the audio thread owns this state, and the GUI reads
 display state through a seqlock, documented in section 3 below.3. The seqlock's memory
@@ -2706,10 +1931,6 @@ constexpr double kTwoPi = 6.283185307179586476925;
 constexpr double kLn1000 = 6.9077552789821370521;
 constexpr int kSubBlock = 32;
 
-// Inextensional ring modes of a thin cylindrical shell (Rayleigh):
-// f_m proportional to m(m^2-1)/sqrt(m^2+1), for m = 2..7, scaled to sit just
-// above the head's fundamental. These are the pot's own partials, not a
-// membrane's.
 constexpr double kBodyRatio[kBodyN] = {1.34, 3.79, 7.28, 11.77, 17.26, 23.76};
 
 struct Rng {
@@ -2858,18 +2079,12 @@ void Synth::recalc_modes()
     const double w0 = kTwoPi * tuning_hz_;
     kettle_k_ = kettle * 0.2 * w0 * w0 / (vol_max * vol_max);
 
-    // The enclosed air between the heads: same volume weights, scaled by the
-    // Coupling parameter. It adds to the lumped exchange rather than replacing
-    // it, so the two mechanisms are explicit in the model.
     shell_k_ = params_[static_cast<int>(ParamId::Coupling)] * 0.2 * w0 * w0 /
                (vol_max * vol_max);
 
     kettle_amt_ = kettle;
-    // Bowl size sets the Helmholtz frequency: a larger cavity is lower.
     kettle_w_ = w0 * 1.5 * params_[static_cast<int>(ParamId::Bowl)];
     kettle_gamma_ = kTwoPi * 3.0;
-    // Chosen so the low-frequency limit of the resonator equals the air spring
-    // strength kettle_k_.
     kettle_K_ = kettle_k_ * kettle_w_ * kettle_w_;
 
     for (int i = 0; i < kBodyN; ++i) {
@@ -2914,8 +2129,6 @@ bool Synth::solve_loading()
     const auto solve_one = [&](const Loading &l, double *out_r, int *out_n, int *out_m) {
         int n = 0;
         if (l.load_offset > 1e-6) {
-            // Off-centre patch: the Galerkin projection. Identities come from
-            // the unloaded table by index, which is a display approximation.
             n = eccentric_partial_ratios(l, out_r, kCandidates);
             const ModeTable &t = mode_table();
             for (int i = 0; i < n; ++i) {
@@ -3094,7 +2307,6 @@ void Synth::strike(double velocity)
 
     beater_env_ = beater * velocity;
     beater_lp_ = 0.0;
-    // Shorter, brighter contact near the rim and at higher velocity.
     beater_lp_coeff_ = 0.20 + 0.30 * radius + 0.20 * velocity;
     beater_decay_ = t60_coeff(0.030 / (0.6 + velocity), sample_rate_);
 
@@ -3151,9 +2363,6 @@ void Synth::process(float *out, std::uint32_t frames)
         const double bend_smooth = 1.0 - std::pow(1.0 - bend_coeff_, static_cast<double>(chunk));
         bend_ += (1.0 - bend_) * bend_smooth;
 
-        // Palm pressure relaxes with a 0.4 s half-life and lowers the pitch by
-        // up to five percent. This is a global tension scale, not the local
-        // deformation of a real hand (LIMITATIONS.md 2.3).
         pressure_env_ *= std::pow(0.5, static_cast<double>(chunk) / (0.4 * sample_rate_));
         const double pitch_scale =
             1.0 - params_[static_cast<int>(ParamId::Pressure)] * 0.05 * pressure_env_;
@@ -3202,8 +2411,6 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += y1_[i] + y1b_[i];
             }
 
-            // Enclosed air between the heads: pressure from the net volume they
-            // displace, applied back as a symplectic velocity kick.
             if (shell_k_ > 0.0) {
                 double s1 = 0.0;
                 double s2 = 0.0;
@@ -3228,10 +2435,6 @@ void Synth::process(float *out, std::uint32_t frames)
                 mix += body_y1_[i] * 0.5;
             }
 
-            // Kettle Helmholtz resonator, two-way: the cavity pressure is
-            // driven by the volume the head displaces and pushes back on the
-            // same modes, so it can pull their partials. At low frequency this
-            // reduces to the air spring of strength kettle_k_.
             double kettle_out = 0.0;
             if (kettle_amt_ > 0.0) {
                 double volume = 0.0;
@@ -3424,8 +2627,6 @@ private:
     double ratios_[kModeN] = {};
     double ratios_b_[kModeN] = {};
     Mode shapes_[kModeN] = {};
-    // Identity of each sounding partial, from the solver. The loaded order can
-    // differ from the unloaded one, so excitation and display follow these.
     int loaded_n_[kModeN] = {};
     int loaded_m_[kModeN] = {};
 
@@ -3452,15 +2653,11 @@ private:
     double tuning_hz_ = 55.0;
     double bend_ = 1.0;
     double coupling_ = 0.0;
-    // Palm pressure: a decaying tension change after the strike. A global pitch
-    // scale, not a local 2D deformation (see LIMITATIONS.md 2.3).
     double pressure_env_ = 0.0;
 
     double kettle_k_ = 0.0;
     double kettle_K_ = 0.0;
     double kettle_vol_[kModeN] = {};
-    // Enclosed-air stiffness between the two heads: both push on one shared
-    // cavity pressure, which pushes both back.
     double shell_k_ = 0.0;
     double kettle_amt_ = 0.0;
     double kettle_w_ = 0.0;
@@ -3481,8 +2678,6 @@ private:
     double beater_env_ = 0.0;
     double beater_decay_ = 0.0;
     double beater_lp_ = 0.0;
-    // One-pole coefficient of the beater noise: brighter for a rim strike and a
-    // harder stroke, because the contact is shorter and sharper.
     double beater_lp_coeff_ = 0.35;
     std::uint32_t noise_state_ = 0x9E3779B9u;
 
@@ -3937,7 +3132,58 @@ void Gui::set_size(int width, int height)
 
 void Gui::layout()
 {
-    ui_.compute(static_cast<float>(width_), static_cast<float>(height_));
+    // Show only the controls the current instrument uses. The core performance
+    // controls are always visible; everything else appears when a preset gives
+    // it a non-default value, or when its parent control is on. A slot being
+    // dragged stays visible even if it reaches its default value.
+    const auto norm = [this](core::ParamId id) {
+        return cb_.param_get ? cb_.param_get(cb_.user, id) : 0.0;
+    };
+    bool visible[core::kParamCount];
+    for (int i = 0; i < core::kParamCount; ++i) {
+        const auto id = static_cast<core::ParamId>(i);
+        const core::ParamInfo *info = core::param_info(id);
+        const double def = info ? core::param_to_normalised(id, info->def) : 0.0;
+        bool show = false;
+        switch (id) {
+        case core::ParamId::Tune:
+        case core::ParamId::Decay:
+        case core::ParamId::Damping:
+        case core::ParamId::Beater:
+        case core::ParamId::PitchDrop:
+        case core::ParamId::StrikeRadius:
+        case core::ParamId::StickAzimuth:
+        case core::ParamId::StickHeight:
+        case core::ParamId::StickTilt:
+        case core::ParamId::Gain:
+        case core::ParamId::Pressure:
+        case core::ParamId::Stick2Level:
+            show = true;
+            break;
+        case core::ParamId::Stick2Radius:
+        case core::ParamId::Stick2Azimuth:
+        case core::ParamId::Stick2Velocity:
+            show = norm(core::ParamId::Stick2Level) > 0.0;
+            break;
+        case core::ParamId::Head2Pitch:
+        case core::ParamId::Head2LoadRadius:
+        case core::ParamId::Head2LoadDensity:
+            show = norm(core::ParamId::Coupling) > 0.0;
+            break;
+        case core::ParamId::Bowl:
+            show = norm(core::ParamId::Kettle) > 0.0;
+            break;
+        case core::ParamId::PatchOffset:
+            show = norm(core::ParamId::LoadRadius) > 0.0;
+            break;
+        default:
+            show = std::fabs(norm(id) - def) > 1e-6;
+            break;
+        }
+        if (ui_state_.active_slot == i) show = true;
+        visible[i] = show;
+    }
+    ui_.compute(static_cast<float>(width_), static_cast<float>(height_), visible);
 }
 
 void Gui::render_frame()
@@ -3954,9 +3200,11 @@ void Gui::render_frame()
         if (w != width_ || h != height_) {
             width_ = w;
             height_ = h;
-            layout();
         }
     }
+    // Every frame: which controls are shown depends on the current preset and
+    // values, not only on the window size.
+    layout();
 
     if (cb_.snapshot_get) cb_.snapshot_get(cb_.user, snap_);
 
@@ -4130,6 +3378,7 @@ void Gui::draw_ui()
         if (cb_.param_get) norm = cb_.param_get(cb_.user, id);
 
         const UiRect &slot = ui_.slot[i];
+        if (slot.w <= 0.0f) continue; // hidden for this instrument
         const bool is_hover = (hover == i);
         const bool is_active = (ui_state_.active_slot == i);
 
@@ -4147,19 +3396,29 @@ void Gui::draw_ui()
                 cb_.param_changed(cb_.user, id, next);
         }
 
-        const int label_size = std::max(8, static_cast<int>(12.0f * s));
-        const int value_size = std::max(8, static_cast<int>(13.0f * s));
+        const int label_size = std::max(9, static_cast<int>(13.0f * s));
+        const int value_size = std::max(9, static_cast<int>(14.0f * s));
         const float top = static_cast<float>(label_size) + 2.0f;
         const float bottom = static_cast<float>(value_size) + 2.0f;
 
         draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s, top, bottom);
 
-        const int label_w = measure_text(info->name, label_size);
-        draw_text(info->name, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
+        char label[64];
+        std::snprintf(label, sizeof(label), "%s", info->name);
+        for (int len = static_cast<int>(std::strlen(label)); len > 1; --len) {
+            if (measure_text(label, label_size) <= static_cast<int>(slot.w) - 4) break;
+            label[len - 1] = '\0';
+        }
+        const int label_w = measure_text(label, label_size);
+        draw_text(label, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
                  static_cast<int>(slot.y), label_size, kInkDim);
 
         char text[64];
         core::param_text(id, param_from_normalised(id, norm), text, sizeof(text));
+        for (int len = static_cast<int>(std::strlen(text)); len > 1; --len) {
+            if (measure_text(text, value_size) <= static_cast<int>(slot.w) - 4) break;
+            text[len - 1] = '\0';
+        }
         const int value_w = measure_text(text, value_size);
         draw_text(text, static_cast<int>(slot.x + (slot.w - value_w) * 0.5f),
                  static_cast<int>(slot.y + slot.h - static_cast<float>(value_size)), value_size,
@@ -4538,7 +3797,6 @@ private:
 
     StickPlacement stick_placement() const;
     StickPlacement stick_placement2() const;
-    // Current loading from the parameter mirror, for the loaded-shape displays.
     core::Loading loading() const;
 
     bool created_ = false;
@@ -4616,8 +3874,12 @@ colour family is the angular order `n`. Heights come from the phasor envelope
 breathe instead of shimmering at audio rate. The disc fills contour bands and
 then outlines where the band index changes, which is what makes the lobes
 countable; the radial shapes are cached in a lookup table per frame. That is the
-picture M06 describes, and C1 shows how those zeros become pitches. The drawing
-helpers here are raylib code, not mathematics.
+picture M06 describes, and C1 shows how those zeros become pitches. The vertical
+axis is dimensionless (`a.u.`): a peak-normalised shape in one mode, a level
+relative to the display reference in the other. Long labels and values are
+trimmed to their slot, and the preset list sizes its rows to the room above it
+so every entry stays clickable. The drawing helpers are raylib code, not
+mathematics.
 
 <<plot2d>>= file: src/gui/plot2d.cpp
 #include "gui/plot2d.hpp"
@@ -4793,8 +4055,6 @@ void draw_radial_grid(const UiRect &plot, float s)
     draw_text("r / R", static_cast<int>(plot.x + plot.w - static_cast<float>(xw)),
              static_cast<int>(plot.y + plot.h + 4.0f), size, Color{100, 104, 116, 255});
 
-    // The vertical axis is dimensionless: a peak-normalised shape in one mode
-    // and a level relative to the display reference in the other.
     draw_text("a.u.", static_cast<int>(plot.x + 2.0f),
              static_cast<int>(plot.y + 2.0f), size, Color{100, 104, 116, 255});
 }
@@ -4823,7 +4083,7 @@ inline constexpr int kContourBands = 5;
 
 Color band_colour(int index)
 {
-    if (index == 0) return Color{252, 252, 254, 255};
+    if (index == 0) return Color{238, 240, 246, 255};
 
     const float a = static_cast<float>(std::abs(index)) / static_cast<float>(kContourBands);
     if (index < 0) {
@@ -5455,7 +4715,9 @@ Rgb lerp_rgb(Rgb a, Rgb b, float t)
 
 Color diverging_colormap(float t)
 {
-    static const Rgb white{1.00f, 1.00f, 1.00f};
+    // Not pure white: the rest plane must still read as a surface against the
+    // near-white plot background.
+    static const Rgb white{0.88f, 0.89f, 0.92f};
     static const Rgb cyan{0.52f, 0.72f, 0.97f};
     static const Rgb blue{0.13f, 0.30f, 0.95f};
     static const Rgb pink_light{1.00f, 0.87f, 0.95f};
@@ -5996,8 +5258,6 @@ private:
 
     float last_peak_ = 0.0f;
 
-    // Loaded-shape table for the current loading, rebuilt only when the loading
-    // changes (it costs one solver pass plus the normalisation scans).
     core::LoadedShapes loaded_;
     core::Loading cached_loading_{};
     bool loaded_valid_ = false;
@@ -6038,50 +5298,70 @@ constexpr int kSharpAfter[7] = {1, 3, -1, 6, 8, 10, -1};
 
 }
 
-void UiLayout::compute(float width, float height)
+void UiLayout::compute(float width, float height, const bool *visible)
 {
-    const float margin = 10.0f;
-    const float keybed_h = std::clamp(height * 0.15f, 58.0f, 96.0f);
-    // More parameters need more rows; three rows also get a taller panel so the
-    // sliders keep usable height at the minimum window size.
-    const int rows = (kSlots > 16) ? 3 : ((kSlots > 12) ? 2 : 1);
-    const float panel_h = (rows == 3) ? std::clamp(height * 0.24f, 120.0f, 170.0f)
-                                     : std::clamp(height * 0.17f, 84.0f, 120.0f);
-    const float preset_h = 28.0f;
+    // Every fixed metric scales with the window, so a maximised window does not
+    // leave a tiny piano and tab strip around a huge plot.
+    scale = std::clamp(height / 700.0f, 0.68f, 1.5f);
+    const float margin = 10.0f * scale;
+    int shown = 0;
+    for (int i = 0; i < kSlots; ++i)
+        if (!visible || visible[i]) ++shown;
+    if (shown < 1) shown = 1;
+    const float keybed_h = std::clamp(height * 0.15f, 58.0f * scale, 96.0f * scale);
+    // More parameters need more rows, and each row needs room for a label, a
+    // slider track and a value at the current text scale. The panel grows to
+    // fit them rather than squeezing the text.
+    const int rows = (shown > 16) ? 3 : ((shown > 12) ? 2 : 1);
+    const float needed = static_cast<float>(rows) * (30.0f * scale + 16.0f) +
+                         static_cast<float>(rows + 1) * 6.0f;
+    const float base_h = (rows == 3) ? std::clamp(height * 0.24f, 120.0f, 170.0f)
+                                    : std::clamp(height * 0.17f, 84.0f, 120.0f);
+    const float panel_h = std::max(base_h, std::min(needed, height * 0.45f));
+    const float preset_h = 28.0f * scale;
 
     keybed = UiRect{margin, height - keybed_h - margin, width - 2.0f * margin, keybed_h};
     preset_bar = UiRect{margin, keybed.y - preset_h - margin, width - 2.0f * margin, preset_h};
     panel = UiRect{margin, preset_bar.y - panel_h - margin, width - 2.0f * margin, panel_h};
 
-    const float tab_h = 26.0f;
+    const float tab_h = 26.0f * scale;
     tabs = UiRect{margin, margin, width - 2.0f * margin, tab_h};
     plot = UiRect{margin, tabs.y + tabs.h + 6.0f, width - 2.0f * margin,
                   std::max(40.0f, panel.y - tabs.y - tabs.h - 2.0f * margin - 6.0f)};
 
     float tab_x = tabs.x;
     for (int i = 0; i < kTabCount; ++i) {
-        const float w = 110.0f;
+        const float w = 110.0f * scale;
         tab_button[i] = UiRect{tab_x, tabs.y, w, tab_h};
-        tab_x += w + 4.0f;
+        tab_x += w + 4.0f * scale;
     }
 
-    const float pad = 6.0f;
-    const int per_row = (kSlots + rows - 1) / rows;
+    const float pad = 6.0f * scale;
+    const int per_row = (shown + rows - 1) / rows;
     const float usable = panel.w - 2.0f * pad;
     const float slot_w = usable / static_cast<float>(per_row);
     const float slot_h = (panel.h - static_cast<float>(rows + 1) * pad) / static_cast<float>(rows);
+    int placed = 0;
     for (int i = 0; i < kSlots; ++i) {
-        const int row = i / per_row;
-        const int col = i % per_row;
+        if (visible && !visible[i]) {
+            slot[i] = UiRect{};
+            continue;
+        }
+        const int row = placed / per_row;
+        const int col = placed % per_row;
         slot[i] = UiRect{panel.x + pad + slot_w * static_cast<float>(col),
                          panel.y + pad + (slot_h + pad) * static_cast<float>(row), slot_w - 4.0f,
                          slot_h};
+        ++placed;
     }
 
-    reset_view = UiRect{plot.x + plot.w - 92.0f, plot.y + 10.0f, 82.0f, 26.0f};
+    reset_view = UiRect{plot.x + plot.w - 92.0f * scale, plot.y + 10.0f * scale, 82.0f * scale,
+                        26.0f * scale};
 
-    disc_toggle = UiRect{plot.x + plot.w - 150.0f, plot.y + 4.0f, 140.0f, 20.0f};
-    scale_toggle = UiRect{plot.x + plot.w - 292.0f, plot.y + 4.0f, 138.0f, 20.0f};
+    disc_toggle = UiRect{plot.x + plot.w - 150.0f * scale, plot.y + 4.0f * scale, 140.0f * scale,
+                         20.0f * scale};
+    scale_toggle = UiRect{plot.x + plot.w - 292.0f * scale, plot.y + 4.0f * scale,
+                           138.0f * scale, 20.0f * scale};
 
     const float white_w = keybed.w / static_cast<float>(kWhiteKeyCount);
     for (int i = 0; i < kWhiteKeyCount; ++i)
@@ -6097,7 +5377,6 @@ void UiLayout::compute(float width, float height)
                               keybed.y, bw, keybed.h * 0.62f};
     }
 
-    scale = std::clamp(height / 700.0f, 0.68f, 1.5f);
 }
 
 int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int capacity,
@@ -6115,19 +5394,21 @@ int ui_layout_presets(UiLayout &layout, const char *const *names, int count, int
                                  field_w,
                                  layout.preset_bar.h - 2.0f * kPad};
 
-    layout.preset_row_h = 22.0f;
     layout.preset_rows = n;
 
     if (!open) {
+        layout.preset_row_h = 22.0f * layout.scale;
         layout.preset_list = UiRect{layout.preset_field.x, layout.preset_field.y, field_w, 0.0f};
         for (int i = 0; i < capacity; ++i) layout.preset_item[i] = UiRect{};
         return 0;
     }
 
+    const float avail = std::max(24.0f, layout.preset_field.y - layout.plot.y - 4.0f);
+    layout.preset_row_h = std::clamp(avail / static_cast<float>(n), 12.0f * layout.scale,
+                                     22.0f * layout.scale);
     const float list_h = layout.preset_row_h * static_cast<float>(n);
     const float list_y = layout.preset_field.y - list_h - 2.0f;
-    layout.preset_list = UiRect{layout.preset_field.x, std::max(layout.plot.y, list_y), field_w,
-                                list_h};
+    layout.preset_list = UiRect{layout.preset_field.x, list_y, field_w, list_h};
 
     for (int i = 0; i < n; ++i) {
         layout.preset_item[i] = UiRect{layout.preset_list.x,
@@ -6161,7 +5442,7 @@ double ui_drag_to_normalised(double start_norm, float start_y, float current_y, 
 int ui_slot_at(const UiLayout &layout, float x, float y)
 {
     for (int i = 0; i < UiLayout::kSlots; ++i)
-        if (layout.slot[i].contains(x, y)) return i;
+        if (layout.slot[i].w > 0.0f && layout.slot[i].contains(x, y)) return i;
     return -1;
 }
 
@@ -6273,7 +5554,8 @@ struct UiLayout {
     UiRect black_key[kWhiteKeyCount];
     float scale = 1.0f;
 
-    void compute(float width, float height);
+    // `visible` may be null (all slots). Hidden slots get a zero rectangle.
+    void compute(float width, float height, const bool *visible = nullptr);
 };
 
 struct UiState {
@@ -6634,6 +5916,9 @@ struct Plugin {
 
     bassel::gui::Gui *gui = nullptr;
     bool gui_requested = false;
+    // Last preset chosen in the GUI, or -1 after a manual edit. Deriving the
+    // selection from the loading alone was wrong: many presets share one.
+    int preset_index = -1;
 
     struct PendingEvent {
         enum class Kind : int { Param, NoteOn, NoteOff, Choke, GestureBegin, GestureEnd };
@@ -6866,8 +6151,6 @@ bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
 
     std::uint32_t count = 0;
     std::memcpy(&count, header + 8, 4);
-    // Parameters were only ever appended, so an older blob is a prefix of the
-    // current value list; the count says how many values follow.
     if (count == 0 || count > static_cast<std::uint32_t>(kParamCount)) return false;
 
     double values[kParamCount];
@@ -6906,6 +6189,7 @@ void gui_param_changed(void *user, ParamId id, double normalised)
     auto *pl = static_cast<Plugin *>(user);
     const int i = static_cast<int>(id);
     if (i < 0 || i >= kParamCount) return;
+    pl->preset_index = -1;
 
     const double value = bassel::core::param_from_normalised(id, normalised);
     pl->norm_values[i].store(static_cast<float>(normalised), std::memory_order_relaxed);
@@ -6974,20 +6258,6 @@ void gui_choke(void *user)
     pl->push_event(e);
 }
 
-bassel::core::Loading gui_loading(Plugin *pl)
-{
-    bassel::core::Loading l;
-    l.load_radius = bassel::core::param_from_normalised(
-        ParamId::LoadRadius, pl->norm_values[static_cast<int>(ParamId::LoadRadius)].load(
-                                 std::memory_order_relaxed));
-    l.density_ratio = bassel::core::param_from_normalised(
-        ParamId::LoadDensity, pl->norm_values[static_cast<int>(ParamId::LoadDensity)].load(
-                                  std::memory_order_relaxed));
-    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
-    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
-    return l;
-}
-
 void gui_apply_preset(void *user, int index)
 {
     auto *pl = static_cast<Plugin *>(user);
@@ -7004,20 +6274,23 @@ void gui_apply_preset(void *user, int index)
                              p.gain_db,       p.wires,         p.kettle,       p.coupling,
                              p.head2_pitch,   p.body};
     for (int i = 0; i < 14; ++i) queue_param(pl, ids[i], values[i]);
+    pl->preset_index = index;
     bassel::core::log::info("preset: %s", p.name);
 }
 
 int gui_preset_index(void *user)
 {
-    auto *pl = static_cast<Plugin *>(user);
-    return bassel::core::preset_index_for_loading(gui_loading(pl));
+    // -1 means "Custom": no preset has been applied, or a slider was moved.
+    // Guessing the nearest preset from the loading was misleading, because
+    // several presets share one loading.
+    return static_cast<Plugin *>(user)->preset_index;
 }
 
 const char *gui_instrument_name(void *user)
 {
     auto *pl = static_cast<Plugin *>(user);
-    const int idx = bassel::core::preset_index_for_loading(gui_loading(pl));
-    if (idx < 0) return "Custom";
+    const int idx = pl->preset_index;
+    if (idx < 0 || idx >= bassel::core::preset_count()) return "Custom";
     return bassel::core::presets()[idx].name;
 }
 
@@ -8205,8 +7478,6 @@ int main()
                 if (mode_colour(n) != mode_colour(n)) same_within = false;
         check(same_within, "a family has one stable colour");
 
-        // The palette cycles after six families, so only adjacent ones must
-        // differ; there are now more angular orders than colours.
         bool distinct = true;
         for (int n = 0; n < bassel::core::kMaxN; ++n)
             if (mode_colour(n) == mode_colour(n + 1)) distinct = false;
@@ -8835,19 +8106,19 @@ double rms_range(const std::vector<float> &x, std::size_t from, std::size_t to)
 
 constexpr int kBandCount = 24;
 constexpr double kFingerprint[13][kBandCount] = {
-    {-37.171, -34.144, -31.035, -27.525, -23.382, -17.197, 0.000, -18.522, -28.996, -13.004, -28.774, -16.731, -32.939, -32.194, -37.764, -31.459, -35.787, -47.792, -40.152, -43.119, -41.771, -52.974, -47.337, -37.040},
-    {-32.680, -31.548, -28.339, 0.000, -12.459, -24.621, -12.638, -14.466, -22.334, -20.592, -17.793, -27.216, -24.538, -42.012, -35.460, -37.893, -42.382, -50.141, -46.051, -48.663, -47.747, -61.164, -52.822, -44.286},
-    {-40.108, -40.248, -38.354, -32.376, -30.079, -22.039, -17.114, -30.129, 0.000, -29.485, -21.162, -32.257, -23.930, -36.813, -26.946, -30.552, -37.559, -37.424, -34.076, -36.040, -26.807, -28.570, -32.295, -49.021},
+    {-36.102, -33.073, -29.977, -26.515, -22.449, -16.430, 0.000, -11.038, -25.340, -12.676, -27.913, -16.685, -30.194, -30.878, -38.789, -30.225, -35.299, -43.650, -40.921, -41.692, -40.172, -53.692, -45.736, -36.648},
+    {-30.956, -29.169, -25.595, 0.000, -8.118, -21.484, -13.077, -14.545, -22.818, -20.087, -17.881, -28.128, -23.978, -43.558, -33.884, -34.425, -40.691, -45.259, -43.909, -46.384, -46.105, -57.865, -50.960, -44.018},
+    {-38.020, -37.617, -35.362, -30.065, -27.535, -20.319, -21.210, -22.478, 0.000, -27.773, -21.115, -21.751, -22.827, -36.394, -28.928, -29.662, -35.485, -35.331, -32.706, -37.270, -26.041, -28.401, -31.512, -46.249},
     {-45.101, -42.598, -39.853, -36.779, -33.676, -30.094, -25.029, 0.000, -15.452, -25.028, -34.646, -27.252, -41.309, -27.243, -30.752, -40.159, -32.093, -47.014, -40.324, -47.524, -43.652, -52.844, -48.203, -41.239},
-    {-31.211, -28.148, -24.675, -20.364, -13.934, 0.000, -14.623, -22.503, -33.981, -18.928, -24.676, -19.552, -26.419, -31.458, -27.085, -27.388, -36.188, -34.898, -34.374, -38.785, -25.838, -26.386, -31.183, -40.844},
-    {-21.484, -16.780, -6.669, 0.000, -12.430, -3.984, -13.652, -14.084, -12.127, -21.745, -21.742, -21.500, -22.241, -29.836, -32.890, -27.572, -36.497, -39.474, -34.437, -42.337, -28.037, -29.493, -33.500, -33.818},
-    {-29.395, -30.115, -27.001, -24.691, -21.946, -18.898, -13.523, -9.470, 0.000, -6.481, -18.195, -10.950, -8.526, -12.978, -16.960, -14.983, -20.434, -15.059, -20.518, -36.534, -8.920, -12.356, -17.680, -19.198},
-    {-39.398, -35.902, -31.910, -26.522, 0.000, -20.214, -29.768, -45.321, -27.134, -38.965, -32.699, -27.000, -34.499, -41.595, -41.673, -40.758, -47.452, -66.050, -49.139, -52.611, -50.496, -57.010, -56.510, -44.111},
-    {-25.274, -16.413, -9.254, 0.000, -14.267, -5.916, -5.017, -17.601, -16.699, -18.130, -7.337, -22.178, -23.772, -27.765, -30.124, -31.385, -34.778, -38.601, -37.820, -39.988, -40.787, -48.221, -45.737, -40.760},
-    {-15.022, 0.000, -13.264, -6.553, -12.798, -13.904, -17.591, -17.749, -25.932, -22.024, -22.931, -24.452, -26.627, -31.182, -33.531, -32.688, -37.689, -47.774, -40.034, -42.823, -41.579, -53.146, -47.066, -37.032},
-    {-38.016, -38.694, -35.590, -32.867, -29.726, -26.804, -18.180, 0.000, -21.608, -10.415, -28.845, -26.004, -21.043, -40.318, -20.789, -26.111, -25.070, -20.369, -29.240, -34.244, -15.717, -18.648, -25.263, -22.791},
-    {-38.379, -34.970, -31.105, -25.949, 0.000, -21.852, -12.577, -29.918, -25.857, -24.961, -32.525, -30.233, -36.167, -37.312, -40.804, -40.276, -45.543, -56.959, -47.968, -50.901, -49.429, -60.004, -54.993, -44.482},
-    {-21.373, -18.055, -12.112, 0.000, -15.584, -31.989, -17.615, -10.237, -9.247, -18.764, -15.242, -24.607, -21.051, -27.760, -30.449, -26.564, -34.712, -33.451, -31.729, -41.838, -24.506, -26.965, -29.285, -40.556},
+    {-38.592, -35.809, -32.546, -28.841, -24.002, 0.000, -19.428, -23.217, -30.482, -20.119, -30.888, -25.351, -29.332, -35.301, -35.816, -34.902, -40.191, -38.700, -40.792, -53.888, -31.247, -33.966, -38.633, -43.785},
+    {-18.127, -13.256, 0.000, -6.083, -4.599, -12.134, -14.355, -11.985, -21.015, -20.851, -16.572, -22.314, -30.492, -30.657, -30.609, -31.803, -36.265, -39.529, -35.427, -49.432, -29.343, -32.291, -34.469, -41.037},
+    {-28.434, -29.416, -26.212, -23.997, -21.374, -18.472, -12.824, -9.053, 0.000, -10.612, -18.996, -10.195, -8.023, -13.687, -10.262, -13.846, -18.251, -13.962, -19.088, -39.864, -7.251, -10.505, -15.713, -16.813},
+    {-15.988, -12.060, -7.234, 0.000, -0.797, -3.266, -13.059, -3.475, -15.523, -4.838, -15.356, -23.764, -16.409, -21.104, -18.388, -21.246, -25.903, -32.091, -28.097, -31.364, -29.689, -38.270, -35.505, -24.065},
+    {-21.053, -13.647, -7.013, -0.422, 0.000, -3.550, -5.347, -16.785, -18.258, -24.659, -6.600, -21.314, -20.057, -26.167, -25.423, -21.239, -30.671, -31.940, -33.042, -35.272, -36.542, -41.854, -41.164, -38.402},
+    {-11.289, 0.000, -3.325, -4.411, -10.725, -12.936, -29.187, -14.319, -21.550, -12.890, -19.482, -24.826, -23.180, -24.576, -32.165, -28.271, -32.284, -38.064, -35.811, -38.169, -37.979, -49.375, -42.925, -35.917},
+    {-35.416, -36.516, -33.502, -30.859, -27.941, -25.616, -16.529, 0.000, -17.017, -9.552, -27.639, -24.732, -19.101, -42.305, -17.227, -23.216, -21.438, -16.774, -24.729, -29.684, -11.963, -14.691, -21.482, -18.366},
+    {-22.393, -19.988, -16.983, -13.758, -9.382, 0.000, -9.246, -8.174, -8.402, -1.774, -2.661, -2.042, -14.413, -11.587, -14.877, -19.161, -19.805, -30.847, -25.561, -25.516, -27.679, -40.208, -32.965, -25.515},
+    {-37.095, -32.326, -27.280, 0.000, -24.616, -33.841, -16.016, -23.338, -33.055, -31.853, -30.265, -31.413, -34.678, -28.424, -41.088, -46.127, -44.949, -44.556, -45.264, -57.028, -35.467, -38.886, -41.041, -49.414},
 };
 
 }
@@ -10185,8 +9456,6 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        // Older state blobs are prefixes of the current value list. The header
-        // layout is unchanged: 8 magic bytes, a count, a latency word, values.
         std::printf("state migration\n");
         {
             struct OldVersion {
@@ -10493,6 +9762,8 @@ struct App {
     SynthSource source;
     bassel::gui::Gui gui;
     core::Snapshot snap{};
+    // Last preset chosen in the GUI, or -1 after a manual edit.
+    int preset_index = -1;
 };
 
 double param_get(void *user, core::ParamId id)
@@ -10502,7 +9773,9 @@ double param_get(void *user, core::ParamId id)
 
 void param_changed(void *user, core::ParamId id, double normalised)
 {
-    static_cast<App *>(user)->source.set_param(id, normalised);
+    auto *app = static_cast<App *>(user);
+    app->preset_index = -1;
+    app->source.set_param(id, normalised);
 }
 
 void snapshot_get(void *user, core::Snapshot &out)
@@ -10525,15 +9798,8 @@ void choke(void *user) { static_cast<App *>(user)->source.choke(); }
 
 int preset_index(void *user)
 {
-    auto *app = static_cast<App *>(user);
-    core::Loading l;
-    l.load_radius = core::param_from_normalised(core::ParamId::LoadRadius,
-                                                app->source.norm(core::ParamId::LoadRadius));
-    l.density_ratio = core::param_from_normalised(core::ParamId::LoadDensity,
-                                                  app->source.norm(core::ParamId::LoadDensity));
-    if (!(l.load_radius > 0.0)) l.load_radius = 0.0;
-    if (!(l.density_ratio > 1.0)) l.density_ratio = 1.0;
-    return core::preset_index_for_loading(l);
+    // -1 means "Custom": nothing was applied, or a slider moved since.
+    return static_cast<App *>(user)->preset_index;
 }
 
 void apply_preset(void *user, int index)
@@ -10554,6 +9820,7 @@ void apply_preset(void *user, int index)
                              p.head2_pitch,   p.body};
     for (int i = 0; i < 14; ++i)
         app->source.set_param(ids[i], core::param_to_normalised(ids[i], values[i]));
+    app->preset_index = index;
 }
 
 void usage()
@@ -10860,3 +10127,762 @@ bool window_should_close();
 
 }
 >>
+
+## Requirements and contracts
+
+bassel is a CLAP audio plugin (instrument) that synthesises a bass drum / timpani
+head by modal superposition, and renders the vibrating membrane live in 3D.
+
+Version 0.1.0. Windows x64. C++20 on MinGW-w64 UCRT.
+
+---
+
+### 1. Purpose and scope
+
+The instrument answers two questions at once:
+
+1. **What does a drum head sound like when you model the physics instead of
+   sampling it?** A circular membrane clamped at the rim has eigenmodes whose
+   frequencies are ratios of Bessel zeros. Summing them with a strike-dependent
+   excitation gives the characteristic inharmonic partials of a real head, and
+   moving the strike point changes which partials speak.
+2. **What does it look like?** The editor draws the actual superposition
+   displacement field `sum a_nm * J_n(j_nm r) cos(n(phi - phi_strike))` as a
+   shaded 3D surface with a diverging colormap and a wireframe, in the style of
+   a MATLAB surface plot of a Bessel function.
+
+Out of scope for 0.1.0: multiple simultaneous head models, microphone
+positioning, VST3/AU wrappers, macOS/Linux builds, MIDI file playback.
+
+---
+
+### 2. Physics and signal model
+
+#### 2.1 The mode set
+
+A thin circular membrane of radius `R`, clamped at `r = R`, satisfies the wave
+equation with zero boundary displacement. Its normal modes are
+
+```
+u_nm(r, phi, t) = J_n(j_nm r / R) * cos(n (phi - phi_0)) * cos(omega_nm t)
+```
+
+where `J_n` is the Bessel function of the first kind of order `n`, and `j_nm` is
+its `m`-th positive zero. The eigenvalue relation is `omega_nm = c j_nm / R`, so
+every mode's frequency is fixed by a Bessel zero:
+
+```
+f_nm = f_01 * (j_nm / j_01)
+```
+
+The first ratios, which are the classic inharmonic drum partials:
+
+| mode | ratio | note |
+|---|---|---|
+| (0,1) | 1.0000 | fundamental, axially symmetric |
+| (1,1) | 1.5933 | first asymmetric mode |
+| (2,1) | 2.1355 | |
+| (0,2) | 2.2954 | second axially symmetric partial |
+| (3,1) | 2.6531 | |
+
+#### 2.1a Loaded heads: why a tabla has a pitch and a timpani does not
+
+Those ratios are **inharmonic**: 1.59 is not a musical interval, so an unloaded
+membrane has no clear pitch. That is correct for a timpani, a bass drum or a
+frame drum, and it is why they sound like drums rather than notes.
+
+The tabla, mridangam, dholak and most other South Asian drums escape this by
+gluing a heavier patch — the *syahi*, a paste of iron oxide, soot and starch —
+onto the head. The patch is roughly eight times the skin's density and covers
+about a quarter of the area. Raman (1934) showed that the first nine modes then
+collapse into five nearly harmonic partials, which is why these drums are tuned to
+the tonic and can play pitched phrases.
+
+bassel models this directly rather than faking it. The head becomes piecewise
+uniform:
+
+- Wave speed is `c = sqrt(T/rho)`, so inside a heavier patch the wavenumber is
+  **larger**: `k_in = k * sqrt(sigma)` where `sigma` is the density ratio.
+- Inside (`rho < b`) the solution must be finite at the origin, so it is
+  `J_n(k_in rho)`.
+- Outside (`b < rho < 1`) the origin is not in the domain, so a second independent
+  solution is needed; the general solution is a combination of `J_n` and `Y_n`.
+- Matching displacement and slope at `rho = b`, with the rim clamped, leaves one
+  equation whose roots are the mode frequencies.
+
+Two parameters expose it: `load_radius` (patch size) and `load_density` (how much
+heavier than the skin). With `load_density = 1` the model reduces exactly to the
+Bessel zeros, which is asserted by the tests and is the correctness proof.
+
+Measured behaviour of the solver, sweeping the parameters:
+
+| loading | first five partial ratios |
+|---|---|
+| none | 1.000, 1.593, 2.136, 2.295, 2.653 |
+| syahi = 60x, r = 0.375 | 1.000, 1.996, 3.045, 3.216, 4.069 |
+
+The loaded column has a genuine octave at the second partial: that is the pitch.
+
+#### 2.1b Why the outer region is integrated, not evaluated
+
+The textbook route is `Y_n` for the outer region. bassel does **not** use it. `Y_n`
+has no simple closed form at integer order, and a hand-rolled series for it was
+wrong twice during development with no cheap way to tell. Instead the outer
+solution is obtained by integrating Bessel's equation
+
+```
+rho^2 u'' + rho u' + (k^2 rho^2 - n^2) u = 0
+```
+
+outward from the patch edge with RK4, starting from the inner `J_n` solution and
+its derivative. This needs no second special function, and its unloaded limit
+self-checks: with `sigma = 1` the initial condition is `J_n` at every step, so the
+rim value is exactly `J_n(k)` and the roots are exactly the Bessel zeros.
+
+Cost note: the solver is the hot path of a loading change, because the bisection
+calls it ~100 times per root. 16 integration steps per wavelength brings a solve to
+2.9 ms; the first version used 4000 steps per unit and took 65 ms. It runs only
+when the loading parameters change, never in the audio callback.
+
+#### 2.2 Excitation
+
+Striking the head at normalised radius `rho_s` sets each mode's initial
+amplitude proportionally to its own displacement at that point:
+
+```
+a_nm ~ |J_n(j_nm rho_s)| * ratio_nm^(-(0.35 + 0.9 * damping))
+```
+
+The consequences are musically correct and are asserted in the tests:
+
+- A **centre strike** (`rho_s = 0`) excites only `n = 0` modes, because
+  `J_n(0) = 0` for `n > 0`. The head sounds like a pure deep boom.
+- A **strike near the rim** excites the angular modes strongly, giving the
+  brighter, more complex tone a real drum produces when struck off-centre.
+- Amplitudes are normalised so the summed displacement at the instant of impact
+  equals the note velocity, which makes velocity scaling predictable.
+
+Because `cos(n(phi - phi_0))` only rotates the pattern, the strike **azimuth**
+does not affect the sound at all. It is still tracked, because the renderer must
+draw the lobes where the strike actually happened. Each successive strike
+advances the azimuth by the golden angle so repeated hits do not produce
+identical-looking patterns.
+
+#### 2.3 Synthesis
+
+Each mode is an exponentially decaying complex phasor, advanced by one complex
+multiply per sample:
+
+```
+z <- r_nm * (cos w + i sin w) * z        (r_nm = per-sample magnitude decay)
+output += Re(z)
+```
+
+This is the standard coupled-form resonator. It is chosen over a biquad because
+the decay and the rotation are independent, so retuning does not perturb the
+envelope, and because it cannot go unstable for `r < 1`.
+
+Decay times follow `T60_nm = decay * ratio_nm^(-2 * damping)`. At
+`damping = 0` every partial rings equally long (an ideal membrane); at
+`damping = 1` the third partial is about eight times shorter, which is close to
+a real skin head.
+
+Additions on top of the modal body:
+
+- **Beater transient**: a short lowpassed-noise burst whose level is set by the
+  `Beater` parameter. 30 ms T60, sample-rate independent.
+- **Attack pitch bend**: the whole bank starts `Pitch Drop` semitones sharp and
+  relaxes to the tuned pitch over roughly 45 ms, one-pole smoothed. This is what
+  makes a timpani stroke sound struck rather than switched on. The bend is
+  applied to the rotation rate only, so the phase is continuous and there is no
+  click.
+- **DC blocker**: one-pole highpass at ~0.995 coefficient, because the modal sum
+  has a small DC component at onset.
+- **Choke**: a 12 ms fade of the whole bank, applied multiplicatively so the
+  phasors are untouched and a re-strike after a choke is clean.
+
+#### 2.4 Numerics
+
+`J_n` is evaluated by three regimes, chosen because a single series does not
+work across the range:
+
+| region | method | why |
+|---|---|---|
+| `x < 12` | power series | almost no cancellation, converges fast |
+| `x >= 12`, `n <= 1` | Hankel asymptotic, terms until smallest | accurate to ~1e-15 |
+| `x >= n` (above turning point) | upward recurrence from accurate J0/J1 | the series loses ~10 digits here |
+| `x < n` (below turning point) | power series | J_n is exponentially small; no cancellation |
+
+The series alone loses ten digits at `J_8(29.5)`; the recurrence is stable
+exactly where the series is not. Verified against Abramowitz & Stegun reference
+values to better than 1e-11.
+
+Zeros are found by scanning outward for a sign change and bisecting. The scan
+step (0.02) is far below the oscillation period (~2*pi) so no root can be
+skipped, and the search starts from McMahon's asymptotic estimate so high orders
+do not scan from the origin. Sign changes are detected by comparing **sign
+bits**, not by testing `fa*fb < 0`: for order 8 near the origin `J_n ~ 1e-13`,
+and the product of two such values underflows to `+0`, which silently defeats
+the classic test. This was a real bug during development.
+
+---
+
+### 3. Architecture
+
+```
+                    +---------------------------+
+                    |        CLAP host          |
+                    +------------+--------------+
+                                 | clap_entry
+                    +------------v--------------+
+                    |  src/plugin/plugin.cpp    |   only TU that includes clap.h
+                    |  factory, ports, params,  |
+                    |  state, gui, timer        |
+                    +------+-------------+------+
+                           |             |
+             audio thread  |             | main thread (host timer, ~60 Hz)
+                           |             |
+        +------------------v--+      +---v---------------------+
+        |   core::Synth       |      |   gui::Gui              |
+        |   24 phasor modes   |      |   window + frame loop   |
+        |   no alloc, no lock |      |                         |
+        +----------+----------+      +---+---------------+-----+
+                   |                     |               |
+                   | seqlock snapshot    |               |
+                   +-------------------->|               |
+                                         |               |
+                          +--------------v---+   +-------v---------+
+                          | MembraneRenderer |   |  UiLayout /     |
+                          | mesh + colormap  |   |  widgets, keys  |
+                          +------------------+   +-----------------+
+```
+
+#### 3.1 Layer rules
+
+- `src/core/` — pure computation. No OS, no GL, no CLAP, no allocation in
+  realtime paths, no logging from realtime paths. Fully unit tested.
+- `src/gui/` — raylib and Win32. Never includes `clap.h`.
+- `src/gui/font.{hpp,cpp}` — the only text entry point. It loads the embedded
+  JetBrains Mono faces and exposes `draw_text` / `measure_text`; the rest of the
+  GUI never calls `DrawText` or `MeasureText` directly.
+- `src/plugin/` — CLAP only. Never includes `raylib.h`.
+- `tools/` — harnesses that link the same objects the plugin uses.
+
+#### 3.2 The raylib / windows.h boundary
+
+`raylib.h` and `windows.h` **cannot coexist in one translation unit**. Both
+declare `Rectangle`, `CloseWindow` and `ShowCursor`, and raylib's `DrawText`
+collides with `DrawTextA`. This is not stylistic; the compiler rejects it.
+
+The boundary is enforced by `gui/platform.hpp`, which deals only in `void *` and
+plain integers. `gui/w32_host.cpp` is the **only** GUI file that includes
+`windows.h`; every other GUI file includes only `raylib.h`. Verified by the
+build, which would fail loudly if a header leaked across.
+
+#### 3.3 Threading
+
+| thread | owns | rules |
+|---|---|---|
+| audio | `Synth` modes and parameters | never allocates, locks or logs |
+| host main | `Gui`, all GL, window messages | reads snapshots, never touches the synth |
+| any | log sink | mutex-protected, never called from audio |
+
+Communication is one-way per direction and lock-free:
+
+- **GUI → audio**: parameter edits, note events, preset bundles, choke and
+  gesture begin/end go into one fixed-size SPSC ring (`Plugin::EventQueue`, 256
+  slots). The producer advances `head`, the consumer advances `tail`; neither can
+  erase the other's work. An earlier shared counter could lose an event pushed
+  while the audio thread was draining. A full queue drops the newest entry,
+  which is acceptable at control rate. The audio thread drains the ring at the
+  top of `process()` and is the only thread that writes the `Synth`.
+- **audio → GUI**: the display state (mode amplitudes, energy, strike azimuth) is
+  published through a **seqlock**. The writer bumps an atomic sequence number to
+  an odd value, writes the payload, then bumps it even; the reader retries if the
+  value changed. The audio thread never waits. If the reader exhausts its retry
+  budget it returns the last coherent frame rather than a blank one.
+- **plugin → host**: parameter changes made in the GUI are echoed to the host as
+  `CLAP_EVENT_PARAM_VALUE` (and gesture begin/end) on `process->out_events`,
+  instead of a parameter rescan per frame.
+
+The loaded-membrane solve never runs on the audio thread. When a loading
+parameter changes, the plugin asks the host for a main-thread callback and runs
+`Synth::solve_loading()` there (the standalone runs it from its UI loop). The
+solve publishes its ratio table under a seqlock; `process()` copies the table
+once per generation, which measured 0.006 ms against the 2.67 ms budget for 128
+frames. The audio thread also never logs or takes the Bessel-cache mutex.
+
+The first version of the seqlock wrote the payload *before* marking the sequence
+odd, which allows a reader to observe a half-updated frame. Fixed, and the
+reason is documented in `synth.cpp`.
+
+#### 3.4 One GUI per process
+
+raylib keeps window, GL context, font, shader and batch state in **file-scope
+statics**. Two instances with open editors would silently fight over them. The
+GUI therefore takes a process-wide mutex and the second instance to request an
+editor reports failure with one host log warning; its DSP keeps working. This is
+an accepted constraint of choosing raylib (see `docs/probes.md`).
+
+---
+
+### 4. Parameters
+
+Twelve parameters, all automatable and modulatable.
+
+| id | symbol | range | default | display |
+|---|---|---|---|---|
+| 0 | `tune` | 30–400 Hz | 55 Hz | note name + Hz |
+| 1 | `decay` | 0.05–12 s | 2.20 s | seconds, log-mapped |
+| 2 | `damping` | 0–1 | 0.55 | percent |
+| 3 | `beater` | 0–1 | 0.45 | percent |
+| 4 | `pitch_drop` | 0–12 st | 2.0 st | semitones |
+| 5 | `strike_radius` | 0–1 | 0.32 | percent |
+| 6 | `stick_azimuth` | 0–360 deg | 125 deg | degrees |
+| 7 | `stick_height` | 0–1 | 0.55 | percent |
+| 8 | `stick_tilt` | 0–85 deg | 58 deg | degrees |
+| 9 | `load_radius` | 0–0.95 | 0 | percent |
+| 10 | `load_density` | 1–60 | 1 | ratio |
+| 11 | `gain` | -24–+12 dB | -3.0 dB | dB |
+| 12 | `wires` | 0–1 | 0 | percent |
+| 13 | `head2_pitch` | -24–+24 st | -12 st | semitones |
+| 14 | `coupling` | 0–1 | 0 | percent |
+| 15 | `kettle` | 0–1 | 0 | percent |
+| 16 | `body` | 0–1 | 0 | percent |
+| 17 | `stick2_level` | 0–1 | 0 | percent |
+| 18 | `stick2_radius` | 0–1 | 0.5 | percent |
+| 19 | `stick2_azimuth` | 0–360 deg | 45 deg | degrees |
+| 20 | `stick2_velocity` | 0–1 | 1 | percent |
+| 21 | `pressure` | 0–1 | 0 | percent |
+| 22 | `patch_offset` | 0–1 | 0 | percent |
+| 23 | `head2_load_radius` | 0–0.95 | 0 | percent |
+| 24 | `head2_load_density` | 1–60 | 1 | ratio |
+| 25 | `bowl` | 0.5–2 | 1 | ratio |
+
+`load_radius` and `load_density` are the syahi. They are the parameters that
+decide *which instrument* this is; everything else shapes the stroke.
+
+#### 4.1 Presets
+
+`core/presets.cpp` holds thirteen named instruments. The presets are physically
+motivated rather than sampled, and each carries a one-line note on what its
+loading does acoustically.
+
+| preset | family | loading | character |
+|---|---|---|---|
+| Tabla Dayan | Indian | 60x, r=0.375 | near 1:2:3:4, sharp pitched stroke |
+| Tabla Bayan | Indian | 22x, r=0.52 | deep, gliding, hand-modulated |
+| Mridangam | Indian | 40x, r=0.42 | heavy shell, long sustain |
+| Ghatam | Indian | 12x, r=0.22 | clay pot, bright and ringing |
+| Dholak | Indian | 18x, r=0.18 | loose slappy skin, mid pitch |
+| Dhol | Indian | 8x, r=0.10 | large barrel, boom and slap |
+| Kanjira | Indian | none | small frame drum, very short |
+| Thavil | Indian | 20x, r=0.28 | Tamil barrel drum, hard attack |
+| Timpani | Western | none | long soft boom |
+| Bass Drum | Western | none | deep and damped |
+| Snare Drum | Western | none | very short, bright |
+| Frame Drum | Folk | none | loose mid-pitch skin |
+| Two-Headed Drum | Folk | none | two coupled heads a fifth apart |
+
+A preset is a pure parameter bundle, so a user who drags any slider away from its
+preset values gets a custom instrument, and the selector then highlights the
+preset whose loading is closest.
+
+#### 4.2 Every mode comes from the Bessel solver
+
+This is a hard invariant, not an implementation detail. All 24 modes of every
+preset are eigenvalues of the membrane problem solved in `loading.cpp`: either the
+composite (loaded) problem or, for unloaded heads, the plain Bessel zeros, which the
+same solver returns as the `sigma = 1` limit. There is no sampled or hand-tuned
+partial table anywhere in the instrument.
+
+Two bugs violated this and are recorded because both were silent:
+
+- The solver's search bound was a fixed `k_max = 14.0`, but the 24 modes span `k`
+  from 2.40 to 18.98. Every loaded preset silently lost its top modes. The bound is
+  now derived from the requested orders.
+- The missing modes were then filled with *unloaded* Bessel ratios, which are
+  smaller than the solver's, so the mode list came out of frequency order. The
+  synth now refuses to mix sources: if the solver returns fewer than `kModeCount`
+  modes it keeps the previous table and logs a warning, rather than shipping a
+  scrambled instrument.
+
+`test_presets` asserts, for every preset, that the mode set is complete, that the
+ratios ascend, and that every loaded preset differs from the unloaded set.
+
+---
+
+### 5. Rendering
+
+#### 5.0 Typography
+
+raylib draws with a built-in pixel font and offers no `SetFontDefault()`, so
+`DrawText` / `MeasureText` cannot be aimed at a custom face. Every text call in
+the GUI therefore goes through `gui/font.hpp`:
+
+- `draw_text()` and `measure_text()` wrap `DrawTextEx` / `MeasureTextEx`, so
+  layout and drawing always use the same metrics.
+- The Regular and Bold faces of **JetBrains Mono** (SIL OFL 1.1) are compiled
+  into the binary. `tools/embed_font.cmake` turns the vendored TTFs into C++
+  byte arrays at build time, and `font_load()` hands them to
+  `LoadFontFromMemory()`. No font file is shipped beside the plugin, which keeps
+  the import table limited to Windows system DLLs.
+- The atlas is rasterised at 48 px with bilinear filtering and drawn between 9
+  and 18 px. A monospaced face removes the default font's proportional
+  surprises; the measured width is used everywhere a label is centred.
+- `font_load()` runs after `InitWindow()`; `font_unload()` runs before
+  `CloseWindow()`, while the GL context is current. This is the same rule the
+  membrane renderer and prop shader follow. If loading fails, the wrappers fall
+  back to raylib's default font rather than leaving the UI blank.
+
+#### 5.1 Surface
+
+A 65 x 33 vertex grid over `(rho, phi)` is evaluated per frame from the mode
+amplitudes:
+
+- **height**: `sum a_nm * J_n(j_nm rho) * cos(n(phi - phi_strike))`, normalised
+  by the snapshot energy so a hard hit does not overflow the frame.
+- **normals**: central differences of the height field in cylindrical
+  coordinates, flipped to always point up.
+- **colours**: a diverging map — deep blue (down) → cyan → white (rest) →
+  pink-light → pink (up) — scaled by the frame's peak height so both lobes are
+  always visible.
+- **wireframe**: every 3rd radial ring and every 8th angular line in near-black,
+  lifted 0.015 units to avoid z-fighting. The rim is drawn unconditionally,
+  because 32 rings is not a multiple of 3 and the stepped loop would leave the
+  disc's outer edge unframed.
+- **axes**: a MATLAB-style open box with tick marks, matching the reference
+  image's `-10 / 0 / 10` framing.
+
+The 3D pass renders into an offscreen `RenderTexture` sized to the plot
+rectangle, then composites it. Sampling that target with a point filter avoids
+the white halo bilinear edge sampling produced.
+
+#### 5.2 Idle vs live
+
+The head is drawn **flat at rest**. When it is silent there is no displacement to
+show, so the surface collapses to a plane rather than displaying any decorative
+pattern. `DisplayBlend` fades the live relief in and out over ~180 ms, with a
+hysteresis band (0.004–0.02 energy), so a note decaying out settles to flat
+instead of cutting abruptly.
+
+#### 5.2a The beater
+
+A mallet is drawn at the strike point, so the impact is visible. Its placement is
+derived from the same `(radius, azimuth)` the synth uses, which guarantees the
+drawing cannot drift from the sound. Four parameters drive it:
+
+| parameter | effect |
+|---|---|
+| `Strike` | radius of the contact point, 0 = centre, 1 = rim |
+| `Stick Angle` | azimuth around the head in degrees |
+| `Stick Height` | 0 = tip resting on the skin, 1 = raised (lifts by 2.4 units) |
+| `Stick Tilt` | lean away from vertical, 0–85 degrees, default 58 |
+
+The lean is applied **tangentially** — across the head rather than along the
+radius — because a radial lean at the default azimuth points almost straight down
+the camera axis and renders as a vertical stick however far the slider is pushed.
+Leaning across the head puts the angle in the screen plane and also matches how a
+mallet is actually held.
+
+`Stick Height` and `Stick Tilt` are presentation-only and are asserted by the
+tests to leave the audio bit-identical. `Stick Angle` reaches the audio path only
+as the pattern's rotation, so it changes which lobes appear and not the sound;
+the tests assert that it leaves every mode amplitude and the energy unchanged.
+
+The stick jabs downward on impact: the renderer watches the snapshot's strike
+counter and decays a 120 ms pulse, which is why the stick appears to hit rather
+than teleport.
+
+#### 5.2b Tabs
+
+The view area has two tabs, and the control panel and piano stay visible on both,
+so the instrument is playable from either.
+
+- **Membrane** — the 3D surface, camera controls, beater.
+- **Bessel** — the head's live radial mode shapes.
+
+The Bessel tab plots the head's live mode shapes in **two panels**, because a
+membrane mode is a function of two coordinates and one panel could only show half
+of it.
+
+**Left: radial profile.** Every mode `J_n(k rho)` across normalised radius
+`rho = r/R`. This is where the zeros are visible, and a curve's zero is a nodal
+circle — which is exactly a mode frequency.
+
+Two controls make this readable, and both exist because of a measured problem:
+
+1. **Height and level are separate questions.** Scaling height by amplitude made
+   the panel nearly useless: on Tabla Dayan, 18 of the 24 curves sat under 15% of
+   the tallest, so they were visually flat on the axis and the tab appeared to show
+   only a handful of curves. Height now shows the *shape* (every audible mode draws
+   at full height by default) while **opacity** encodes the level. A "real level"
+   toggle restores amplitude-proportional height for anyone who wants to read
+   loudness off the plot instead.
+2. **Colour groups by angular order `n`**, so the six families are distinguishable
+   even when 20+ curves are on screen at once.
+
+**Right: top-down surface.** The same modes summed with their angular parts,
+`cos(n (phi - strike_phi))`, drawn as a filled disc. This is the shape actually
+sounding, and it is where nodal diameters become visible — something the radial
+profiles structurally cannot show, since they drop `phi` entirely. Four modes of
+the same `n` family drew as four similar squiggles before this panel existed.
+
+The disc is a **contour map, not a gradient**. A smooth gradient was tried first and
+was reported, correctly, as "just colourful" — you could not tell where one lobe
+ended. The field is now quantised into 11 bands with the band boundaries drawn as
+outlines, and the zero set drawn as solid black. Those black lines *are* the nodal
+circles and diameters, so the lobe count is countable at a glance. A colour key sits
+on the left.
+
+Two honest caveats about the right panel:
+
+1. **In "all modes" it usually looks like a plain dome, and that is correct.** Right
+   after a strike the axially symmetric fundamental genuinely dominates, measured
+   at roughly twice the strongest angular mode, so the real surface *is* nearly a
+   dome. Drawing something more interesting would be a lie.
+2. **The toggle isolates the strongest mode**, showing it alone at full height and
+   naming it with its nodal diameters. A dome communicates nothing about mode
+   structure; isolating one mode makes the counts visible.
+
+**Sign stability.** Both panels take the mode's *sign* from `Snapshot::phase_sign`,
+which is fixed at the strike from the signed excitation `J_n(j_nm rho_s)`. They must
+not derive a sign from `amplitude[]`: that is the rotating displacement, so its sign
+flips once per cycle and the disc visibly strobes between polarity states — reported
+as "constantly changing colours". `test_presets` asserts both that `phase_sign` is
+stable for the life of a note and that `amplitude`'s sign does flip, so the reason
+the field exists cannot be quietly removed.
+
+**Signed excitation is also a physics fix, not only a display one.** The synth
+previously took `fabs()` of the excitation, which made every mode start in phase.
+Adjacent radial modes genuinely start in antiphase where the strike point sits
+between two of their zeros, and discarding that sign collapses the modal sum into a
+featureless dome. Measured on a rim strike, the signs now come out mixed (+14/−9)
+rather than uniformly positive.
+
+Four details matter for the tab to be legible and honest:
+
+1. **Magnitude comes from the envelope, not the displacement.** The snapshot's
+   `amplitude[]` is real-valued displacement, which crosses zero at the mode
+   frequency; drawing it made every curve shimmer at audio rate, and summing it
+   made the disc flicker to nothing between frames. `envelope[]` is the phasor
+   magnitude, which decays smoothly. Only the *sign* is taken from the
+   displacement, so a mode can still draw inverted.
+2. **The divisor is a constant, not the frame peak.** Normalising by the loudest
+   mode in the frame made the plot scale-invariant: every curve held its height
+   for the whole note and the tab looked frozen. A fixed reference
+   (`kDisplayReference`) means the decay is visible.
+3. **Ghost curves** show the unit shape of the brightest families at low alpha, so
+   the live curve is visibly a scaled version of something.
+
+Camera input is suppressed on this tab (dragging a chart should not orbit
+anything), and the tab needs no render target.
+
+Tab selection is exposed to the standalone as `--tab 0|1` so both views can be
+captured headlessly.
+
+#### 5.2c Prop lighting
+
+raylib's built-in material shader is **unlit**: it copies the vertex colour
+straight to `fragColor`. Every `DrawSphereEx` and `DrawCylinderEx` therefore
+renders as a flat silhouette, which made the mallet look like a paper cutout.
+Stacking offset primitives does not help either — the depth test hides every shell
+inside the first.
+
+`gui/prop_shader.cpp` is a small Blinn-Phong shader used only for solid props.
+raylib's generated primitives already supply normals, so this costs one shader and
+no geometry changes.
+
+#### 5.3 Interaction
+
+| input | action |
+|---|---|
+| left-drag on plot | orbit (yaw / pitch), membrane tab only |
+| shift + left-drag | pan |
+| wheel over plot | zoom 0.35–4x |
+| "reset view" | restore default camera |
+| click a tab | switch between Membrane and Bessel |
+| click / drag on piano | play notes, glissando between keys |
+| `A W S E D F T G Y H U J K` | play a chromatic octave and a half |
+| `O L P` | continue upward |
+| `Z` / `X` | transpose the computer keyboard down / up an octave |
+| `space` | choke the head |
+
+Dragging on the plot never triggers a strike; the plot and the piano are
+separate hit-test regions, and the tests assert that the piano's black keys
+shadow the white keys beneath them.
+
+---
+
+### 6. CLAP surface
+
+| extension | implementation |
+|---|---|
+| `clap.audio-ports` | 0 inputs, 1 stereo output |
+| `clap.note-ports` | 1 input, CLAP / MIDI / MIDI-MPE dialects |
+| `clap.params` | 12 params, value↔text, flush |
+| `clap.state` | versioned blob, magic + count + 12 doubles |
+| `clap.latency` | 0 |
+| `clap.gui` | Win32, embedded and floating, resizable |
+| `clap.timer-support` | 16 ms timer drives one frame per callback |
+
+The DLL exports exactly one symbol, `clap_entry`, and imports **only Windows
+system DLLs** — no `glfw3.dll`, no `libstdc++-6.dll`, no `libwinpthread-1.dll`.
+This is asserted by inspecting the import table.
+
+`clap_entry` must be declared `extern`: a namespace-scope `const` object has
+internal linkage in C++ by default, which `dllexport` rejects.
+
+---
+
+### 7. Tests
+
+Nine suites, all passing, run by `ctest`.
+
+| suite | covers |
+|---|---|
+| `bessel` | J_n against reference values; 25 reference zeros to 1e-9; roots are roots (scaled by local slope); monotonicity in m |
+| `loading` | the unloaded limit reduces EXACTLY to the Bessel zeros; loading only lowers pitch; monotone in density and patch size; tabla-like loading is measurably more harmonic; continuity across a density sweep; 40 random loading points are complete, finite and strictly ascending; degenerate inputs |
+| `presets` | table integrity and unique names; every value inside its parameter range; tabla measurably more harmonic than timpani; applying a preset moves every mirrored value; unknown preset rejected; different presets render different audio; every preset renders finite, audible, bounded audio |
+| `membrane` | partial ratios 1.593 / 2.135; rim vanishes; basis normalised to peak 1; centre strike excites no angular mode; fundamental axisymmetric; n=2 is pi-periodic |
+| `synth` | 10 s stability at 4 tunings; silence before a strike; exact tuning at 4 sample rates (all within 0.00 cents); decay; choke; velocity scaling; strike position; stick angle drives the snapshot but not the sound; stick height/tilt leave audio bit-identical; snapshot monotonicity; per-preset 24-band spectral baseline; a steady 128-frame block and a loading-change block within the real 2.67 ms budget, with the solve timed off-thread |
+| `params` | table integrity; normalised round-trip; clamping; text formatting; note naming; cents; MIDI |
+| `ui` | band stacking; tab strip layout and hit tests; slot hit tests; piano tiling; black keys shadow white; chromatic key mapping |
+| `display` | blend targets; hysteresis; no single-frame snap; degenerate input |
+| `plot2d` | family colours; mode-shape sampling agrees with core `J_n`; rim vanishes; gain scales linearly; ghost equals unit shape; display gain is envelope-based, sign-correct, decay-visible and clamped; a real strike produces several visible curves and they flatten after decay |
+
+Tuning accuracy is measured two independent ways: a Goertzel scan near the
+expected frequency (reported in cents) and the partial-ratio table.
+
+Two real bugs were found and fixed by these tests rather than by inspection:
+the choke ramped the wrong way, and snapshot "energy" tracked oscillating
+displacement instead of the phasor envelope (so it was not monotonic).
+
+A third was found while building the Bessel tab: the zero finder reported the
+trivial `J_n(0) = 0` at the origin as a mode frequency, because that point tests
+as a sign change against a zero neighbour. The origin is now excluded explicitly.
+
+Four more were caught while making the tab live, all of which had produced
+silently wrong output:
+
+- The Bessel tab normalised by the frame's peak, which made the plot
+  scale-invariant: the entire note's decay was invisible and two screenshots at
+  different frame counts came out byte-identical. Fixed with a constant reference.
+- The tab animated from `amplitude[]`, which is real-valued displacement and
+  therefore crosses zero at the mode frequency, so curves shimmered instead of
+  breathing. `Snapshot` now also carries `envelope[]`, the phasor magnitude.
+- `PropShader` and `MembraneRenderer` unloaded GL objects from their destructors,
+  after `CloseWindow()`. That is a use-after-free on a dead context and crashed
+  with heap corruption on every exit. Teardown moved to explicit
+  `release_gpu()` / `destroy()` calls made while the context is current.
+- `UnloadMaterial` was called on materials from `LoadMaterialDefault`, whose
+  texture is raylib's shared default white texture. Unloading it freed memory
+  still in use by every other material. Only the CPU-side struct is deleted now.
+
+A sixth, and the most embarrassing, was caught while making the mallet more
+horizontal: `Gui::stick_placement()` assigned the **normalised** parameter value
+(0..1) directly into fields measured in degrees (0..360 and 0..85). The slider
+moved, the label updated, and the geometry never changed, because a "tilt" of
+0.58 degrees is visually identical to zero. Every field now goes through
+`param_from_normalised`, and `test_ui` pins the mapping plus the requirement that
+the default tilt is a visibly angled value.
+
+---
+
+### 8. Tools
+
+| tool | purpose |
+|---|---|
+| `bassel_standalone` | the full instrument in its own window with real audio; also `--shot` for screenshots |
+| `bassel_host` | headless CLAP loader: enumerates, activates, strikes, renders, checks NaN/peak, round-trips state, rejects truncated state |
+| `render_wav` | offline render of one note to 16-bit WAV, with peak/RMS report |
+
+---
+
+### 9. Known constraints
+
+1. **One GUI per process**, for the raylib reason in §3.4.
+2. **Windows x64 only.** The window backend is Win32 and the build uses
+   MinGW-w64. The core and the synth are portable C++20 and would run unchanged.
+3. **No emulated GL**: raylib 5.5 needs OpenGL 3.3. The GUI reports a clear
+   error and gives up rather than falling back to software.
+4. **Embedded GUI resize** is honoured through `adjust_size`/`set_size`; a host
+   that ignores resize hints will show the layout at the default 980x700.
+5. `set_parent` is only accepted for `CLAP_WINDOW_API_WIN32`.
+
+---
+
+### 10. Build
+
+See `README.md`. The build encodes three non-obvious workarounds, the first two
+explained in `docs/probes.md`:
+
+1. **GLFW IAT shim** — the MSYS2 `libraylib.a` was compiled against GLFW's
+   *import* library, so all 73 GLFW calls go through `__imp_glfw*` IAT slots.
+   Linking static GLFW cannot satisfy them, and linking the import library makes
+   `glfw3.dll` a hard runtime dependency. `src/platform/glfw_iat_shim.cpp` is
+   generated by `tools/gen_glfw_shim.ps1` and defines those slots as pointers to
+   the static functions.
+2. **Rescan link group** — the static archives reference each other circularly.
+   Without `$<LINK_GROUP:RESCAN,...>` the link fails, and MinGW's UCRT
+   `collect2` reports only `ld returned 5 exit status`, losing the actual
+   undefined-symbol list.
+3. **Embedded font data** — CMake runs `tools/embed_font.cmake` at build time to
+   turn `third_party/fonts/JetBrainsMono-{Regular,Bold}.ttf` into byte arrays in
+   `build/generated/`. `gui/font.cpp` loads them with `LoadFontFromMemory()`, so
+   the plugin needs no font file at runtime. The generated translation units are
+   build artefacts and are never committed.
+
+---
+
+### 11. Literate source (goweb)
+
+`bassel.md` is the source of truth. It is a
+[goweb](https://github.com/xyzzyapps/goweb) program: prose plus named chunks with
+`file:` attributes. `goweb tangle bassel.md` writes the C++ tree. The tangled
+files are committed, so a clean checkout builds with CMake alone; goweb is a
+local editing tool and is not vendored or committed.
+
+Workflow:
+
+- Build goweb into `tools/goweb.exe`; the README shows the commands.
+- Edit `bassel.md`.
+- Run `tools/goweb.exe tangle bassel.md` to rewrite the tree.
+- Run `git diff` to review the edit's effect on both the document and the
+  generated sources. Tangle is idempotent: running it again with no edits must
+  leave that diff unchanged, which is the drift check.
+- Run `tools/goweb.exe render bassel.md -o docs/bassel.html` to publish the
+  readable document.
+
+Three constraints follow from the chunk syntax and are not style choices:
+
+1. **LF, one trailing newline.** goweb normalises line endings and appends a
+   newline to every output, so the tree must use LF and exactly one final
+   newline. `.gitattributes` enforces this for the tangled paths.
+2. **No literal double-angle token in chunk bodies.** goweb's reference scanner
+   pairs any double-less-than with the next double-greater-than, even across
+   lines. `synth.cpp` therefore writes the xorshift's shifts as multiply/divide
+   by powers of two, which is bit-identical for `uint32_t`.
+3. **Chunk names are labels, not module names.** `reverse` names each chunk after
+   its basename and suffixes duplicates (`bessel`, `bessel-2`); the `file:`
+   attribute is what selects the output path.
+
+---
+
+### Future work
+
+Deliberately not done yet, listed so it is not mistaken for finished:
+
+- **Two sticks on one membrane.** The longer-term goal is two beaters playing the
+  same head at different points simultaneously, which is how tabla and mridangam
+  are actually played. The head is shared — only the stick position, angle and
+  height would be per-stick. Not started.
+- **Eccentric loading** (`load_offset`): the bayan's syahi is off-centre, which is
+  what lets the player press the bare side and glide the pitch. The solver already
+  handles the concentric case; this needs the asymmetric boundary condition.
+- **Palm pressure / pitch glide** as a real-time modulation rather than the
+  current fixed `Pitch Drop`.
+- **Kettle air coupling**, which is how a timpani gets its harmonic partials. The
+  current timpani preset approximates the character with decay and damping.
+- macOS and Linux GUI backends.
+- Per-mode meters in the editor.

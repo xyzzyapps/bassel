@@ -25,7 +25,7 @@ borrowed from biology to keep the direction clear.
 
 ---
 
-## Part I. The language
+## Part I. The language - atoms and molecules (M0-M3)
 
 How a continuous sound becomes a list of numbers, and the two pieces of algebra
 everything else speaks.
@@ -37,7 +37,7 @@ everything else speaks.
 | **M2** | [The complex exponential](M02-complex.md) | arrows, Euler's formula, multiplication as turn-and-scale, roots of unity |
 | **M3** | [Series and the leftover tail](M03-series.md) | why feedback loops settle or explode, Taylor series, approximation order, the symmetry that cancels error |
 
-## Part II. The continuous physics
+## Part II. The continuous physics - molecules (M4-M6)
 
 How a stretched sheet obeys an equation you can derive yourself, and why a
 circular drum has the pitches it has.
@@ -51,7 +51,7 @@ circular drum has the pitches it has.
 Then: [**C1. Predicting a drum's pitches**](capstones/C1-membrane-pitches.md) —
 seven pitches from five inputs, no fitting, agreement to 0.2 percent.
 
-## Part III. The discrete machinery
+## Part III. The discrete machinery - cells and tissues (M7-M16)
 
 How to turn that physics into arithmetic a computer can run at twenty-two thousand
 steps per second, and what goes wrong when you do.
@@ -79,6 +79,11 @@ Then: [**C4. Fixing the boundary**](capstones/C4-rimguides.md) — implement rim
 measure a one-third improvement, and learn why the rest resists.
 
 ---
+
+## Organs: the capstones
+
+C1 to C4 are complete results, each built from the levels before it. They are
+listed in place above so the reading order stays sequential.
 
 ## Listen to it
 

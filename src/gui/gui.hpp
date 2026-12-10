@@ -77,7 +77,6 @@ private:
 
     StickPlacement stick_placement() const;
     StickPlacement stick_placement2() const;
-    // Current loading from the parameter mirror, for the loaded-shape displays.
     core::Loading loading() const;
 
     bool created_ = false;

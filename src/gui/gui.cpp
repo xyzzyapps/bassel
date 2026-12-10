@@ -221,7 +221,58 @@ void Gui::set_size(int width, int height)
 
 void Gui::layout()
 {
-    ui_.compute(static_cast<float>(width_), static_cast<float>(height_));
+    // Show only the controls the current instrument uses. The core performance
+    // controls are always visible; everything else appears when a preset gives
+    // it a non-default value, or when its parent control is on. A slot being
+    // dragged stays visible even if it reaches its default value.
+    const auto norm = [this](core::ParamId id) {
+        return cb_.param_get ? cb_.param_get(cb_.user, id) : 0.0;
+    };
+    bool visible[core::kParamCount];
+    for (int i = 0; i < core::kParamCount; ++i) {
+        const auto id = static_cast<core::ParamId>(i);
+        const core::ParamInfo *info = core::param_info(id);
+        const double def = info ? core::param_to_normalised(id, info->def) : 0.0;
+        bool show = false;
+        switch (id) {
+        case core::ParamId::Tune:
+        case core::ParamId::Decay:
+        case core::ParamId::Damping:
+        case core::ParamId::Beater:
+        case core::ParamId::PitchDrop:
+        case core::ParamId::StrikeRadius:
+        case core::ParamId::StickAzimuth:
+        case core::ParamId::StickHeight:
+        case core::ParamId::StickTilt:
+        case core::ParamId::Gain:
+        case core::ParamId::Pressure:
+        case core::ParamId::Stick2Level:
+            show = true;
+            break;
+        case core::ParamId::Stick2Radius:
+        case core::ParamId::Stick2Azimuth:
+        case core::ParamId::Stick2Velocity:
+            show = norm(core::ParamId::Stick2Level) > 0.0;
+            break;
+        case core::ParamId::Head2Pitch:
+        case core::ParamId::Head2LoadRadius:
+        case core::ParamId::Head2LoadDensity:
+            show = norm(core::ParamId::Coupling) > 0.0;
+            break;
+        case core::ParamId::Bowl:
+            show = norm(core::ParamId::Kettle) > 0.0;
+            break;
+        case core::ParamId::PatchOffset:
+            show = norm(core::ParamId::LoadRadius) > 0.0;
+            break;
+        default:
+            show = std::fabs(norm(id) - def) > 1e-6;
+            break;
+        }
+        if (ui_state_.active_slot == i) show = true;
+        visible[i] = show;
+    }
+    ui_.compute(static_cast<float>(width_), static_cast<float>(height_), visible);
 }
 
 void Gui::render_frame()
@@ -238,9 +289,11 @@ void Gui::render_frame()
         if (w != width_ || h != height_) {
             width_ = w;
             height_ = h;
-            layout();
         }
     }
+    // Every frame: which controls are shown depends on the current preset and
+    // values, not only on the window size.
+    layout();
 
     if (cb_.snapshot_get) cb_.snapshot_get(cb_.user, snap_);
 
@@ -414,6 +467,7 @@ void Gui::draw_ui()
         if (cb_.param_get) norm = cb_.param_get(cb_.user, id);
 
         const UiRect &slot = ui_.slot[i];
+        if (slot.w <= 0.0f) continue; // hidden for this instrument
         const bool is_hover = (hover == i);
         const bool is_active = (ui_state_.active_slot == i);
 
@@ -431,19 +485,29 @@ void Gui::draw_ui()
                 cb_.param_changed(cb_.user, id, next);
         }
 
-        const int label_size = std::max(8, static_cast<int>(12.0f * s));
-        const int value_size = std::max(8, static_cast<int>(13.0f * s));
+        const int label_size = std::max(9, static_cast<int>(13.0f * s));
+        const int value_size = std::max(9, static_cast<int>(14.0f * s));
         const float top = static_cast<float>(label_size) + 2.0f;
         const float bottom = static_cast<float>(value_size) + 2.0f;
 
         draw_slider(slot, static_cast<float>(norm), is_hover, is_active, s, top, bottom);
 
-        const int label_w = measure_text(info->name, label_size);
-        draw_text(info->name, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
+        char label[64];
+        std::snprintf(label, sizeof(label), "%s", info->name);
+        for (int len = static_cast<int>(std::strlen(label)); len > 1; --len) {
+            if (measure_text(label, label_size) <= static_cast<int>(slot.w) - 4) break;
+            label[len - 1] = '\0';
+        }
+        const int label_w = measure_text(label, label_size);
+        draw_text(label, static_cast<int>(slot.x + (slot.w - label_w) * 0.5f),
                  static_cast<int>(slot.y), label_size, kInkDim);
 
         char text[64];
         core::param_text(id, param_from_normalised(id, norm), text, sizeof(text));
+        for (int len = static_cast<int>(std::strlen(text)); len > 1; --len) {
+            if (measure_text(text, value_size) <= static_cast<int>(slot.w) - 4) break;
+            text[len - 1] = '\0';
+        }
         const int value_w = measure_text(text, value_size);
         draw_text(text, static_cast<int>(slot.x + (slot.w - value_w) * 0.5f),
                  static_cast<int>(slot.y + slot.h - static_cast<float>(value_size)), value_size,

@@ -87,8 +87,6 @@ private:
 
     float last_peak_ = 0.0f;
 
-    // Loaded-shape table for the current loading, rebuilt only when the loading
-    // changes (it costs one solver pass plus the normalisation scans).
     core::LoadedShapes loaded_;
     core::Loading cached_loading_{};
     bool loaded_valid_ = false;

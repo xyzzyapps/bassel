@@ -44,7 +44,8 @@ struct UiLayout {
     UiRect black_key[kWhiteKeyCount];
     float scale = 1.0f;
 
-    void compute(float width, float height);
+    // `visible` may be null (all slots). Hidden slots get a zero rectangle.
+    void compute(float width, float height, const bool *visible = nullptr);
 };
 
 struct UiState {
